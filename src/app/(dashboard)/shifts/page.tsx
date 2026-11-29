@@ -1,4 +1,4 @@
-import { requirePageAuth } from '@/lib/pageAuth';
+import { requirePagePermission } from '@/lib/pageAuth';
 import ShiftClient from '@/components/shifts/ShiftClient';
 
 export const metadata = {
@@ -6,7 +6,7 @@ export const metadata = {
 };
 
 export default async function ShiftsPage() {
-  const session = await requirePageAuth();
+  const session = await requirePagePermission('shifts', 'view');
 
   return (
     <ShiftClient

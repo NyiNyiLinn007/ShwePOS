@@ -1,0 +1,262 @@
+import crypto from 'node:crypto';
+import prisma from '@/lib/prisma';
+import { ApiError } from '@/lib/apiAuth';
+import {
+  buildOtpEmailTemplate,
+  maskEmailAddress,
+  resolveEmailProvider,
+  sendEmail,
+} from '@/lib/mailer';
+import { consumeRateLimit, normalizeRateLimitPart } from '@/lib/rateLimit';
+
+export type VerificationPurpose = 'EMAIL_VERIFY' | 'PASSWORD_RESET';
+
+export const OTP_EXPIRY_MINUTES = 10;
+export const OTP_MAX_ATTEMPTS = 5;
+export const OTP_RESEND_COOLDOWN_SECONDS = 60;
+
+export function generateSixDigitOtp(): string {
+  return String(crypto.randomInt(100000, 1000000));
+}
+
+export function hashOtpToken(
+  email: string,
+  purpose: VerificationPurpose,
+  code: string,
+  pepper = process.env.AUTH_SECRET || 'shwepos-otp-pepper'
+): string {
+  const normalizedEmail = email.trim().toLowerCase();
+  const normalizedCode = code.trim();
+  return crypto
+    .createHash('sha256')
+    .update(`${pepper}:${purpose}:${normalizedEmail}:${normalizedCode}`)
+    .digest('hex');
+}
+
+export function timingSafeHashEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+/**
+ * Timing-safe Bearer secret check for scheduled cron endpoints (/api/cron/*).
+ */
+export function isValidCronBearerToken(
+  authHeader: string | null,
+  expectedSecret: string | undefined
+): boolean {
+  const secret = expectedSecret?.trim();
+  if (!secret || !authHeader) return false;
+  const prefix = 'Bearer ';
+  if (!authHeader.startsWith(prefix)) return false;
+  const token = authHeader.slice(prefix.length).trim();
+  if (!token) return false;
+  return timingSafeHashEqual(token, secret);
+}
+
+export async function issueVerificationOtp(params: {
+  email: string;
+  purpose: VerificationPurpose;
+  recipientName?: string | null;
+  clientIp: string;
+  skipCooldown?: boolean;
+}): Promise<{
+  maskedEmail: string;
+  expiresInMinutes: number;
+  cooldownSeconds: number;
+  devCode?: string;
+}> {
+  const email = normalizeRateLimitPart(params.email);
+  const { purpose, recipientName, clientIp, skipCooldown = false } = params;
+
+  const [ipLimit, emailLimit] = await Promise.all([
+    consumeRateLimit(`otp:ip:${purpose}:${clientIp}`, {
+      limit: 15,
+      windowMs: 60 * 60 * 1000,
+    }),
+    consumeRateLimit(`otp:email:${purpose}:${email}`, {
+      limit: 6,
+      windowMs: 60 * 60 * 1000,
+    }),
+  ]);
+
+  if (!ipLimit.allowed || !emailLimit.allowed) {
+    throw new ApiError(
+      'Too many verification requests. Please wait before requesting another code.',
+      429,
+      'RATE_LIMITED'
+    );
+  }
+
+  const now = new Date();
+  if (!skipCooldown) {
+    const latest = await prisma.verificationToken.findFirst({
+      where: { email, purpose, consumedAt: null },
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true },
+    });
+    if (latest) {
+      const elapsedSec = Math.floor((now.getTime() - latest.createdAt.getTime()) / 1000);
+      if (elapsedSec < OTP_RESEND_COOLDOWN_SECONDS) {
+        const waitSec = OTP_RESEND_COOLDOWN_SECONDS - elapsedSec;
+        throw new ApiError(
+          `Please wait ${waitSec} second(s) before requesting a new verification code.`,
+          429,
+          'OTP_COOLDOWN',
+          { retryAfterSeconds: waitSec }
+        );
+      }
+    }
+  }
+
+  const code = generateSixDigitOtp();
+  const tokenHash = hashOtpToken(email, purpose, code);
+  const expiresAt = new Date(now.getTime() + OTP_EXPIRY_MINUTES * 60 * 1000);
+
+  await prisma.$transaction(async (tx) => {
+    await tx.verificationToken.updateMany({
+      where: { email, purpose, consumedAt: null },
+      data: { consumedAt: now },
+    });
+    await tx.verificationToken.create({
+      data: {
+        email,
+        purpose,
+        tokenHash,
+        attempts: 0,
+        maxAttempts: OTP_MAX_ATTEMPTS,
+        expiresAt,
+      },
+    });
+  });
+
+  const template = buildOtpEmailTemplate({
+    purpose,
+    code,
+    recipientName,
+    expiryMinutes: OTP_EXPIRY_MINUTES,
+  });
+
+  try {
+    await sendEmail({
+      to: email,
+      subject: template.subject,
+      html: template.html,
+      text: template.text,
+    });
+  } catch (err) {
+    console.error(`[AuthToken] Failed to send ${purpose} email to ${maskEmailAddress(email)}:`, err);
+    throw new ApiError(
+      'Unable to deliver verification email right now. Please try again shortly or contact support.',
+      502,
+      'EMAIL_DELIVERY_FAILED'
+    );
+  }
+
+  const isDevExposureAllowed =
+    process.env.NODE_ENV !== 'production' && resolveEmailProvider() === 'dev';
+
+  return {
+    maskedEmail: maskEmailAddress(email),
+    expiresInMinutes: OTP_EXPIRY_MINUTES,
+    cooldownSeconds: OTP_RESEND_COOLDOWN_SECONDS,
+    ...(isDevExposureAllowed ? { devCode: code } : {}),
+  };
+}
+
+export async function verifyAndConsumeOtp(params: {
+  email: string;
+  purpose: VerificationPurpose;
+  code: string;
+  clientIp: string;
+}): Promise<void> {
+  const email = normalizeRateLimitPart(params.email);
+  const { purpose, code, clientIp } = params;
+
+  const verifyLimit = await consumeRateLimit(`otp-verify:${purpose}:${clientIp}:${email}`, {
+    limit: 15,
+    windowMs: 15 * 60 * 1000,
+  });
+  if (!verifyLimit.allowed) {
+    throw new ApiError(
+      'Too many verification attempts. Please request a new code later.',
+      429,
+      'RATE_LIMITED'
+    );
+  }
+
+  const now = new Date();
+  const activeToken = await prisma.verificationToken.findFirst({
+    where: {
+      email,
+      purpose,
+      consumedAt: null,
+    },
+    orderBy: { createdAt: 'desc' },
+  });
+
+  if (!activeToken) {
+    throw new ApiError(
+      'Invalid or expired verification code. Please request a new code.',
+      400,
+      'OTP_INVALID'
+    );
+  }
+
+  if (activeToken.expiresAt.getTime() < now.getTime()) {
+    await prisma.verificationToken.update({
+      where: { id: activeToken.id },
+      data: { consumedAt: now },
+    });
+    throw new ApiError(
+      'This verification code has expired. Please request a new code.',
+      400,
+      'OTP_EXPIRED'
+    );
+  }
+
+  if (activeToken.attempts >= activeToken.maxAttempts) {
+    await prisma.verificationToken.update({
+      where: { id: activeToken.id },
+      data: { consumedAt: now },
+    });
+    throw new ApiError(
+      'Maximum verification attempts exceeded. Please request a new code.',
+      400,
+      'OTP_ATTEMPTS_EXCEEDED'
+    );
+  }
+
+  const expectedHash = hashOtpToken(email, purpose, code);
+  const matches = timingSafeHashEqual(activeToken.tokenHash, expectedHash);
+
+  if (!matches) {
+    const nextAttempts = activeToken.attempts + 1;
+    await prisma.verificationToken.update({
+      where: { id: activeToken.id },
+      data: {
+        attempts: nextAttempts,
+        ...(nextAttempts >= activeToken.maxAttempts ? { consumedAt: now } : {}),
+      },
+    });
+    const remaining = Math.max(0, activeToken.maxAttempts - nextAttempts);
+    throw new ApiError(
+      remaining > 0
+        ? `Incorrect verification code. ${remaining} attempt(s) remaining.`
+        : 'Maximum verification attempts exceeded. Please request a new code.',
+      400,
+      'OTP_INVALID'
+    );
+  }
+
+  // Atomic consumption prevents concurrent replay of the same OTP
+  const claimed = await prisma.verificationToken.updateMany({
+    where: { id: activeToken.id, consumedAt: null },
+    data: { consumedAt: now },
+  });
+  if (claimed.count === 0) {
+    throw new ApiError('Verification code has already been used.', 400, 'OTP_INVALID');
+  }
+}

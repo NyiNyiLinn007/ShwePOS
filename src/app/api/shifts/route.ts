@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { ApiError, handleApiError, requireAuth, validateCsrf } from '@/lib/apiAuth';
-import { closeShiftSchema, openShiftSchema } from '@/lib/validations';
-import { roundMoney, toNumber } from '@/lib/number';
+import { ApiError, handleApiError, requirePermission, validateCsrf } from '@/lib/apiAuth';
+import { openShiftSchema } from '@/lib/validations';
+import { toNumber } from '@/lib/number';
 import { summarizeShiftCash } from '@/lib/shiftUtils';
 
 const movementSelect = {
@@ -55,14 +55,17 @@ function serializeShift(shift: {
 
 export async function GET(request: NextRequest) {
   try {
-    const user = await requireAuth();
+    const user = await requirePermission('shifts', 'view');
     const { searchParams } = new URL(request.url);
     const currentOnly = searchParams.get('current') === 'true';
-    const where = user.role === 'CASHIER' ? { userId: user.id } : {};
+    const where =
+      user.role === 'CASHIER'
+        ? { storeId: user.storeId, userId: user.id }
+        : { storeId: user.storeId };
 
     const [currentRaw, shifts] = await Promise.all([
       prisma.shift.findFirst({
-        where: { userId: user.id, status: 'OPEN' },
+        where: { storeId: user.storeId, userId: user.id, status: 'OPEN' },
         include: {
           user: { select: { id: true, name: true, email: true } },
           cashDrawerMovements: {
@@ -103,7 +106,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     await validateCsrf(request);
-    const user = await requireAuth();
+    const user = await requirePermission('shifts', 'edit');
     const parsed = openShiftSchema.safeParse(await request.json());
     if (!parsed.success) {
       return NextResponse.json(
@@ -113,7 +116,7 @@ export async function POST(request: NextRequest) {
     }
 
     const existing = await prisma.shift.findFirst({
-      where: { userId: user.id, status: 'OPEN' },
+      where: { storeId: user.storeId, userId: user.id, status: 'OPEN' },
       select: { id: true },
     });
     if (existing) {
@@ -123,6 +126,7 @@ export async function POST(request: NextRequest) {
     const shift = await prisma.$transaction(async (tx) => {
       const created = await tx.shift.create({
         data: {
+          storeId: user.storeId,
           userId: user.id,
           openingCash: parsed.data.openingCash,
           status: 'OPEN',
@@ -132,6 +136,7 @@ export async function POST(request: NextRequest) {
 
       await tx.cashDrawerMovement.create({
         data: {
+          storeId: user.storeId,
           shiftId: created.id,
           userId: user.id,
           type: 'OPENING',

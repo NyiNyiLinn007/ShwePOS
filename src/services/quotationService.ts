@@ -47,8 +47,9 @@ function parseValidUntil(dateStr: string): Date {
   return d;
 }
 
-export async function listQuotations(): Promise<QuotationDTO[]> {
+export async function listQuotations(storeId: string): Promise<QuotationDTO[]> {
   const quotes = await prisma.quotation.findMany({
+    where: { storeId },
     include: quotationInclude,
     orderBy: { createdAt: 'desc' },
     take: 200,
@@ -62,14 +63,14 @@ export async function listQuotations(): Promise<QuotationDTO[]> {
 export async function createQuotation(input: CreateQuotationInput, user: AuthUser) {
   const created = await prisma.$transaction(
     async (tx) => {
-      const settings = await tx.settings.findFirst({ where: { id: 'default' } });
+      const settings = await tx.settings.findUnique({ where: { storeId: user.storeId } });
       const taxRate = input.taxRate !== undefined ? input.taxRate : settings?.taxRate ?? 0;
 
       let customerName = input.customerName?.trim() || null;
       let customerPhone = input.customerPhone?.trim() || null;
       if (input.customerId) {
-        const cust = await tx.customer.findUnique({
-          where: { id: input.customerId },
+        const cust = await tx.customer.findFirst({
+          where: { id: input.customerId, storeId: user.storeId },
           select: { name: true, phone: true },
         });
         if (!cust) throw new ApiError('Customer not found', 404);
@@ -77,10 +78,9 @@ export async function createQuotation(input: CreateQuotationInput, user: AuthUse
         customerPhone = cust.phone;
       }
 
-      // Verify all referenced products exist & are active and enforce integer quantities on non-fractional units
       const uniqueProductIds = [...new Set(input.items.map((i) => i.productId))];
       const dbProducts = await tx.product.findMany({
-        where: { id: { in: uniqueProductIds } },
+        where: { storeId: user.storeId, id: { in: uniqueProductIds } },
         select: { id: true, name: true, unit: true, isActive: true },
       });
       const productMap = new Map(dbProducts.map((p) => [p.id, p]));
@@ -131,14 +131,15 @@ export async function createQuotation(input: CreateQuotationInput, user: AuthUse
       const dateStr = getMyanmarDateCompact();
       const counterKey = `QT-${dateStr}`;
       const counter = await tx.invoiceCounter.upsert({
-        where: { date: counterKey },
-        create: { date: counterKey, counter: 1 },
+        where: { storeId_date: { storeId: user.storeId, date: counterKey } },
+        create: { storeId: user.storeId, date: counterKey, counter: 1 },
         update: { counter: { increment: 1 } },
       });
       const quoteNumber = `QT-${dateStr}-${counter.counter.toString().padStart(4, '0')}`;
 
       const quote = await tx.quotation.create({
         data: {
+          storeId: user.storeId,
           quoteNumber,
           customerId: input.customerId || null,
           customerName,
@@ -158,6 +159,7 @@ export async function createQuotation(input: CreateQuotationInput, user: AuthUse
 
       await logAudit(
         {
+          storeId: user.storeId,
           userId: user.id,
           action: 'QUOTATION_CREATED',
           entityType: 'QUOTATION',
@@ -181,7 +183,9 @@ export async function updateQuotation(
   input: UpdateQuotationInput,
   user: AuthUser
 ) {
-  const existing = await prisma.quotation.findUnique({ where: { id } });
+  const existing = await prisma.quotation.findFirst({
+    where: { id, storeId: user.storeId },
+  });
   if (!existing) throw new ApiError('Quotation not found', 404);
   if (user.role === 'CASHIER' && existing.userId !== user.id) {
     throw new ApiError('You can only modify your own quotations', 403);
@@ -191,7 +195,7 @@ export async function updateQuotation(
   }
 
   const updated = await prisma.quotation.update({
-    where: { id },
+    where: { id: existing.id },
     data: {
       ...(input.status !== undefined && { status: input.status }),
       ...(input.validUntil !== undefined && { validUntil: parseValidUntil(input.validUntil) }),
@@ -204,7 +208,9 @@ export async function updateQuotation(
 }
 
 export async function deleteQuotation(id: string, user: AuthUser) {
-  const existing = await prisma.quotation.findUnique({ where: { id } });
+  const existing = await prisma.quotation.findFirst({
+    where: { id, storeId: user.storeId },
+  });
   if (!existing) throw new ApiError('Quotation not found', 404);
   if (user.role === 'CASHIER' && existing.userId !== user.id) {
     throw new ApiError('You can only cancel your own quotations', 403);
@@ -213,7 +219,7 @@ export async function deleteQuotation(id: string, user: AuthUser) {
     throw new ApiError('Converted quotations cannot be cancelled', 409);
   }
   const cancelled = await prisma.quotation.update({
-    where: { id },
+    where: { id: existing.id },
     data: { status: 'CANCELLED' },
     include: quotationInclude,
   });

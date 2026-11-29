@@ -1,18 +1,40 @@
 import prisma from '@/lib/prisma';
-import { requirePageAuth } from '@/lib/pageAuth';
+import { requirePagePermission } from '@/lib/pageAuth';
+import { hasCapability } from '@/lib/permissions';
 import { toNumber } from '@/lib/number';
 import { listQuotations } from '@/services/quotationService';
 import { QuotationsClient } from '@/components/quotations/QuotationsClient';
+import { PlanUpgradeGate } from '@/components/plan/PlanUpgradeGate';
 
 export const dynamic = 'force-dynamic';
 
 export default async function QuotationsPage() {
-  const session = await requirePageAuth();
-  const canViewCost = session.user.role === 'ADMIN' || session.user.role === 'MANAGER';
+  const session = await requirePagePermission('quotations', 'view');
+  const storeId = session.user.storeId;
+
+  if (!session.user.store.planFeatures.quotations) {
+    const existingCount = await prisma.quotation.count({ where: { storeId } });
+    return (
+      <PlanUpgradeGate
+        feature="quotations"
+        currentPlanCode={session.user.store.effectivePlanCode}
+        existingRecordCount={existingCount}
+        existingRecordLabelEn="quotations"
+        existingRecordLabelMm="ဈေးနှုန်းကမ်းလှမ်းလွှာ"
+      />
+    );
+  }
+
+  const canViewCost = hasCapability(
+    session.user.store.permissions,
+    'viewCostAndProfit',
+    session.user.store.isOwner
+  );
 
   const [quotations, customers, products, settings] = await Promise.all([
-    listQuotations(),
+    listQuotations(storeId),
     prisma.customer.findMany({
+      where: { storeId },
       select: {
         id: true,
         name: true,
@@ -24,13 +46,13 @@ export default async function QuotationsPage() {
       orderBy: { name: 'asc' },
     }),
     prisma.product.findMany({
-      where: { isActive: true },
+      where: { storeId, isActive: true },
       include: {
         productUnits: { orderBy: { conversionFactor: 'asc' } },
       },
       orderBy: { name: 'asc' },
     }),
-    prisma.settings.findFirst({ where: { id: 'default' } }),
+    prisma.settings.findUnique({ where: { storeId } }),
   ]);
 
   const serializedCustomers = customers.map((c) => ({

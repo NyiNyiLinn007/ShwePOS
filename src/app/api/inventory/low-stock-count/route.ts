@@ -1,15 +1,17 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { handleApiError, requireRole } from '@/lib/apiAuth';
+import { handleApiError, requirePermission } from '@/lib/apiAuth';
 
 export async function GET() {
   try {
-    await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('inventory', 'view');
 
     const rows = await prisma.$queryRaw<Array<{ count: number }>>`
       SELECT COUNT(*)::int AS "count"
       FROM "Product"
-      WHERE "isActive" = true AND "stockQuantity" <= "lowStockThreshold"
+      WHERE "storeId" = ${user.storeId}
+        AND "isActive" = true
+        AND "stockQuantity" <= "lowStockThreshold"
     `;
     const count = rows[0]?.count ?? 0;
 

@@ -233,7 +233,8 @@ export const createUserSchema = z.object({
     .min(8, 'Password must be at least 8 characters')
     .regex(/[A-Za-z]/, 'Password must contain at least one letter')
     .regex(/[0-9]/, 'Password must contain at least one number'),
-  role: UserRoleEnum.default('CASHIER'),
+  role: UserRoleEnum.optional().default('CASHIER'),
+  storeRoleId: z.string().trim().min(1).max(64).optional(),
   phone: z.string().trim().max(20).optional().nullable(),
   isActive: z.boolean().optional().default(true),
 });
@@ -248,8 +249,34 @@ export const updateUserSchema = z.object({
     .regex(/[0-9]/, 'Password must contain at least one number')
     .optional(),
   role: UserRoleEnum.optional(),
+  storeRoleId: z.string().trim().min(1).max(64).optional(),
   phone: z.string().trim().max(20).optional().nullable(),
   isActive: z.boolean().optional(),
+});
+
+// ---- Multi-Store & Custom StoreRole Schemas ----
+
+export const createStoreSchema = z.object({
+  name: z.string().trim().min(1, 'Store name is required').max(120),
+  businessType: z.string().trim().min(1).max(60).optional().default('RETAIL'),
+  phone: z.string().trim().max(30).optional().nullable(),
+  address: z.string().trim().max(300).optional().nullable(),
+});
+
+export const switchStoreSchema = z.object({
+  storeId: z.string().trim().min(1, 'Store ID is required').max(64),
+});
+
+export const createStoreRoleSchema = z.object({
+  name: z.string().trim().min(1, 'Role name is required').max(60),
+  description: z.string().trim().max(250).optional().nullable(),
+  permissions: z.unknown(),
+});
+
+export const updateStoreRoleSchema = z.object({
+  name: z.string().trim().min(1, 'Role name is required').max(60).optional(),
+  description: z.string().trim().max(250).optional().nullable(),
+  permissions: z.unknown().optional(),
 });
 
 export type CreateUserInput = z.infer<typeof createUserSchema>;
@@ -439,3 +466,203 @@ export const updateQuotationSchema = z.object({
 
 export type CreateQuotationInput = z.infer<typeof createQuotationSchema>;
 export type UpdateQuotationInput = z.infer<typeof updateQuotationSchema>;
+
+// ---- Platform Super Admin Schemas ----
+
+const quotaLimitSchema = z
+  .number()
+  .int()
+  .refine((n) => n === -1 || (n >= 1 && n <= 10_000_000), {
+    message: 'Quota must be -1 (Unlimited) or a positive integer',
+  });
+
+export const planFeatureFlagsSchema = z.object({
+  creditLedger: z.boolean(),
+  suppliersAndPurchases: z.boolean(),
+  stocktake: z.boolean(),
+  promotions: z.boolean(),
+  quotations: z.boolean(),
+  loyaltyPoints: z.boolean(),
+  multiUnitPackaging: z.boolean(),
+  advancedReports: z.boolean(),
+  customRoles: z.boolean(),
+  customerDisplay: z.boolean(),
+  offlineQueue: z.boolean(),
+  dataMigration: z.boolean(),
+  auditLogs: z.boolean(),
+});
+
+export const updatePlanConfigSchema = z.object({
+  nameEn: z.string().trim().min(1, 'English name is required').max(80),
+  nameMm: z.string().trim().min(1, 'Myanmar name is required').max(120),
+  descriptionEn: z.string().trim().max(300).optional().nullable(),
+  descriptionMm: z.string().trim().max(400).optional().nullable(),
+  badgeTextEn: z.string().trim().max(40).optional().nullable(),
+  badgeTextMm: z.string().trim().max(60).optional().nullable(),
+  monthlyPriceMmk: moneySchema,
+  yearlyPriceMmk: moneySchema,
+  sortOrder: z.number().int().min(0).max(100),
+  isPublic: z.boolean(),
+  isActive: z.boolean(),
+  maxProducts: quotaLimitSchema,
+  maxUsers: quotaLimitSchema,
+  maxMonthlySales: quotaLimitSchema,
+  maxStores: quotaLimitSchema,
+  reportHistoryDays: quotaLimitSchema,
+  features: planFeatureFlagsSchema,
+});
+
+export const updatePlatformConfigSchema = z.object({
+  defaultTrialPlanCode: z.string().trim().min(1).max(30),
+  defaultTrialDays: z.number().int().min(0).max(365),
+  gracePeriodDays: z.number().int().min(0).max(90),
+  kbzPayName: z.string().trim().max(120).optional().nullable(),
+  kbzPayPhone: z.string().trim().max(40).optional().nullable(),
+  kbzPayQrImage: safeImageUrlSchema.optional().nullable(),
+  wavePayName: z.string().trim().max(120).optional().nullable(),
+  wavePayPhone: z.string().trim().max(40).optional().nullable(),
+  wavePayQrImage: safeImageUrlSchema.optional().nullable(),
+  bankTransferNotes: z.string().trim().max(1000).optional().nullable(),
+  supportPhone: z.string().trim().max(40).optional().nullable(),
+  supportViber: z.string().trim().max(60).optional().nullable(),
+  supportEmail: z
+    .string()
+    .trim()
+    .max(120)
+    .refine((v) => v === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), 'Invalid support email')
+    .optional()
+    .nullable(),
+  allowSelfRegistration: z.boolean(),
+  requireEmailVerification: z.boolean(),
+  maintenanceMode: z.boolean(),
+  announcementBannerEn: z.string().trim().max(300).optional().nullable(),
+  announcementBannerMm: z.string().trim().max(400).optional().nullable(),
+});
+
+export const adminUpdateStoreSchema = z.object({
+  planCode: z.string().trim().min(1).max(30).optional(),
+  subscriptionStatus: z.enum(['TRIALING', 'ACTIVE', 'PAST_DUE', 'EXPIRED', 'SUSPENDED']).optional(),
+  extendDays: z.number().int().min(1).max(3650).optional(),
+  trialEndsAt: dateStringSchema.optional().nullable(),
+  currentPeriodEnd: dateStringSchema.optional().nullable(),
+  graceEndsAt: dateStringSchema.optional().nullable(),
+  isActive: z.boolean().optional(),
+  suspendedReason: z.string().trim().max(300).optional().nullable(),
+  verifyOwnerEmail: z.boolean().optional(),
+  createGrantInvoice: z.boolean().optional(),
+  note: z.string().trim().max(300).optional().nullable(),
+});
+
+export type UpdatePlanConfigInput = z.infer<typeof updatePlanConfigSchema>;
+export type UpdatePlatformConfigInput = z.infer<typeof updatePlatformConfigSchema>;
+export type AdminUpdateStoreInput = z.infer<typeof adminUpdateStoreSchema>;
+
+// ---- Self-Service Registration, OTP & Password Reset Schemas ----
+
+const otpCodeSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{6}$/, 'Verification code must be a 6-digit number');
+
+export const BusinessTypeEnum = z.enum([
+  'RETAIL',
+  'MINIMART',
+  'GROCERY',
+  'PHARMACY',
+  'WHOLESALE',
+  'ELECTRONICS',
+  'FASHION',
+  'OTHER',
+]);
+
+export const registerAccountSchema = z.object({
+  name: z.string().trim().min(2, 'Full name is required').max(100),
+  email: z.string().trim().email('Please enter a valid email address').max(150),
+  password: z
+    .string()
+    .min(8, 'Password must be at least 8 characters')
+    .max(100),
+  shopName: z.string().trim().min(2, 'Shop name is required').max(120),
+  businessType: BusinessTypeEnum.optional().default('RETAIL'),
+  phone: z.string().trim().max(30).optional().nullable(),
+});
+
+export const verifyEmailOtpSchema = z.object({
+  email: z.string().trim().email('Please enter a valid email address').max(150),
+  code: otpCodeSchema,
+});
+
+export const resendOtpSchema = z.object({
+  email: z.string().trim().email('Please enter a valid email address').max(150),
+  purpose: z.enum(['EMAIL_VERIFY', 'PASSWORD_RESET']).default('EMAIL_VERIFY'),
+});
+
+export const forgotPasswordSchema = z.object({
+  email: z.string().trim().email('Please enter a valid email address').max(150),
+});
+
+export const resetPasswordSchema = z.object({
+  email: z.string().trim().email('Please enter a valid email address').max(150),
+  code: otpCodeSchema,
+  newPassword: z
+    .string()
+    .min(8, 'New password must be at least 8 characters')
+    .max(100),
+});
+
+export type RegisterAccountInput = z.infer<typeof registerAccountSchema>;
+
+// ---- Billing, Payment Slips, Vouchers & Onboarding Schemas ----
+
+export const submitSubscriptionRequestSchema = z.object({
+  targetPlanCode: z.string().trim().min(1, 'Plan is required').max(30),
+  billingCycle: z.enum(['MONTHLY', 'YEARLY']),
+  paymentProvider: z.enum(['KBZPAY', 'WAVEPAY', 'BANK_TRANSFER']),
+  transactionRef: z
+    .string()
+    .trim()
+    .min(4, 'Transaction reference must be at least 4 characters')
+    .max(80),
+  payerPhone: z.string().trim().max(40).optional().nullable(),
+  slipImage: safeImageUrlSchema.optional().nullable(),
+  notes: z.string().trim().max(400).optional().nullable(),
+});
+
+export const redeemVoucherSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .min(4, 'Voucher code is required')
+    .max(60),
+});
+
+export const reviewSubscriptionRequestSchema = z.object({
+  action: z.enum(['APPROVE', 'REJECT']),
+  reviewNote: z.string().trim().max(400).optional().nullable(),
+});
+
+export const generateVouchersSchema = z.object({
+  planCode: z.string().trim().min(1).max(30),
+  durationDays: z.number().int().min(1).max(3650),
+  quantity: z.number().int().min(1).max(50).default(1),
+  maxUses: z.number().int().min(1).max(1000).default(1),
+  expiresAt: dateStringSchema.optional().nullable(),
+  batchLabel: z.string().trim().max(80).optional().nullable(),
+  prefix: z.string().trim().max(12).optional().nullable(),
+});
+
+export const toggleVoucherSchema = z.object({
+  isActive: z.boolean(),
+});
+
+export const completeOnboardingSchema = z.object({
+  businessName: z.string().trim().min(1).max(120).optional(),
+  businessNameMm: z.string().trim().max(120).optional().nullable(),
+  phone: z.string().trim().max(40).optional().nullable(),
+  address: z.string().trim().max(300).optional().nullable(),
+  currencySymbol: z.string().trim().min(1).max(10).optional(),
+});
+
+export type SubmitSubscriptionRequestInput = z.infer<typeof submitSubscriptionRequestSchema>;
+export type ReviewSubscriptionRequestInput = z.infer<typeof reviewSubscriptionRequestSchema>;
+export type GenerateVouchersInput = z.infer<typeof generateVouchersSchema>;

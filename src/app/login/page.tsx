@@ -1,10 +1,12 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { signIn, signOut } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import { useAppStore } from '@/lib/store';
 import { useI18n } from '@/lib/i18n';
+import { CheckCircle2, ChevronLeft } from '@/components/ui/Icons';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -13,6 +15,8 @@ export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [needsVerifyEmail, setNeedsVerifyEmail] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
@@ -27,12 +31,37 @@ export default function LoginPage() {
       );
       void signOut({ redirect: false });
       window.history.replaceState({}, '', '/login');
+    } else if (params.get('verified') === '1') {
+      setNotice(
+        t(
+          'Email verified! Your 14-day Pro trial is active — sign in to open your store.',
+          'အီးမေးလ် အတည်ပြုပြီးပါပြီ! ၁၄ ရက် Pro အစမ်းသုံး စတင်နေပါပြီ — ဆိုင်ဖွင့်ရန် ဝင်ရောက်ပါ။'
+        )
+      );
+      window.history.replaceState({}, '', '/login');
+    } else if (params.get('reset') === '1') {
+      setNotice(
+        t(
+          'Password reset successfully. Sign in with your new password.',
+          'စကားဝှက်အသစ် ပြောင်းလဲပြီးပါပြီ။ စကားဝှက်အသစ်ဖြင့် ဝင်ရောက်ပါ။'
+        )
+      );
+      window.history.replaceState({}, '', '/login');
+    } else if (params.get('registered') === '1') {
+      setNotice(
+        t(
+          'Account created successfully! Sign in to get started.',
+          'အကောင့်အသစ် ဖွင့်လှစ်ပြီးပါပြီ! စတင်အသုံးပြုရန် ဝင်ရောက်ပါ။'
+        )
+      );
+      window.history.replaceState({}, '', '/login');
     }
   }, [t]);
 
   const doLogin = async () => {
     setIsLoading(true);
     setError('');
+    setNeedsVerifyEmail(false);
     try {
       const result = await signIn('credentials', {
         email,
@@ -40,7 +69,15 @@ export default function LoginPage() {
         redirect: false,
       });
 
-      if (result?.error) {
+      if (result?.code === 'EMAIL_NOT_VERIFIED') {
+        setNeedsVerifyEmail(true);
+        setError(
+          t(
+            'Your email address is not verified yet. Please verify with your 6-digit OTP code.',
+            'သင်၏ အီးမေးလ်ကို အတည်မပြုရသေးပါ။ ဂဏန်း ၆ လုံး OTP ကုဒ်ဖြင့် အတည်ပြုပေးပါ။'
+          )
+        );
+      } else if (result?.error) {
         setError(t('invalidCredentials'));
       } else if (result?.ok) {
         router.push('/');
@@ -76,26 +113,74 @@ export default function LoginPage() {
   return (
     <div className="login-page">
       <div className="login-card animate-slide-up">
-        {/* Logo */}
-        <div className="login-logo">
-          <div className="login-logo-icon">S</div>
-          <h1 className="text-gradient">ShwePOS</h1>
-          <p>{t('loginSubtitle')}</p>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            marginBottom: 'var(--space-sm)',
+          }}
+        >
+          <Link
+            href="/"
+            className="btn btn-ghost btn-sm"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 8px' }}
+          >
+            <ChevronLeft size={15} />
+            {t('Home', 'ပင်မစာမျက်နှာ')}
+          </Link>
           <button
             type="button"
             className="btn btn-secondary btn-sm"
             onClick={toggleLanguage}
             title={language === 'en' ? t('switchToMyanmar') : t('switchToEnglish')}
-            style={{ marginTop: 'var(--space-sm)' }}
+            style={{ fontWeight: 600, fontFamily: 'var(--font-mono)' }}
           >
-            {language === 'en' ? 'MM (မြန်မာ)' : 'EN (English)'}
+            {language === 'en' ? 'MM' : 'EN'}
           </button>
         </div>
+
+        {/* Logo */}
+        <div className="login-logo">
+          <div className="login-logo-icon">S</div>
+          <h1 className="text-gradient">ShwePOS</h1>
+          <p>{t('loginSubtitle')}</p>
+        </div>
+
+        {/* Success Notice */}
+        {notice && (
+          <div
+            style={{
+              padding: '10px 12px',
+              marginBottom: 'var(--space-md)',
+              borderRadius: 'var(--radius-md)',
+              background: 'color-mix(in srgb, var(--success) 12%, var(--bg-secondary))',
+              border: '1px solid color-mix(in srgb, var(--success) 40%, var(--border-default))',
+              fontSize: 'var(--text-xs)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+            }}
+          >
+            <CheckCircle2 size={15} style={{ color: 'var(--success)', flexShrink: 0 }} />
+            <span>{notice}</span>
+          </div>
+        )}
 
         {/* Error Message */}
         {error && (
           <div className="login-error animate-fade-in" role="alert">
-            {error}
+            <div>{error}</div>
+            {needsVerifyEmail && email.trim() && (
+              <div style={{ marginTop: 6 }}>
+                <Link
+                  href={`/verify-email?email=${encodeURIComponent(email.trim().toLowerCase())}`}
+                  style={{ color: 'inherit', fontWeight: 700, textDecoration: 'underline' }}
+                >
+                  {t('Enter 6-Digit Verification Code', 'ဂဏန်း ၆ လုံး အတည်ပြုကုဒ် ထည့်သွင်းမည်')}
+                </Link>
+              </div>
+            )}
           </div>
         )}
 
@@ -119,9 +204,17 @@ export default function LoginPage() {
           </div>
 
           <div className="input-group">
-            <label className="input-label" htmlFor="password">
-              {t('password')}
-            </label>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <label className="input-label" htmlFor="password">
+                {t('password')}
+              </label>
+              <Link
+                href="/forgot-password"
+                style={{ fontSize: 'var(--text-xs)', color: 'var(--accent-primary)', fontWeight: 500 }}
+              >
+                {t('Forgot password?', 'စကားဝှက်မေ့နေပါသလား?')}
+              </Link>
+            </div>
             <input
               id="password"
               type="password"
@@ -152,6 +245,21 @@ export default function LoginPage() {
             )}
           </button>
         </form>
+
+        <div
+          style={{
+            textAlign: 'center',
+            fontSize: 'var(--text-sm)',
+            marginTop: 'var(--space-lg)',
+            paddingTop: 'var(--space-md)',
+            borderTop: '1px solid var(--border-subtle)',
+          }}
+        >
+          {t('New to ShwePOS?', 'ShwePOS အသစ်သုံးမလား?')}{' '}
+          <Link href="/register" style={{ color: 'var(--accent-primary)', fontWeight: 600 }}>
+            {t('Start 14-Day Free Trial', '၁၄ ရက် အခမဲ့ စတင်မည်')}
+          </Link>
+        </div>
 
         {/* Footer */}
         <p

@@ -47,9 +47,11 @@ export interface SyncQueueResult {
 }
 
 interface OfflineQueueState {
+  storeId: string | null;
   queuedSales: QueuedSalePayload[];
   failedSales: FailedQueuedSale[];
   isSyncing: boolean;
+  syncStoreScope: (storeId: string) => void;
   enqueueSale: (sale: QueuedSalePayload) => void;
   removeQueuedSale: (clientSaleId: string) => void;
   retryFailedSale: (clientSaleId: string) => void;
@@ -57,12 +59,69 @@ interface OfflineQueueState {
   syncAllQueuedSales: () => Promise<SyncQueueResult>;
 }
 
+const STORE_QUEUE_PREFIX = 'shwepos-offline-queue-store:';
+
+function readStoreQueueBucket(storeId: string): {
+  queuedSales: QueuedSalePayload[];
+  failedSales: FailedQueuedSale[];
+} {
+  if (typeof window === 'undefined') return { queuedSales: [], failedSales: [] };
+  try {
+    const raw = window.localStorage.getItem(`${STORE_QUEUE_PREFIX}${storeId}`);
+    if (!raw) return { queuedSales: [], failedSales: [] };
+    const parsed = JSON.parse(raw) as {
+      queuedSales?: QueuedSalePayload[];
+      failedSales?: FailedQueuedSale[];
+    };
+    return {
+      queuedSales: Array.isArray(parsed.queuedSales) ? parsed.queuedSales : [],
+      failedSales: Array.isArray(parsed.failedSales) ? parsed.failedSales : [],
+    };
+  } catch {
+    return { queuedSales: [], failedSales: [] };
+  }
+}
+
+function writeStoreQueueBucket(
+  storeId: string,
+  queuedSales: QueuedSalePayload[],
+  failedSales: FailedQueuedSale[]
+) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      `${STORE_QUEUE_PREFIX}${storeId}`,
+      JSON.stringify({ queuedSales, failedSales })
+    );
+  } catch {
+    // ignore quota errors
+  }
+}
+
 export const useOfflineQueueStore = create<OfflineQueueState>()(
   persist(
     (set, get) => ({
+      storeId: null,
       queuedSales: [],
       failedSales: [],
       isSyncing: false,
+
+      syncStoreScope: (nextStoreId: string) => {
+        const state = get();
+        if (state.storeId === nextStoreId) return;
+        if (state.storeId) {
+          // Persist previous store's offline queue bucket so offline bills are never lost or cross-posted
+          writeStoreQueueBucket(state.storeId, state.queuedSales, state.failedSales);
+          const nextBucket = readStoreQueueBucket(nextStoreId);
+          set({
+            storeId: nextStoreId,
+            queuedSales: nextBucket.queuedSales,
+            failedSales: nextBucket.failedSales,
+          });
+        } else {
+          set({ storeId: nextStoreId });
+        }
+      },
 
       enqueueSale: (sale) => {
         set((state) => {
@@ -204,6 +263,7 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
     {
       name: 'shwepos-offline-sales-queue',
       partialize: (state) => ({
+        storeId: state.storeId,
         queuedSales: state.queuedSales,
         failedSales: state.failedSales,
       }),

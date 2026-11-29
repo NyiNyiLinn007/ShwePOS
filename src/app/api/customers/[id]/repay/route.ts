@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { ApiError, handleApiError, requireRole, validateCsrf } from '@/lib/apiAuth';
+import { ApiError, handleApiError, requirePermission, validateCsrf } from '@/lib/apiAuth';
 import { repayCustomerDebtSchema } from '@/lib/validations';
 import { roundMoney, serializePrismaData, toNumber } from '@/lib/number';
 import { logAudit } from '@/services/auditService';
@@ -11,7 +11,7 @@ export async function POST(
 ) {
   try {
     await validateCsrf(request);
-    const user = await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('customers', 'edit');
     const { id } = await params;
 
     const parsed = repayCustomerDebtSchema.safeParse(await request.json());
@@ -34,11 +34,10 @@ export async function POST(
     }
 
     const result = await prisma.$transaction(async (tx) => {
-      // Lock Customer row FOR UPDATE BEFORE reading creditBalance so previousBalance & receipt are exact
-      await tx.$executeRaw`SELECT 1 FROM "Customer" WHERE "id" = ${id} FOR UPDATE`;
+      await tx.$executeRaw`SELECT 1 FROM "Customer" WHERE "id" = ${id} AND "storeId" = ${user.storeId} FOR UPDATE`;
 
-      const customer = await tx.customer.findUnique({
-        where: { id },
+      const customer = await tx.customer.findFirst({
+        where: { id, storeId: user.storeId },
         select: { id: true, name: true, creditBalance: true },
       });
 
@@ -57,9 +56,8 @@ export async function POST(
         );
       }
 
-      // Atomically decrement creditBalance with gte guard (prevents concurrent negative balance race)
       const updated = await tx.customer.updateMany({
-        where: { id: customer.id, creditBalance: { gte: amount } },
+        where: { id: customer.id, storeId: user.storeId, creditBalance: { gte: amount } },
         data: { creditBalance: { decrement: amount } },
       });
       if (updated.count === 0) {
@@ -69,25 +67,25 @@ export async function POST(
         );
       }
 
-      // Only record cash PAID_IN into the acting user's OWN open register (never hijack another cashier's drawer)
       let activeShiftId: string | null = null;
       if (method === 'CASH') {
         const candidateShift = await tx.shift.findFirst({
-          where: { userId: user.id, status: 'OPEN' },
+          where: { storeId: user.storeId, userId: user.id, status: 'OPEN' },
           select: { id: true },
           orderBy: { openedAt: 'desc' },
         });
 
         if (candidateShift) {
-          await tx.$executeRaw`SELECT 1 FROM "Shift" WHERE "id" = ${candidateShift.id} FOR UPDATE`;
-          const lockedShift = await tx.shift.findUnique({
-            where: { id: candidateShift.id },
+          await tx.$executeRaw`SELECT 1 FROM "Shift" WHERE "id" = ${candidateShift.id} AND "storeId" = ${user.storeId} FOR UPDATE`;
+          const lockedShift = await tx.shift.findFirst({
+            where: { id: candidateShift.id, storeId: user.storeId },
             select: { id: true, status: true },
           });
           if (lockedShift && lockedShift.status === 'OPEN') {
             activeShiftId = lockedShift.id;
             await tx.cashDrawerMovement.create({
               data: {
+                storeId: user.storeId,
                 shiftId: lockedShift.id,
                 userId: user.id,
                 type: 'PAID_IN',
@@ -101,6 +99,7 @@ export async function POST(
 
       const payment = await tx.salePayment.create({
         data: {
+          storeId: user.storeId,
           customerId: customer.id,
           userId: user.id,
           shiftId: activeShiftId,
@@ -116,9 +115,9 @@ export async function POST(
         where: { id: customer.id },
       });
 
-      // FIFO settle oldest unpaid credit sales so Sale.dueAmount stays synced with creditBalance
       const unpaidSales = await tx.sale.findMany({
         where: {
+          storeId: user.storeId,
           customerId: customer.id,
           status: { in: ['COMPLETED', 'PARTIALLY_REFUNDED'] },
           dueAmount: { gt: 0 },
@@ -147,6 +146,7 @@ export async function POST(
 
       await logAudit(
         {
+          storeId: user.storeId,
           userId: user.id,
           action: 'CUSTOMER_DEBT_REPAYMENT',
           entityType: 'CUSTOMER',

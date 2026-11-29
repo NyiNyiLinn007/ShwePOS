@@ -9,8 +9,12 @@ import { roundMoney, serializePrismaData, toNumber } from '@/lib/number';
 import { summarizeShiftCash } from '@/lib/shiftUtils';
 import { logAudit } from '@/services/auditService';
 
-export async function listSuppliers(search?: string | null, includeInactive = false) {
-  const where: Record<string, unknown> = {};
+export async function listSuppliers(
+  storeId: string,
+  search?: string | null,
+  includeInactive = false
+) {
+  const where: Record<string, unknown> = { storeId };
   if (!includeInactive) {
     where.isActive = true;
   }
@@ -28,7 +32,7 @@ export async function listSuppliers(search?: string | null, includeInactive = fa
       where,
       include: {
         purchaseOrders: {
-          where: { status: 'RECEIVED' },
+          where: { storeId, status: 'RECEIVED' },
           select: {
             id: true,
             poNumber: true,
@@ -40,6 +44,7 @@ export async function listSuppliers(search?: string | null, includeInactive = fa
           take: 10,
         },
         payments: {
+          where: { storeId },
           include: {
             user: { select: { id: true, name: true } },
           },
@@ -51,7 +56,7 @@ export async function listSuppliers(search?: string | null, includeInactive = fa
     }),
     prisma.purchaseOrder.groupBy({
       by: ['supplierId'],
-      where: { status: 'RECEIVED' },
+      where: { storeId, status: 'RECEIVED' },
       _sum: { totalAmount: true },
       _count: { _all: true },
     }),
@@ -80,9 +85,10 @@ export async function listSuppliers(search?: string | null, includeInactive = fa
   return serializePrismaData(formatted);
 }
 
-export async function createSupplier(input: CreateSupplierInput) {
+export async function createSupplier(storeId: string, input: CreateSupplierInput) {
   const supplier = await prisma.supplier.create({
     data: {
+      storeId,
       name: input.name.trim(),
       contactPerson: input.contactPerson?.trim() || null,
       phone: input.phone?.trim() || null,
@@ -103,8 +109,10 @@ export async function createSupplier(input: CreateSupplierInput) {
   });
 }
 
-export async function updateSupplier(id: string, input: UpdateSupplierInput, user?: AuthUser) {
-  const existing = await prisma.supplier.findUnique({ where: { id } });
+export async function updateSupplier(id: string, input: UpdateSupplierInput, user: AuthUser) {
+  const existing = await prisma.supplier.findFirst({
+    where: { id, storeId: user.storeId },
+  });
   if (!existing) {
     throw new ApiError('Supplier not found', 404);
   }
@@ -112,8 +120,8 @@ export async function updateSupplier(id: string, input: UpdateSupplierInput, use
   const isTogglingActive =
     input.isActive !== undefined && input.isActive !== existing.isActive;
   if (isTogglingActive) {
-    if (user && user.role !== 'ADMIN') {
-      throw new ApiError('Only administrators can change supplier active status', 403);
+    if (!user.store.isOwner && !user.store.permissions.modules.suppliers.delete) {
+      throw new ApiError('Insufficient permissions to change supplier active status', 403);
     }
     if (input.isActive === false) {
       const outstanding = roundMoney(toNumber(existing.creditBalance));
@@ -127,7 +135,7 @@ export async function updateSupplier(id: string, input: UpdateSupplierInput, use
   }
 
   const updated = await prisma.supplier.update({
-    where: { id },
+    where: { id: existing.id },
     data: {
       ...(input.name !== undefined && { name: input.name.trim() }),
       ...(input.contactPerson !== undefined && {
@@ -141,8 +149,9 @@ export async function updateSupplier(id: string, input: UpdateSupplierInput, use
     },
   });
 
-  if (isTogglingActive && user) {
+  if (isTogglingActive) {
     await logAudit({
+      storeId: user.storeId,
       userId: user.id,
       action: 'SETTINGS_UPDATED',
       entityType: 'SUPPLIER',
@@ -155,8 +164,10 @@ export async function updateSupplier(id: string, input: UpdateSupplierInput, use
   return serializePrismaData(updated);
 }
 
-export async function deactivateSupplier(id: string, user?: AuthUser) {
-  const existing = await prisma.supplier.findUnique({ where: { id } });
+export async function deactivateSupplier(id: string, user: AuthUser) {
+  const existing = await prisma.supplier.findFirst({
+    where: { id, storeId: user.storeId },
+  });
   if (!existing) {
     throw new ApiError('Supplier not found', 404);
   }
@@ -169,20 +180,19 @@ export async function deactivateSupplier(id: string, user?: AuthUser) {
   }
 
   const updated = await prisma.supplier.update({
-    where: { id },
+    where: { id: existing.id },
     data: { isActive: false },
   });
 
-  if (user) {
-    await logAudit({
-      userId: user.id,
-      action: 'SETTINGS_UPDATED',
-      entityType: 'SUPPLIER',
-      entityId: existing.id,
-      summary: `Deactivated supplier ${existing.name}`,
-      metadata: { supplierName: existing.name, deactivated: true },
-    });
-  }
+  await logAudit({
+    storeId: user.storeId,
+    userId: user.id,
+    action: 'SETTINGS_UPDATED',
+    entityType: 'SUPPLIER',
+    entityId: existing.id,
+    summary: `Deactivated supplier ${existing.name}`,
+    metadata: { supplierName: existing.name, deactivated: true },
+  });
 
   return serializePrismaData(updated);
 }
@@ -200,11 +210,10 @@ export async function repaySupplierDebt(
   }
 
   const result = await prisma.$transaction(async (tx) => {
-    // Lock Supplier row FOR UPDATE BEFORE reading creditBalance so previousBalance & receipt are exact
-    await tx.$executeRaw`SELECT 1 FROM "Supplier" WHERE "id" = ${id} FOR UPDATE`;
+    await tx.$executeRaw`SELECT 1 FROM "Supplier" WHERE "id" = ${id} AND "storeId" = ${user.storeId} FOR UPDATE`;
 
-    const supplier = await tx.supplier.findUnique({
-      where: { id },
+    const supplier = await tx.supplier.findFirst({
+      where: { id, storeId: user.storeId },
       select: { id: true, name: true, creditBalance: true },
     });
 
@@ -223,9 +232,8 @@ export async function repaySupplierDebt(
       );
     }
 
-    // Atomically decrement creditBalance with gte guard (prevents concurrent negative balance)
     const decremented = await tx.supplier.updateMany({
-      where: { id: supplier.id, creditBalance: { gte: amount } },
+      where: { id: supplier.id, storeId: user.storeId, creditBalance: { gte: amount } },
       data: { creditBalance: { decrement: amount } },
     });
     if (decremented.count === 0) {
@@ -235,11 +243,10 @@ export async function repaySupplierDebt(
       );
     }
 
-    // Explicit opt-in Cash Drawer PAID_OUT (prevents silent drawer mismatch when paying from back-office safe)
     let deductedShiftId: string | null = null;
     if (input.method === 'CASH' && input.useCashDrawer) {
       const candidateShift = await tx.shift.findFirst({
-        where: { userId: user.id, status: 'OPEN' },
+        where: { storeId: user.storeId, userId: user.id, status: 'OPEN' },
         select: { id: true },
         orderBy: { openedAt: 'desc' },
       });
@@ -251,9 +258,9 @@ export async function repaySupplierDebt(
         );
       }
 
-      await tx.$executeRaw`SELECT 1 FROM "Shift" WHERE "id" = ${candidateShift.id} FOR UPDATE`;
-      const openShift = await tx.shift.findUnique({
-        where: { id: candidateShift.id },
+      await tx.$executeRaw`SELECT 1 FROM "Shift" WHERE "id" = ${candidateShift.id} AND "storeId" = ${user.storeId} FOR UPDATE`;
+      const openShift = await tx.shift.findFirst({
+        where: { id: candidateShift.id, storeId: user.storeId },
         include: { cashDrawerMovements: { select: { type: true, amount: true } } },
       });
       if (!openShift || openShift.status !== 'OPEN') {
@@ -276,6 +283,7 @@ export async function repaySupplierDebt(
 
       await tx.cashDrawerMovement.create({
         data: {
+          storeId: user.storeId,
           shiftId: openShift.id,
           userId: user.id,
           type: 'PAID_OUT',
@@ -288,6 +296,7 @@ export async function repaySupplierDebt(
 
     const payment = await tx.supplierPayment.create({
       data: {
+        storeId: user.storeId,
         supplierId: supplier.id,
         userId: user.id,
         amount,
@@ -300,9 +309,9 @@ export async function repaySupplierDebt(
       },
     });
 
-    // FIFO-settle oldest unpaid RECEIVED Purchase Orders so PO dueAmount & AP Aging stay accurate
     const unpaidPos = await tx.purchaseOrder.findMany({
       where: {
+        storeId: user.storeId,
         supplierId: supplier.id,
         status: 'RECEIVED',
         dueAmount: { gt: 0 },
@@ -336,6 +345,7 @@ export async function repaySupplierDebt(
 
     await logAudit(
       {
+        storeId: user.storeId,
         userId: user.id,
         action: 'SUPPLIER_DEBT_REPAYMENT',
         entityType: 'SUPPLIER',

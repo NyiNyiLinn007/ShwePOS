@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { ApiError, requireRole, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { ApiError, requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
 import { inventoryMovementSchema } from '@/lib/validations';
 import { serializePrismaData, toNumber } from '@/lib/number';
 import { isFractionalUnit, parseMyanmarDateBoundary, roundQuantity } from '@/lib/utils';
@@ -8,7 +8,7 @@ import { logAudit } from '@/services/auditService';
 
 export async function GET(request: NextRequest) {
   try {
-    await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('inventory', 'view');
 
     const { searchParams } = new URL(request.url);
     const type = searchParams.get('type');
@@ -18,7 +18,9 @@ export async function GET(request: NextRequest) {
     const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
     const limit = Math.min(500, Math.max(1, parseInt(searchParams.get('limit') || '50', 10) || 50));
 
-    const where: Record<string, unknown> = {};
+    const where: Record<string, unknown> = {
+      storeId: user.storeId,
+    };
 
     if (type) {
       where.type = type;
@@ -87,7 +89,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     await validateCsrf(request);
-    const user = await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('inventory', 'edit');
 
     const body = await request.json();
     const parsed = inventoryMovementSchema.parse(body);
@@ -100,12 +102,11 @@ export async function POST(request: NextRequest) {
 
     const movement = await prisma.$transaction(async (tx) => {
       if (type === 'ADJUSTMENT') {
-        // Lock Product row FOR UPDATE before reading previousStock and writing absolute adjustment
-        await tx.$executeRaw`SELECT 1 FROM "Product" WHERE "id" = ${productId} FOR UPDATE`;
+        await tx.$executeRaw`SELECT 1 FROM "Product" WHERE "id" = ${productId} AND "storeId" = ${user.storeId} FOR UPDATE`;
       }
 
-      const product = await tx.product.findUnique({
-        where: { id: productId },
+      const product = await tx.product.findFirst({
+        where: { id: productId, storeId: user.storeId },
       });
 
       if (!product) {
@@ -126,7 +127,7 @@ export async function POST(request: NextRequest) {
         case 'IN':
         case 'RETURN': {
           const updated = await tx.product.update({
-            where: { id: productId },
+            where: { id: product.id },
             data: { stockQuantity: { increment: quantity } },
             select: { stockQuantity: true },
           });
@@ -136,7 +137,7 @@ export async function POST(request: NextRequest) {
         }
         case 'OUT': {
           const outResult = await tx.product.updateMany({
-            where: { id: productId, stockQuantity: { gte: quantity } },
+            where: { id: product.id, storeId: user.storeId, stockQuantity: { gte: quantity } },
             data: { stockQuantity: { decrement: quantity } },
           });
           if (outResult.count === 0) {
@@ -146,7 +147,7 @@ export async function POST(request: NextRequest) {
             );
           }
           const updated = await tx.product.findUniqueOrThrow({
-            where: { id: productId },
+            where: { id: product.id },
             select: { stockQuantity: true },
           });
           newStock = roundQuantity(toNumber(updated.stockQuantity));
@@ -156,7 +157,7 @@ export async function POST(request: NextRequest) {
         case 'ADJUSTMENT': {
           newStock = roundQuantity(quantity);
           await tx.product.update({
-            where: { id: productId },
+            where: { id: product.id },
             data: { stockQuantity: newStock },
           });
           break;
@@ -167,7 +168,8 @@ export async function POST(request: NextRequest) {
 
       const created = await tx.stockMovement.create({
         data: {
-          productId,
+          storeId: user.storeId,
+          productId: product.id,
           userId: user.id,
           quantity,
           type,
@@ -187,10 +189,11 @@ export async function POST(request: NextRequest) {
 
       await logAudit(
         {
+          storeId: user.storeId,
           userId: user.id,
           action: 'STOCK_ADJUSTMENT',
           entityType: 'INVENTORY',
-          entityId: productId,
+          entityId: product.id,
           summary: `Stock ${type} for ${product.name}: ${previousStock} -> ${newStock} ${product.unit} (${reason})`,
           metadata: {
             productName: product.name,

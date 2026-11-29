@@ -1,0 +1,314 @@
+'use client';
+
+import { useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useAppStore } from '@/lib/store';
+import { useI18n } from '@/lib/i18n';
+import { Sparkles, ChevronLeft } from '@/components/ui/Icons';
+
+const BUSINESS_TYPES = [
+  { value: 'RETAIL', en: 'Retail Shop', mm: 'လက်လီအရောင်းဆိုင်' },
+  { value: 'MINIMART', en: 'Mini-Mart / Convenience', mm: 'မီနီမတ် / စတိုးဆိုင်' },
+  { value: 'GROCERY', en: 'Grocery & Provision', mm: 'ကုန်စုံဆိုင်' },
+  { value: 'PHARMACY', en: 'Pharmacy / Clinic', mm: 'ဆေးဆိုင်' },
+  { value: 'WHOLESALE', en: 'Wholesale / Distributor', mm: 'လက်ကား / ဖြန့်ချိရေး' },
+  { value: 'ELECTRONICS', en: 'Mobile & Electronics', mm: 'ဖုန်းနှင့် အီလက်ထရောနစ်' },
+  { value: 'FASHION', en: 'Fashion & Cosmetics', mm: 'အထည်နှင့် အလှကုန်' },
+  { value: 'OTHER', en: 'Other Business', mm: 'အခြားလုပ်ငန်း' },
+] as const;
+
+export default function RegisterPage() {
+  const router = useRouter();
+  const { toggleLanguage } = useAppStore();
+  const { language, t } = useI18n();
+
+  const [name, setName] = useState('');
+  const [shopName, setShopName] = useState('');
+  const [businessType, setBusinessType] = useState<string>('RETAIL');
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+
+    if (!name.trim() || !shopName.trim() || !email.trim() || !password) {
+      setError(t('Please complete all required fields.', 'လိုအပ်သော အချက်အလက်အားလုံး ဖြည့်စွက်ပါ။'));
+      return;
+    }
+    if (password.length < 8) {
+      setError(
+        t(
+          'Password must be at least 8 characters.',
+          'စကားဝှက်သည် အနည်းဆုံး စာလုံး ၈ လုံး ရှိရပါမည်။'
+        )
+      );
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError(t('Passwords do not match.', 'စကားဝှက်နှစ်ခု မတူညီပါ။'));
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: name.trim(),
+          shopName: shopName.trim(),
+          businessType,
+          phone: phone.trim() || null,
+          email: email.trim(),
+          password,
+        }),
+      });
+
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error || t('Registration failed. Please try again.', 'အကောင့်ဖွင့်မှု မအောင်မြင်ပါ။'));
+        return;
+      }
+
+      if (json.requiresVerification) {
+        const qs = new URLSearchParams({ email: json.email });
+        if (json.devCode) qs.set('devCode', json.devCode);
+        router.push(`/verify-email?${qs.toString()}`);
+      } else {
+        router.push('/login?registered=1');
+      }
+    } catch {
+      setError(t('Network error. Please try again.', 'ကွန်ရက်ချို့ယွင်းမှု ဖြစ်ပွားပါသည်။ ထပ်မံကြိုးစားပါ။'));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="login-page" style={{ padding: 'var(--space-lg) var(--space-md)' }}>
+      <div className="login-card animate-slide-up" style={{ maxWidth: 480 }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            marginBottom: 'var(--space-md)',
+          }}
+        >
+          <Link
+            href="/"
+            className="btn btn-ghost btn-sm"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 8px' }}
+          >
+            <ChevronLeft size={15} />
+            {t('Home', 'ပင်မစာမျက်နှာ')}
+          </Link>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={toggleLanguage}
+            style={{ fontWeight: 600, fontFamily: 'var(--font-mono)' }}
+          >
+            {language === 'en' ? 'MM' : 'EN'}
+          </button>
+        </div>
+
+        <div className="login-logo" style={{ marginBottom: 'var(--space-lg)' }}>
+          <div className="login-logo-icon">S</div>
+          <h1 style={{ fontSize: '1.4rem', fontWeight: 700, marginTop: 8 }}>
+            {t('Create Your ShwePOS Store', 'သင်၏ ShwePOS ဆိုင်အသစ် ဖွင့်ပါ')}
+          </h1>
+          <div style={{ marginTop: 8 }}>
+            <span className="badge badge-primary" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <Sparkles size={12} />
+              {t('Includes 14-Day Free Pro Trial', '၁၄ ရက် အခမဲ့ Pro အစမ်းသုံး ပါဝင်သည်')}
+            </span>
+          </div>
+        </div>
+
+        {error && (
+          <div className="login-error animate-fade-in" role="alert">
+            {error}
+          </div>
+        )}
+
+        <form className="login-form" onSubmit={handleSubmit}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-sm)' }}>
+            <div className="input-group">
+              <label className="input-label" htmlFor="reg-name">
+                {t('Your Full Name', 'သင်၏ အမည်')} *
+              </label>
+              <input
+                id="reg-name"
+                type="text"
+                className="input"
+                placeholder={t('e.g. Aung Kyaw', 'ဥပမာ- အောင်ကျော်')}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                disabled={submitting}
+                required
+              />
+            </div>
+
+            <div className="input-group">
+              <label className="input-label" htmlFor="reg-phone">
+                {t('Phone (Optional)', 'ဖုန်းနံပါတ်')}
+              </label>
+              <input
+                id="reg-phone"
+                type="tel"
+                className="input"
+                placeholder="09-xxxxxxxxx"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                disabled={submitting}
+              />
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-sm)' }}>
+            <div className="input-group">
+              <label className="input-label" htmlFor="reg-shop">
+                {t('Shop / Store Name', 'ဆိုင်အမည်')} *
+              </label>
+              <input
+                id="reg-shop"
+                type="text"
+                className="input"
+                placeholder={t('e.g. Shwe Mini Mart', 'ဥပမာ- ရွှေ မီနီမတ်')}
+                value={shopName}
+                onChange={(e) => setShopName(e.target.value)}
+                disabled={submitting}
+                required
+              />
+            </div>
+
+            <div className="input-group">
+              <label className="input-label" htmlFor="reg-type">
+                {t('Business Type', 'လုပ်ငန်းအမျိုးအစား')}
+              </label>
+              <select
+                id="reg-type"
+                className="input"
+                value={businessType}
+                onChange={(e) => setBusinessType(e.target.value)}
+                disabled={submitting}
+              >
+                {BUSINESS_TYPES.map((bt) => (
+                  <option key={bt.value} value={bt.value}>
+                    {language === 'mm' ? bt.mm : bt.en}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="input-group">
+            <label className="input-label" htmlFor="reg-email">
+              {t('Email Address', 'အီးမေးလ်လိပ်စာ')} *
+            </label>
+            <input
+              id="reg-email"
+              type="email"
+              className="input"
+              placeholder="owner@myshop.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              autoComplete="email"
+              disabled={submitting}
+              required
+            />
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-sm)' }}>
+            <div className="input-group">
+              <label className="input-label" htmlFor="reg-pass">
+                {t('Password', 'စကားဝှက်')} *
+              </label>
+              <input
+                id="reg-pass"
+                type="password"
+                className="input"
+                placeholder={t('Min 8 characters', 'အနည်းဆုံး ၈ လုံး')}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="new-password"
+                disabled={submitting}
+                required
+              />
+            </div>
+
+            <div className="input-group">
+              <label className="input-label" htmlFor="reg-confirm">
+                {t('Confirm Password', 'စကားဝှက် အတည်ပြုရန်')} *
+              </label>
+              <input
+                id="reg-confirm"
+                type="password"
+                className="input"
+                placeholder={t('Re-enter password', 'ထပ်မံရိုက်ထည့်ပါ')}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                autoComplete="new-password"
+                disabled={submitting}
+                required
+              />
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            className="btn btn-primary btn-lg"
+            disabled={submitting}
+            style={{ width: '100%', justifyContent: 'center' }}
+          >
+            {submitting
+              ? t('Creating your store...', 'ဆိုင်အကောင့် ဖန်တီးနေသည်...')
+              : t('Start 14-Day Free Pro Trial', '၁၄ ရက် အခမဲ့ Pro အစမ်းသုံး စတင်မည်')}
+          </button>
+        </form>
+
+        <p
+          style={{
+            fontSize: 'var(--text-xs)',
+            color: 'var(--text-muted)',
+            textAlign: 'center',
+            marginTop: 'var(--space-md)',
+            lineHeight: 1.6,
+          }}
+        >
+          {t('By registering, you agree to our', 'အကောင့်ဖွင့်ခြင်းဖြင့် ကျွန်ုပ်တို့၏')}{' '}
+          <Link href="/terms" style={{ color: 'var(--accent-primary)', textDecoration: 'underline' }}>
+            {t('Terms of Service', 'အသုံးပြုမှုစည်းကမ်းချက်')}
+          </Link>{' '}
+          &amp;{' '}
+          <Link href="/privacy" style={{ color: 'var(--accent-primary)', textDecoration: 'underline' }}>
+            {t('Privacy Policy', 'ကိုယ်ရေးလုံခြုံမှုမူဝါဒ')}
+          </Link>
+          .
+        </p>
+
+        <div
+          style={{
+            textAlign: 'center',
+            fontSize: 'var(--text-sm)',
+            marginTop: 'var(--space-md)',
+            paddingTop: 'var(--space-md)',
+            borderTop: '1px solid var(--border-subtle)',
+          }}
+        >
+          {t('Already have an account?', 'အကောင့်ရှိပြီးသားလား?')}{' '}
+          <Link href="/login" style={{ color: 'var(--accent-primary)', fontWeight: 600 }}>
+            {t('Sign In', 'ဝင်ရောက်မည်')}
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}

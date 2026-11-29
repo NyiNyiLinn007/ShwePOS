@@ -1,4 +1,5 @@
 import { requirePageAuth } from '@/lib/pageAuth';
+import { getPlatformConfig } from '@/lib/planCache';
 import { DashboardShell } from '@/components/layout/DashboardShell';
 
 export default async function DashboardLayout({
@@ -6,7 +7,20 @@ export default async function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const session = await requirePageAuth();
+  const [session, platformConfig] = await Promise.all([
+    requirePageAuth(),
+    getPlatformConfig(),
+  ]);
 
-  return <DashboardShell session={session}>{children}</DashboardShell>;
+  return (
+    <DashboardShell
+      session={session}
+      announcement={{
+        en: platformConfig.announcementBannerEn,
+        mm: platformConfig.announcementBannerMm,
+      }}
+    >
+      {children}
+    </DashboardShell>
+  );
 }

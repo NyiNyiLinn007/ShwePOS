@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { ApiError, requireRole, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { ApiError, requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
 import { createExpenseSchema } from '@/lib/validations';
 import { roundMoney, serializePrismaData, toNumber } from '@/lib/number';
 import { parseMyanmarDateBoundary } from '@/lib/utils';
@@ -9,14 +9,16 @@ import { logAudit } from '@/services/auditService';
 
 export async function GET(request: NextRequest) {
   try {
-    await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('expenses', 'view');
 
     const { searchParams } = new URL(request.url);
     const category = searchParams.get('category');
     const startDate = searchParams.get('startDate');
     const endDate = searchParams.get('endDate');
 
-    const where: Record<string, unknown> = {};
+    const where: Record<string, unknown> = {
+      storeId: user.storeId,
+    };
 
     if (category) {
       where.category = category;
@@ -46,7 +48,6 @@ export async function GET(request: NextRequest) {
       orderBy: { date: 'desc' },
     });
 
-    // Calculate category totals
     const categoryTotals: Record<string, number> = {};
     let totalAmount = 0;
     for (const expense of expenses) {
@@ -74,7 +75,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     await validateCsrf(request);
-    const user = await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('expenses', 'edit');
 
     const parsed = createExpenseSchema.safeParse(await request.json());
     if (!parsed.success) {
@@ -94,7 +95,7 @@ export async function POST(request: NextRequest) {
       let openShiftId: string | null = null;
       if (useCashDrawer) {
         const candidateShift = await tx.shift.findFirst({
-          where: { userId: user.id, status: 'OPEN' },
+          where: { storeId: user.storeId, userId: user.id, status: 'OPEN' },
           select: { id: true },
           orderBy: { openedAt: 'desc' },
         });
@@ -104,9 +105,9 @@ export async function POST(request: NextRequest) {
             409
           );
         }
-        await tx.$executeRaw`SELECT 1 FROM "Shift" WHERE "id" = ${candidateShift.id} FOR UPDATE`;
-        const openShift = await tx.shift.findUnique({
-          where: { id: candidateShift.id },
+        await tx.$executeRaw`SELECT 1 FROM "Shift" WHERE "id" = ${candidateShift.id} AND "storeId" = ${user.storeId} FOR UPDATE`;
+        const openShift = await tx.shift.findFirst({
+          where: { id: candidateShift.id, storeId: user.storeId },
           include: { cashDrawerMovements: { select: { type: true, amount: true } } },
         });
         if (!openShift || openShift.status !== 'OPEN') {
@@ -127,6 +128,7 @@ export async function POST(request: NextRequest) {
 
       const created = await tx.expense.create({
         data: {
+          storeId: user.storeId,
           category,
           amount,
           description: description || null,
@@ -143,6 +145,7 @@ export async function POST(request: NextRequest) {
       if (openShiftId) {
         await tx.cashDrawerMovement.create({
           data: {
+            storeId: user.storeId,
             shiftId: openShiftId,
             expenseId: created.id,
             userId: user.id,
@@ -155,6 +158,7 @@ export async function POST(request: NextRequest) {
 
       await logAudit(
         {
+          storeId: user.storeId,
           userId: user.id,
           action: 'EXPENSE_CREATED',
           entityType: 'EXPENSE',

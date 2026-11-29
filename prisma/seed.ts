@@ -1,5 +1,10 @@
 import { PrismaClient } from '@prisma/client';
 import { hash } from 'bcryptjs';
+import {
+  ALL_TRUE_PLAN_FEATURES,
+  FREE_PLAN_FEATURES,
+  buildDefaultStoreRolesSeed,
+} from '../src/lib/permissions';
 
 const prisma = new PrismaClient();
 
@@ -22,23 +27,122 @@ async function main() {
   await prisma.dataMigrationAudit.deleteMany();
   await prisma.cashDrawerMovement.deleteMany();
   await prisma.saleAdjustment.deleteMany();
+  await prisma.salePayment.deleteMany();
   await prisma.shift.deleteMany();
   await prisma.saleItem.deleteMany();
   await prisma.sale.deleteMany();
   await prisma.stockMovement.deleteMany();
   await prisma.expense.deleteMany();
+  await prisma.productUnit.deleteMany();
   await prisma.product.deleteMany();
   await prisma.category.deleteMany();
   await prisma.customer.deleteMany();
-  await prisma.user.deleteMany();
+  await prisma.storeMember.deleteMany();
+  await prisma.storeRole.deleteMany();
   await prisma.settings.deleteMany();
   await prisma.invoiceCounter.deleteMany();
+  await prisma.store.deleteMany();
+  await prisma.user.deleteMany();
   await prisma.rateLimitBucket.deleteMany();
+
+  // Seed PlanConfig & PlatformConfig
+  await prisma.planConfig.upsert({
+    where: { code: 'FREE' },
+    update: {},
+    create: {
+      code: 'FREE',
+      nameEn: 'Free Starter',
+      nameMm: 'အခမဲ့ အစပြုပလန်',
+      monthlyPriceMmk: 0,
+      yearlyPriceMmk: 0,
+      sortOrder: 1,
+      maxProducts: 100,
+      maxUsers: 1,
+      maxMonthlySales: 300,
+      maxStores: 1,
+      reportHistoryDays: 30,
+      features: FREE_PLAN_FEATURES,
+    },
+  });
+  await prisma.planConfig.upsert({
+    where: { code: 'PRO' },
+    update: {},
+    create: {
+      code: 'PRO',
+      nameEn: 'Pro Retail',
+      nameMm: 'Pro ဆိုင်လုပ်ငန်းပလန်',
+      monthlyPriceMmk: 25000,
+      yearlyPriceMmk: 250000,
+      sortOrder: 2,
+      maxProducts: -1,
+      maxUsers: 5,
+      maxMonthlySales: -1,
+      maxStores: 1,
+      reportHistoryDays: -1,
+      features: ALL_TRUE_PLAN_FEATURES,
+    },
+  });
+  await prisma.planConfig.upsert({
+    where: { code: 'BUSINESS' },
+    update: {},
+    create: {
+      code: 'BUSINESS',
+      nameEn: 'Business Multi-Branch',
+      nameMm: 'Business ဆိုင်ခွဲစုံပလန်',
+      monthlyPriceMmk: 50000,
+      yearlyPriceMmk: 500000,
+      sortOrder: 3,
+      maxProducts: -1,
+      maxUsers: -1,
+      maxMonthlySales: -1,
+      maxStores: -1,
+      reportHistoryDays: -1,
+      features: ALL_TRUE_PLAN_FEATURES,
+    },
+  });
+  await prisma.platformConfig.upsert({
+    where: { id: 'platform' },
+    update: {},
+    create: { id: 'platform', defaultTrialPlanCode: 'PRO', defaultTrialDays: 14, gracePeriodDays: 3 },
+  });
+
+  // Create Default Store
+  const defaultStore = await prisma.store.create({
+    data: {
+      id: 'store_default',
+      name: 'ShwePOS',
+      slug: 'default-store',
+      businessType: 'RETAIL',
+      phone: '09-123456789',
+      address: 'No. 123, Bogyoke Road, Yangon',
+      planCode: 'BUSINESS',
+      subscriptionStatus: 'ACTIVE',
+      onboardingCompleted: true,
+    },
+  });
+  const storeId = defaultStore.id;
+
+  const defaultRoles = await Promise.all(
+    buildDefaultStoreRolesSeed(storeId).map((role) =>
+      prisma.storeRole.create({
+        data: {
+          storeId: role.storeId,
+          name: role.name,
+          description: role.description,
+          systemKey: role.systemKey,
+          permissions: role.permissions as unknown as object,
+        },
+      })
+    )
+  );
+  const ownerRole = defaultRoles.find((r) => r.systemKey === 'OWNER')!;
+  const managerRole = defaultRoles.find((r) => r.systemKey === 'MANAGER')!;
+  const cashierRole = defaultRoles.find((r) => r.systemKey === 'CASHIER')!;
 
   // Create Settings
   await prisma.settings.create({
     data: {
-      id: 'default',
+      storeId,
       businessName: 'ShwePOS',
       businessNameMm: 'ရွှေPOS',
       address: 'No. 123, Bogyoke Road, Yangon',
@@ -50,7 +154,7 @@ async function main() {
     },
   });
 
-  // Create Users
+  // Create Users & StoreMemberships
   const adminPassword = await hash(seedPassword, 12);
   const managerPassword = await hash(seedPassword, 12);
   const cashierPassword = await hash(seedPassword, 12);
@@ -62,6 +166,9 @@ async function main() {
       password: adminPassword,
       role: 'ADMIN',
       phone: '09-111111111',
+      emailVerifiedAt: new Date(),
+      isPlatformAdmin: true,
+      defaultStoreId: storeId,
     },
   });
 
@@ -72,6 +179,8 @@ async function main() {
       password: managerPassword,
       role: 'MANAGER',
       phone: '09-222222222',
+      emailVerifiedAt: new Date(),
+      defaultStoreId: storeId,
     },
   });
 
@@ -82,7 +191,17 @@ async function main() {
       password: cashierPassword,
       role: 'CASHIER',
       phone: '09-333333333',
+      emailVerifiedAt: new Date(),
+      defaultStoreId: storeId,
     },
+  });
+
+  await prisma.storeMember.createMany({
+    data: [
+      { storeId, userId: admin.id, storeRoleId: ownerRole.id, isOwner: true, isActive: true },
+      { storeId, userId: manager.id, storeRoleId: managerRole.id, isOwner: false, isActive: true },
+      { storeId, userId: cashier.id, storeRoleId: cashierRole.id, isOwner: false, isActive: true },
+    ],
   });
 
   console.log('✅ Users created');
@@ -90,28 +209,28 @@ async function main() {
   // Create Categories
   const categories = await Promise.all([
     prisma.category.create({
-      data: { name: 'Beverages', nameMm: 'အချိုရည်များ', slug: 'beverages', description: 'Drinks and beverages' },
+      data: { storeId, name: 'Beverages', nameMm: 'အချိုရည်များ', slug: 'beverages', description: 'Drinks and beverages' },
     }),
     prisma.category.create({
-      data: { name: 'Snacks', nameMm: 'မုန့်များ', slug: 'snacks', description: 'Snacks and chips' },
+      data: { storeId, name: 'Snacks', nameMm: 'မုန့်များ', slug: 'snacks', description: 'Snacks and chips' },
     }),
     prisma.category.create({
-      data: { name: 'Rice & Noodles', nameMm: 'ဆန်နှင့်ခေါက်ဆွဲ', slug: 'rice-noodles', description: 'Rice, noodles and staples' },
+      data: { storeId, name: 'Rice & Noodles', nameMm: 'ဆန်နှင့်ခေါက်ဆွဲ', slug: 'rice-noodles', description: 'Rice, noodles and staples' },
     }),
     prisma.category.create({
-      data: { name: 'Cooking Oil', nameMm: 'ဆီ', slug: 'cooking-oil', description: 'Cooking oils and fats' },
+      data: { storeId, name: 'Cooking Oil', nameMm: 'ဆီ', slug: 'cooking-oil', description: 'Cooking oils and fats' },
     }),
     prisma.category.create({
-      data: { name: 'Personal Care', nameMm: 'ကိုယ်ပိုင်သုံးပစ္စည်း', slug: 'personal-care', description: 'Soaps, shampoo, etc.' },
+      data: { storeId, name: 'Personal Care', nameMm: 'ကိုယ်ပိုင်သုံးပစ္စည်း', slug: 'personal-care', description: 'Soaps, shampoo, etc.' },
     }),
     prisma.category.create({
-      data: { name: 'Household', nameMm: 'အိမ်သုံးပစ္စည်း', slug: 'household', description: 'Cleaning and household items' },
+      data: { storeId, name: 'Household', nameMm: 'အိမ်သုံးပစ္စည်း', slug: 'household', description: 'Cleaning and household items' },
     }),
     prisma.category.create({
-      data: { name: 'Dairy & Eggs', nameMm: 'နို့နှင့်ဥ', slug: 'dairy-eggs', description: 'Milk, eggs, cheese' },
+      data: { storeId, name: 'Dairy & Eggs', nameMm: 'နို့နှင့်ဥ', slug: 'dairy-eggs', description: 'Milk, eggs, cheese' },
     }),
     prisma.category.create({
-      data: { name: 'Condiments', nameMm: 'ဟင်းချက်အရသာ', slug: 'condiments', description: 'Sauces, spices, seasonings' },
+      data: { storeId, name: 'Condiments', nameMm: 'ဟင်းချက်အရသာ', slug: 'condiments', description: 'Sauces, spices, seasonings' },
     }),
   ]);
 
@@ -175,7 +294,7 @@ async function main() {
   ];
 
   for (const product of products) {
-    await prisma.product.create({ data: product });
+    await prisma.product.create({ data: { ...product, storeId } });
   }
 
   console.log(`✅ ${products.length} Products created`);
@@ -193,7 +312,7 @@ async function main() {
   ];
 
   for (const customer of customers) {
-    await prisma.customer.create({ data: customer });
+    await prisma.customer.create({ data: { ...customer, storeId } });
   }
 
   console.log(`✅ ${customers.length} Customers created`);
@@ -245,6 +364,7 @@ async function main() {
 
       await prisma.sale.create({
         data: {
+          storeId,
           invoiceNumber: invoiceNum,
           userId: [admin.id, manager.id, cashier.id][Math.floor(Math.random() * 3)],
           customerId: customer?.id || null,
@@ -275,6 +395,7 @@ async function main() {
 
     await prisma.expense.create({
       data: {
+        storeId,
         category: expenseCategories[Math.floor(Math.random() * expenseCategories.length)],
         amount: (Math.floor(Math.random() * 50) + 5) * 1000,
         description: `Sample expense ${i + 1}`,

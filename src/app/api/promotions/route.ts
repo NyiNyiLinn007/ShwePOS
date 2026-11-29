@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { handleApiError, requireRole, validateCsrf } from '@/lib/apiAuth';
+import { handleApiError, requirePermission, validateCsrf } from '@/lib/apiAuth';
 import { createPromotionSchema } from '@/lib/validations';
 import { createPromotion, listPromotions } from '@/services/promotionService';
 
 export async function GET() {
   try {
-    await requireRole('MANAGER', 'ADMIN');
-    const promos = await listPromotions();
+    const user = await requirePermission('promotions', 'view');
+    const promos = await listPromotions(user.storeId);
     return NextResponse.json(promos, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     return handleApiError(error, 'Failed to fetch promotions');
@@ -16,7 +16,7 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   try {
     await validateCsrf(request);
-    const user = await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('promotions', 'edit');
     const parsed = createPromotionSchema.safeParse(await request.json());
     if (!parsed.success) {
       return NextResponse.json(

@@ -29,7 +29,10 @@ import {
   Receipt,
   Download,
   Printer,
+  Lock,
+  Info,
 } from '@/components/ui/Icons';
+import { PlanUpgradeGate } from '@/components/plan/PlanUpgradeGate';
 import { downloadReportCsv } from '@/components/reports/ReportExportModal';
 
 const ReportSummaryPrintModal = dynamic(
@@ -106,6 +109,14 @@ interface HourlyData {
   revenue: number;
 }
 
+interface ReportPlanLimit {
+  reportHistoryDays: number;
+  earliestAllowedDate: string | null;
+  wasClamped: boolean;
+  effectiveStartDate: string;
+  effectiveEndDate: string;
+}
+
 interface ReportData {
   summary: ReportSummary;
   dailySales: DailySale[];
@@ -113,6 +124,7 @@ interface ReportData {
   topProducts: TopProduct[];
   categoryBreakdown: CategoryBreakdown[];
   hourlyDistribution: HourlyData[];
+  planLimit?: ReportPlanLimit;
 }
 
 /* ---------- Constants ---------- */
@@ -254,7 +266,15 @@ function PieTooltip({
 
 /* ---------- Component ---------- */
 
-export function ReportsClient() {
+interface ReportsClientProps {
+  canUseAdvancedReports?: boolean;
+  currentPlanCode?: string;
+}
+
+export function ReportsClient({
+  canUseAdvancedReports = true,
+  currentPlanCode = 'PRO',
+}: ReportsClientProps) {
   const { language, t } = useI18n();
   const { addToast } = useToast();
   const tRef = useRef(t);
@@ -416,25 +436,30 @@ export function ReportsClient() {
         >
           {(
             [
-              { key: 'pnl', en: 'Sales & P&L', mm: 'အရောင်းနှင့် အမြတ်ရှုံး' },
-              { key: 'inventory', en: 'Inventory Valuation & Reorder', mm: 'ကုန်တန်ဖိုးနှင့် ပြန်မှာရန်' },
-              { key: 'aging', en: 'AR / AP Aging', mm: 'အကြွေးသက်တမ်း စစ်တမ်း' },
-              { key: 'cashier', en: 'Cashier Performance', mm: 'ဝန်ထမ်း စွမ်းဆောင်ရည်' },
+              { key: 'pnl', en: 'Sales & P&L', mm: 'အရောင်းနှင့် အမြတ်ရှုံး', pro: false },
+              { key: 'inventory', en: 'Inventory Valuation & Reorder', mm: 'ကုန်တန်ဖိုးနှင့် ပြန်မှာရန်', pro: true },
+              { key: 'aging', en: 'AR / AP Aging', mm: 'အကြွေးသက်တမ်း စစ်တမ်း', pro: true },
+              { key: 'cashier', en: 'Cashier Performance', mm: 'ဝန်ထမ်း စွမ်းဆောင်ရည်', pro: true },
             ] as const
-          ).map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              className={`btn btn-sm ${activeTab === tab.key ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={() => setActiveTab(tab.key)}
-            >
-              {t(tab.en, tab.mm)}
-            </button>
-          ))}
+          ).map((tab) => {
+            const locked = tab.pro && !canUseAdvancedReports;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                className={`btn btn-sm ${activeTab === tab.key ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() => setActiveTab(tab.key)}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+              >
+                {t(tab.en, tab.mm)}
+                {locked && <Lock size={12} strokeWidth={2} />}
+              </button>
+            );
+          })}
         </div>
 
         {/* Date Range Selector (shared by P&L and Cashier Performance) */}
-        {(activeTab === 'pnl' || activeTab === 'cashier') && (
+        {(activeTab === 'pnl' || (activeTab === 'cashier' && canUseAdvancedReports)) && (
         <div
           className="glass-card"
           style={{
@@ -491,11 +516,47 @@ export function ReportsClient() {
         </div>
         )}
 
-        {activeTab === 'inventory' && <InventoryAnalyticsTab />}
-        {activeTab === 'aging' && <AgingReportTab />}
-        {activeTab === 'cashier' && (
-          <CashierPerformanceTab startDate={activeRange.start} endDate={activeRange.end} />
+        {activeTab === 'pnl' && data?.planLimit?.wasClamped && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '10px 14px',
+              marginBottom: 'var(--space-md)',
+              borderRadius: 'var(--radius-md)',
+              background: 'color-mix(in srgb, var(--accent-primary) 12%, var(--bg-secondary))',
+              border: '1px solid color-mix(in srgb, var(--accent-primary) 35%, var(--border-default))',
+              fontSize: 'var(--text-xs)',
+            }}
+          >
+            <Info size={15} style={{ color: 'var(--accent-primary)', flexShrink: 0 }} />
+            <span>
+              {language === 'mm'
+                ? `${currentPlanCode} Plan တွင် နောက်ဆုံး ${data.planLimit.reportHistoryDays} ရက်စာ (${data.planLimit.earliestAllowedDate} မှစ၍) အစီရင်ခံစာကိုသာ ကြည့်နိုင်ပါသည်။ အကန့်အသတ်မရှိ ကြည့်ရန် Pro Plan အဆင့်မြှင့်တင်ပါ။`
+                : `Your ${currentPlanCode} plan displays up to ${data.planLimit.reportHistoryDays} days of report history (from ${data.planLimit.earliestAllowedDate}). Upgrade to Pro for unlimited history.`}
+            </span>
+          </div>
         )}
+
+        {activeTab === 'inventory' &&
+          (canUseAdvancedReports ? (
+            <InventoryAnalyticsTab />
+          ) : (
+            <PlanUpgradeGate feature="advancedReports" currentPlanCode={currentPlanCode} />
+          ))}
+        {activeTab === 'aging' &&
+          (canUseAdvancedReports ? (
+            <AgingReportTab />
+          ) : (
+            <PlanUpgradeGate feature="advancedReports" currentPlanCode={currentPlanCode} />
+          ))}
+        {activeTab === 'cashier' &&
+          (canUseAdvancedReports ? (
+            <CashierPerformanceTab startDate={activeRange.start} endDate={activeRange.end} />
+          ) : (
+            <PlanUpgradeGate feature="advancedReports" currentPlanCode={currentPlanCode} />
+          ))}
 
         {activeTab === 'pnl' && (loading ? (
           <div className="empty-state">

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { ApiError, handleApiError, requireAuth, validateCsrf } from '@/lib/apiAuth';
+import { ApiError, handleApiError, requirePermission, validateCsrf } from '@/lib/apiAuth';
 import { shiftCashMovementSchema } from '@/lib/validations';
 import { roundMoney, toNumber } from '@/lib/number';
 import { summarizeShiftCash } from '@/lib/shiftUtils';
@@ -11,7 +11,7 @@ export async function POST(
 ) {
   try {
     await validateCsrf(request);
-    const user = await requireAuth();
+    const user = await requirePermission('shifts', 'edit');
     const { id } = await params;
 
     const parsed = shiftCashMovementSchema.safeParse(await request.json());
@@ -26,11 +26,10 @@ export async function POST(
     const amount = roundMoney(rawAmount);
 
     const updatedShift = await prisma.$transaction(async (tx) => {
-      // Serialize cash drawer movements against concurrent PAID_OUT overdrafts and shift close
-      await tx.$executeRaw`SELECT 1 FROM "Shift" WHERE "id" = ${id} FOR UPDATE`;
+      await tx.$executeRaw`SELECT 1 FROM "Shift" WHERE "id" = ${id} AND "storeId" = ${user.storeId} FOR UPDATE`;
 
-      const shift = await tx.shift.findUnique({
-        where: { id },
+      const shift = await tx.shift.findFirst({
+        where: { id, storeId: user.storeId },
         include: {
           cashDrawerMovements: {
             select: { type: true, amount: true },
@@ -58,6 +57,7 @@ export async function POST(
 
       await tx.cashDrawerMovement.create({
         data: {
+          storeId: user.storeId,
           shiftId: shift.id,
           userId: user.id,
           type,

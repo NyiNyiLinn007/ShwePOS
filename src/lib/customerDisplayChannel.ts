@@ -27,19 +27,49 @@ export interface CustomerDisplayPayload {
   updatedAt: number;
 }
 
-const CHANNEL_NAME = 'shwepos-customer-display-v1';
-const STORAGE_KEY = 'shwepos-customer-display-snapshot';
+const ACTIVE_STORE_KEY = 'shwepos-active-store-id';
+const BASE_CHANNEL_NAME = 'shwepos-customer-display-v1';
+const BASE_STORAGE_KEY = 'shwepos-customer-display-snapshot';
 
-export function broadcastCustomerDisplay(payload: CustomerDisplayPayload): void {
+export function setActiveCustomerDisplayStoreId(storeId: string): void {
   if (typeof window === 'undefined') return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    localStorage.setItem(ACTIVE_STORE_KEY, storeId);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function getScopedKeys(storeId?: string): { channelName: string; storageKey: string } {
+  let effectiveId = storeId;
+  if (!effectiveId && typeof window !== 'undefined') {
+    try {
+      effectiveId = localStorage.getItem(ACTIVE_STORE_KEY) || undefined;
+    } catch {
+      effectiveId = undefined;
+    }
+  }
+  const suffix = effectiveId ? `:${effectiveId}` : '';
+  return {
+    channelName: `${BASE_CHANNEL_NAME}${suffix}`,
+    storageKey: `${BASE_STORAGE_KEY}${suffix}`,
+  };
+}
+
+export function broadcastCustomerDisplay(
+  payload: CustomerDisplayPayload,
+  storeId?: string
+): void {
+  if (typeof window === 'undefined') return;
+  const { channelName, storageKey } = getScopedKeys(storeId);
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(payload));
   } catch {
     // ignore storage quota errors
   }
   try {
     if (typeof BroadcastChannel !== 'undefined') {
-      const ch = new BroadcastChannel(CHANNEL_NAME);
+      const ch = new BroadcastChannel(channelName);
       ch.postMessage(payload);
       ch.close();
     }
@@ -48,10 +78,11 @@ export function broadcastCustomerDisplay(payload: CustomerDisplayPayload): void 
   }
 }
 
-export function readCustomerDisplaySnapshot(): CustomerDisplayPayload | null {
+export function readCustomerDisplaySnapshot(storeId?: string): CustomerDisplayPayload | null {
   if (typeof window === 'undefined') return null;
+  const { storageKey } = getScopedKeys(storeId);
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(storageKey);
     if (!raw) return null;
     return JSON.parse(raw) as CustomerDisplayPayload;
   } catch {
@@ -60,13 +91,15 @@ export function readCustomerDisplaySnapshot(): CustomerDisplayPayload | null {
 }
 
 export function subscribeCustomerDisplay(
-  onUpdate: (payload: CustomerDisplayPayload) => void
+  onUpdate: (payload: CustomerDisplayPayload) => void,
+  storeId?: string
 ): () => void {
   if (typeof window === 'undefined') return () => {};
+  const { channelName, storageKey } = getScopedKeys(storeId);
 
   let ch: BroadcastChannel | null = null;
   if (typeof BroadcastChannel !== 'undefined') {
-    ch = new BroadcastChannel(CHANNEL_NAME);
+    ch = new BroadcastChannel(channelName);
     ch.onmessage = (event) => {
       if (event.data && typeof event.data === 'object') {
         onUpdate(event.data as CustomerDisplayPayload);
@@ -75,7 +108,7 @@ export function subscribeCustomerDisplay(
   }
 
   const handleStorage = (event: StorageEvent) => {
-    if (event.key === STORAGE_KEY && event.newValue) {
+    if (event.key === storageKey && event.newValue) {
       try {
         onUpdate(JSON.parse(event.newValue) as CustomerDisplayPayload);
       } catch {

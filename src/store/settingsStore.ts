@@ -6,7 +6,7 @@ import { persist } from 'zustand/middleware';
 // ============================================
 // ShwePOS Business Settings Store
 // Holds business profile + tax/currency/loyalty settings
-// Syncs across Receipt, Sidebar, POS, etc.
+// Scoped per activeStoreId so multi-store switches refresh immediately.
 // ============================================
 
 export interface BusinessSettings {
@@ -27,19 +27,13 @@ export interface BusinessSettings {
 }
 
 interface SettingsState extends BusinessSettings {
-  /** Whether settings have been loaded from API at least once */
+  storeId: string | null;
   loaded: boolean;
-  /** Epoch ms of last successful server settings sync */
   lastSyncedAt: number | null;
-
-  /** Update all business settings at once */
-  updateSettings: (settings: Partial<BusinessSettings>) => void;
-
-  /** Set the tax rate */
+  updateSettings: (settings: Partial<BusinessSettings>, storeId?: string | null) => void;
   setTaxRate: (rate: number) => void;
-
-  /** Mark settings as loaded */
-  setLoaded: () => void;
+  setLoaded: (storeId?: string | null) => void;
+  resetForStore: (storeId: string) => void;
 }
 
 const DEFAULT_SETTINGS: BusinessSettings = {
@@ -63,19 +57,39 @@ export const useSettingsStore = create<SettingsState>()(
   persist(
     (set) => ({
       ...DEFAULT_SETTINGS,
+      storeId: null,
       loaded: false,
       lastSyncedAt: null,
 
-      updateSettings: (settings) =>
-        set((state) => ({ ...state, ...settings, lastSyncedAt: Date.now() })),
+      updateSettings: (settings, storeId) =>
+        set((state) => ({
+          ...state,
+          ...settings,
+          ...(storeId !== undefined ? { storeId } : {}),
+          lastSyncedAt: Date.now(),
+        })),
 
       setTaxRate: (rate) => set({ taxRate: Math.max(0, Math.min(100, rate)) }),
 
-      setLoaded: () => set({ loaded: true, lastSyncedAt: Date.now() }),
+      setLoaded: (storeId) =>
+        set((state) => ({
+          loaded: true,
+          lastSyncedAt: Date.now(),
+          ...(storeId !== undefined ? { storeId } : { storeId: state.storeId }),
+        })),
+
+      resetForStore: (storeId) =>
+        set({
+          ...DEFAULT_SETTINGS,
+          storeId,
+          loaded: false,
+          lastSyncedAt: null,
+        }),
     }),
     {
       name: 'shwepos-settings',
       partialize: (state) => ({
+        storeId: state.storeId,
         businessName: state.businessName,
         businessNameMm: state.businessNameMm,
         address: state.address,

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { handleApiError, requireRole, validateCsrf } from '@/lib/apiAuth';
+import { handleApiError, requirePermission, validateCsrf } from '@/lib/apiAuth';
 import { completeStocktakeSchema } from '@/lib/validations';
 import { completeStocktakeSession } from '@/services/stocktakeService';
 
@@ -9,7 +9,7 @@ export async function POST(
 ) {
   try {
     await validateCsrf(request);
-    const user = await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('stocktake', 'edit');
     const { id } = await params;
     const body = await request.json().catch(() => ({}));
     const parsed = completeStocktakeSchema.safeParse(body);

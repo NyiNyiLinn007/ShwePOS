@@ -1,12 +1,17 @@
 import prisma from '@/lib/prisma';
 import { SalesClient } from '@/components/sales/SalesClient';
-import { requirePageRole } from '@/lib/pageAuth';
+import { requirePagePermission } from '@/lib/pageAuth';
 import { serializePrismaData } from '@/lib/number';
 
 export default async function SalesPage() {
-  await requirePageRole('MANAGER', 'ADMIN');
+  const session = await requirePagePermission('sales', 'view');
+  const where =
+    session.user.role === 'CASHIER'
+      ? { storeId: session.user.storeId, userId: session.user.id }
+      : { storeId: session.user.storeId };
 
   const sales = await prisma.sale.findMany({
+    where,
     include: {
       items: {
         include: {

@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { handleApiError, requireAuth, validateCsrf } from '@/lib/apiAuth';
+import { handleApiError, requirePermission, validateCsrf } from '@/lib/apiAuth';
 import { createQuotationSchema } from '@/lib/validations';
 import { createQuotation, listQuotations } from '@/services/quotationService';
 
 export async function GET() {
   try {
-    await requireAuth();
-    const quotes = await listQuotations();
+    const user = await requirePermission('quotations', 'view');
+    const quotes = await listQuotations(user.storeId);
     return NextResponse.json(quotes, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     return handleApiError(error, 'Failed to fetch quotations');
@@ -16,7 +16,7 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   try {
     await validateCsrf(request);
-    const user = await requireAuth();
+    const user = await requirePermission('quotations', 'edit');
     const parsed = createQuotationSchema.safeParse(await request.json());
     if (!parsed.success) {
       return NextResponse.json(

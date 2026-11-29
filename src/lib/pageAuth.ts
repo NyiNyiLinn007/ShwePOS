@@ -1,62 +1,91 @@
 /**
  * Server-side page auth helpers for dashboard route protection.
- * Includes single-session enforcement via sessionVersion check.
+ * Includes single-session enforcement via sessionVersion check and active Store context.
  */
 import { cache } from 'react';
 import { redirect } from 'next/navigation';
 import { auth } from '@/lib/auth';
-import { prisma } from '@/lib/prisma';
 import type { UserRole } from '@/lib/constants';
+import {
+  hasModulePermission,
+  type ModuleKey,
+  type PermissionAction,
+} from '@/lib/permissions';
+import {
+  resolveAuthUserFromDb,
+  type ActiveStoreContext,
+  type StoreSummary,
+} from '@/lib/tenantContext';
+
+export interface VerifiedPageSession {
+  expires: string;
+  user: {
+    id: string;
+    name: string;
+    email: string;
+    role: UserRole;
+    sessionVersion: number;
+    isPlatformAdmin: boolean;
+    activeStoreId: string;
+    storeId: string;
+    store: ActiveStoreContext;
+    stores: StoreSummary[];
+  };
+}
 
 /**
- * Per-request memoized session + DB user verification so (dashboard)/layout.tsx
- * and child page.tsx share a single auth() + prisma.user.findUnique() round-trip
- * without caching across requests or weakening single-session revocation.
+ * Per-request memoized session + DB user + active Store verification so
+ * (dashboard)/layout.tsx and child page.tsx share a single DB round-trip.
  */
-const getVerifiedPageSession = cache(async () => {
+export const getVerifiedPageSession = cache(async () => {
   const session = await auth();
   if (!session?.user?.id) {
     return { status: 'unauthenticated' as const };
   }
 
   const tokenVersion = (session.user as { sessionVersion?: number }).sessionVersion ?? 0;
-  const dbUser = await prisma.user.findUnique({
-    where: { id: session.user.id },
-    select: {
-      id: true,
-      name: true,
-      email: true,
-      role: true,
-      isActive: true,
-      sessionVersion: true,
-    },
+  const jwtActiveStoreId =
+    (session.user as { activeStoreId?: string | null }).activeStoreId ?? null;
+
+  const resolved = await resolveAuthUserFromDb({
+    userId: session.user.id,
+    tokenVersion,
+    jwtActiveStoreId,
   });
 
-  if (!dbUser || !dbUser.isActive || tokenVersion !== dbUser.sessionVersion) {
+  if (resolved.status === 'expired') {
+    return { status: 'expired' as const };
+  }
+  if (resolved.status === 'suspended' || resolved.status === 'no_store') {
     return { status: 'expired' as const };
   }
 
+  const verified: VerifiedPageSession = {
+    expires: session.expires,
+    user: {
+      id: resolved.user.id,
+      name: resolved.user.name,
+      email: resolved.user.email,
+      role: resolved.user.role,
+      sessionVersion: resolved.user.sessionVersion,
+      isPlatformAdmin: resolved.user.isPlatformAdmin,
+      activeStoreId: resolved.user.storeId,
+      storeId: resolved.user.storeId,
+      store: resolved.user.store,
+      stores: resolved.user.stores,
+    },
+  };
+
   return {
     status: 'ok' as const,
-    session: {
-      ...session,
-      user: {
-        ...session.user,
-        id: dbUser.id,
-        name: dbUser.name,
-        email: dbUser.email,
-        role: dbUser.role as UserRole,
-        sessionVersion: dbUser.sessionVersion,
-      },
-    },
+    session: verified,
   };
 });
 
 /**
  * Get session or redirect to login. Use in server components.
- * Also validates sessionVersion to enforce single-session policy.
  */
-export async function requirePageAuth() {
+export async function requirePageAuth(): Promise<VerifiedPageSession> {
   const result = await getVerifiedPageSession();
   if (result.status === 'unauthenticated') {
     redirect('/login');
@@ -68,13 +97,44 @@ export async function requirePageAuth() {
 }
 
 /**
- * Get session and check role, or redirect to dashboard with error.
- * Use in server components for role-gated pages.
+ * Backward-compatible coarse role gate for server components.
  */
-export async function requirePageRole(...allowedRoles: UserRole[]) {
+export async function requirePageRole(...allowedRoles: UserRole[]): Promise<VerifiedPageSession> {
   const session = await requirePageAuth();
-  const userRole = session.user.role as UserRole;
+  const userRole = session.user.role;
   if (!allowedRoles.includes(userRole)) {
+    redirect('/');
+  }
+  return session;
+}
+
+/**
+ * Fine-grained StoreRole permission gate for server pages.
+ */
+export async function requirePagePermission(
+  module: ModuleKey,
+  action: PermissionAction = 'view'
+): Promise<VerifiedPageSession> {
+  const session = await requirePageAuth();
+  if (
+    !hasModulePermission(
+      session.user.store.permissions,
+      module,
+      action,
+      session.user.store.isOwner
+    )
+  ) {
+    redirect('/');
+  }
+  return session;
+}
+
+/**
+ * Require Platform Super Admin privileges for /admin pages.
+ */
+export async function requirePagePlatformAdmin(): Promise<VerifiedPageSession> {
+  const session = await requirePageAuth();
+  if (!session.user.isPlatformAdmin) {
     redirect('/');
   }
   return session;

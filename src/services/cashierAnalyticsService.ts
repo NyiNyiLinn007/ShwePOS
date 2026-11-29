@@ -38,9 +38,11 @@ export interface CashierPerformanceReport {
 }
 
 export async function generateCashierPerformanceReport(params: {
+  storeId: string;
   startDate?: string | null;
   endDate?: string | null;
-} = {}): Promise<CashierPerformanceReport> {
+}): Promise<CashierPerformanceReport> {
+  const { storeId } = params;
   const todayRange = getTodayRange();
   const defaultStart = new Date(todayRange.start.getTime() - 29 * 86400_000);
 
@@ -69,13 +71,17 @@ export async function generateCashierPerformanceReport(params: {
     throw new ApiError('Date range cannot exceed 366 days', 400);
   }
 
-  const [users, sales, adjustments, overrides, shifts] = await Promise.all([
-    prisma.user.findMany({
-      select: { id: true, name: true, email: true, role: true },
-      orderBy: { name: 'asc' },
+  const [members, sales, adjustments, overrides, shifts] = await Promise.all([
+    prisma.storeMember.findMany({
+      where: { storeId },
+      select: {
+        user: { select: { id: true, name: true, email: true, role: true } },
+        storeRole: { select: { name: true, systemKey: true } },
+      },
+      orderBy: { user: { name: 'asc' } },
     }),
     prisma.sale.findMany({
-      where: { createdAt: { gte: start, lte: end } },
+      where: { storeId, createdAt: { gte: start, lte: end } },
       select: {
         userId: true,
         status: true,
@@ -84,7 +90,7 @@ export async function generateCashierPerformanceReport(params: {
       },
     }),
     prisma.saleAdjustment.findMany({
-      where: { createdAt: { gte: start, lte: end } },
+      where: { storeId, createdAt: { gte: start, lte: end } },
       select: {
         amount: true,
         approverUserId: true,
@@ -93,6 +99,7 @@ export async function generateCashierPerformanceReport(params: {
     }),
     prisma.auditLog.findMany({
       where: {
+        storeId,
         action: 'PRICE_OVERRIDE',
         createdAt: { gte: start, lte: end },
       },
@@ -100,6 +107,7 @@ export async function generateCashierPerformanceReport(params: {
     }),
     prisma.shift.findMany({
       where: {
+        storeId,
         status: 'CLOSED',
         closedAt: { gte: start, lte: end },
       },
@@ -108,12 +116,13 @@ export async function generateCashierPerformanceReport(params: {
   ]);
 
   const map = new Map<string, CashierPerformanceRow>();
-  for (const u of users) {
+  for (const m of members) {
+    const u = m.user;
     map.set(u.id, {
       userId: u.id,
       name: u.name,
       email: u.email,
-      role: u.role,
+      role: m.storeRole.name || u.role,
       invoiceCount: 0,
       netSales: 0,
       avgBasketSize: 0,

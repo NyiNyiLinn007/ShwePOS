@@ -1,20 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { createProductSchema } from '@/lib/validations';
-import { requireRole, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { assertPlanFeature, assertStoreQuota } from '@/lib/plans';
 import { serializePrismaData } from '@/lib/number';
 import { isFractionalUnit, parseMyanmarDateBoundary } from '@/lib/utils';
 
 export async function GET(request: NextRequest) {
   try {
-    await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('products', 'view');
 
     const searchParams = request.nextUrl.searchParams;
     const search = searchParams.get('search') || '';
     const categoryId = searchParams.get('categoryId') || '';
     const includeInactive = searchParams.get('includeInactive') === 'true';
 
-    const where: Record<string, unknown> = {};
+    const where: Record<string, unknown> = {
+      storeId: user.storeId,
+    };
 
     if (!includeInactive) {
       where.isActive = true;
@@ -59,7 +62,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     await validateCsrf(request);
-    const user = await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('products', 'edit');
 
     const body = await request.json();
     const parsed = createProductSchema.safeParse(body);
@@ -71,9 +74,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Check for duplicate SKU
+    if (parsed.data.isActive !== false) {
+      await assertStoreQuota({
+        storeId: user.storeId,
+        planQuotas: user.store.planQuotas,
+        quota: 'products',
+      });
+    }
+
     const existingSku = await prisma.product.findUnique({
-      where: { sku: parsed.data.sku },
+      where: { storeId_sku: { storeId: user.storeId, sku: parsed.data.sku } },
     });
 
     if (existingSku) {
@@ -85,7 +95,6 @@ export async function POST(request: NextRequest) {
 
     const normalizedBarcode = parsed.data.barcode?.trim() || null;
 
-    // Validate integer stock, lowStockThreshold, and packaging conversionFactor for non-fractional base units
     if (!isFractionalUnit(parsed.data.unit)) {
       if (!Number.isInteger(parsed.data.stockQuantity)) {
         return NextResponse.json(
@@ -104,12 +113,17 @@ export async function POST(request: NextRequest) {
     const cleanUnits = (parsed.data.productUnits ?? [])
       .filter((u) => u.unitName.trim().length > 0 && u.conversionFactor > 0)
       .map((u) => ({
+        storeId: user.storeId,
         unitName: u.unitName.trim(),
         nameMm: u.nameMm?.trim() || null,
         conversionFactor: u.conversionFactor,
         sellingPrice: u.sellingPrice,
         barcode: u.barcode?.trim() || null,
       }));
+
+    if (cleanUnits.length > 0) {
+      assertPlanFeature(user.store.planFeatures, 'multiUnitPackaging');
+    }
 
     if (!isFractionalUnit(parsed.data.unit)) {
       const fractionalUnit = cleanUnits.find((u) => !Number.isInteger(u.conversionFactor));
@@ -123,7 +137,6 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Check duplicate unitName or barcode inside payload
     const unitNamesSeen = new Set<string>();
     const payloadBarcodes = new Set<string>();
     if (normalizedBarcode) payloadBarcodes.add(normalizedBarcode);
@@ -147,16 +160,15 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Check cross-table barcode uniqueness across Product.barcode AND ProductUnit.barcode
     if (payloadBarcodes.size > 0) {
       const barcodeList = Array.from(payloadBarcodes);
       const [dupProd, dupUnit] = await Promise.all([
         prisma.product.findFirst({
-          where: { barcode: { in: barcodeList } },
+          where: { storeId: user.storeId, barcode: { in: barcodeList } },
           select: { barcode: true },
         }),
         prisma.productUnit.findFirst({
-          where: { barcode: { in: barcodeList } },
+          where: { storeId: user.storeId, barcode: { in: barcodeList } },
           select: { barcode: true },
         }),
       ]);
@@ -168,9 +180,8 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Verify category exists
-    const category = await prisma.category.findUnique({
-      where: { id: parsed.data.categoryId },
+    const category = await prisma.category.findFirst({
+      where: { id: parsed.data.categoryId, storeId: user.storeId },
     });
 
     if (!category) {
@@ -187,6 +198,7 @@ export async function POST(request: NextRequest) {
     const product = await prisma.$transaction(async (tx) => {
       const created = await tx.product.create({
         data: {
+          storeId: user.storeId,
           name: parsed.data.name,
           nameMm: parsed.data.nameMm ?? null,
           sku: parsed.data.sku,
@@ -226,6 +238,7 @@ export async function POST(request: NextRequest) {
       if (parsed.data.stockQuantity > 0) {
         await tx.stockMovement.create({
           data: {
+            storeId: user.storeId,
             productId: created.id,
             userId: user.id,
             quantity: parsed.data.stockQuantity,

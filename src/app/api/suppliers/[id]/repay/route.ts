@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireRole, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
 import { repaySupplierDebtSchema } from '@/lib/validations';
 import { repaySupplierDebt } from '@/services/supplierService';
 
@@ -9,7 +9,7 @@ export async function POST(
 ) {
   try {
     await validateCsrf(request);
-    const user = await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('suppliers', 'edit');
     const { id } = await params;
 
     const parsed = repaySupplierDebtSchema.safeParse(await request.json());

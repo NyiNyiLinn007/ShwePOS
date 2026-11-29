@@ -73,10 +73,12 @@ function getMyanmarDaysAgoDate(daysAgo: number): Date {
 }
 
 export async function generateInventoryAnalytics(params: {
+  storeId: string;
   deadDays?: number;
   velocityDays?: number;
   leadDays?: number;
-} = {}): Promise<InventoryAnalyticsReport> {
+}): Promise<InventoryAnalyticsReport> {
+  const { storeId } = params;
   const deadDays = Math.min(365, Math.max(7, params.deadDays || 30));
   const velocityDays = Math.min(180, Math.max(7, params.velocityDays || 30));
   const leadDays = Math.min(90, Math.max(3, params.leadDays || 14));
@@ -87,7 +89,7 @@ export async function generateInventoryAnalytics(params: {
 
   const [products, recentSaleItems] = await Promise.all([
     prisma.product.findMany({
-      where: { isActive: true },
+      where: { storeId, isActive: true },
       include: {
         category: { select: { id: true, name: true, nameMm: true } },
       },
@@ -96,6 +98,7 @@ export async function generateInventoryAnalytics(params: {
     prisma.saleItem.findMany({
       where: {
         sale: {
+          storeId,
           status: { in: ['COMPLETED', 'PARTIALLY_REFUNDED'] },
           createdAt: { gte: earliestStart },
         },

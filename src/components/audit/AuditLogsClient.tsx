@@ -40,6 +40,14 @@ const ACTION_LABELS: Record<string, { en: string; mm: string }> = {
   EXPENSE_CREATED: { en: 'Expense Recorded', mm: 'အသုံးစရိတ် မှတ်တမ်းတင်ခြင်း' },
   EXPENSE_UPDATED: { en: 'Expense Updated', mm: 'အသုံးစရိတ် ပြင်ဆင်ခြင်း' },
   EXPENSE_DELETED: { en: 'Expense Deleted', mm: 'အသုံးစရိတ် ဖျက်ခြင်း' },
+  ROLE_CREATED: { en: 'Custom Role Created', mm: 'စိတ်ကြိုက်ရာထူး ဖန်တီးခြင်း' },
+  ROLE_UPDATED: { en: 'Role Permissions Updated', mm: 'ရာထူးခွင့်ပြုချက် ပြင်ဆင်ခြင်း' },
+  ROLE_DELETED: { en: 'Custom Role Deleted', mm: 'စိတ်ကြိုက်ရာထူး ဖျက်ခြင်း' },
+  STORE_CREATED: { en: 'Store Branch Created', mm: 'ဆိုင်ခွဲအသစ် ဖွင့်လှစ်ခြင်း' },
+  SUBSCRIPTION_SLIP_SUBMITTED: { en: 'Payment Slip Submitted', mm: 'ငွေလွှဲဘောင်ချာ တင်သွင်းခြင်း' },
+  VOUCHER_REDEEMED: { en: 'Voucher Redeemed', mm: 'Voucher ကုဒ် အသုံးပြုခြင်း' },
+  DEMO_DATA_LOADED: { en: 'Sample Demo Data Loaded', mm: 'နမူနာဒေတာ ထည့်သွင်းခြင်း' },
+  DEMO_DATA_CLEARED: { en: 'Sample Demo Data Cleared', mm: 'နမူနာဒေတာ ရှင်းလင်းခြင်း' },
 };
 
 const ENTITY_LABELS: Record<string, { en: string; mm: string }> = {
@@ -51,6 +59,9 @@ const ENTITY_LABELS: Record<string, { en: string; mm: string }> = {
   PURCHASE_ORDER: { en: 'Purchase Order', mm: 'ကုန်အဝယ်' },
   SHIFT: { en: 'Shift', mm: 'အဆိုင်း' },
   USER: { en: 'User', mm: 'ဝန်ထမ်း' },
+  ROLE: { en: 'Store Role', mm: 'ဝန်ထမ်းရာထူး' },
+  STORE: { en: 'Store', mm: 'ဆိုင်' },
+  SUBSCRIPTION: { en: 'Subscription', mm: 'Plan စာရင်းသွင်းမှု' },
   SETTINGS: { en: 'Settings', mm: 'ဆက်တင်' },
   DATA_MIGRATION: { en: 'Data Migration', mm: 'ဒေတာကူးပြောင်းမှု' },
   STOCKTAKE: { en: 'Stocktake', mm: 'ကုန်လက်ကျန်စစ်ဆေးမှု' },

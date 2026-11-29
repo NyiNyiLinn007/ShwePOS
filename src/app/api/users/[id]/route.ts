@@ -1,9 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import bcrypt from 'bcryptjs';
-import { ApiError, requireRole, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { ApiError, requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { assertStoreQuota } from '@/lib/plans';
 import { updateUserSchema } from '@/lib/validations';
+import { deriveLegacyRole, normalizeRolePermissions } from '@/lib/permissions';
 import { logAudit } from '@/services/auditService';
+
+function mapRoleKeyFromLegacy(legacyRole: string): 'OWNER' | 'MANAGER' | 'CASHIER' {
+  if (legacyRole === 'ADMIN') return 'OWNER';
+  if (legacyRole === 'MANAGER') return 'MANAGER';
+  return 'CASHIER';
+}
 
 export async function PUT(
   request: NextRequest,
@@ -11,32 +19,87 @@ export async function PUT(
 ) {
   try {
     await validateCsrf(request);
-    const adminUser = await requireRole('ADMIN');
+    const operator = await requirePermission('users', 'edit');
 
     const { id } = await params;
     const body = await request.json();
     const parsed = updateUserSchema.parse(body);
 
-    const existing = await prisma.user.findUnique({ where: { id } });
-    if (!existing) {
-      return NextResponse.json({ error: 'User not found' }, { status: 404 });
+    const membership = await prisma.storeMember.findUnique({
+      where: { storeId_userId: { storeId: operator.storeId, userId: id } },
+      include: {
+        user: true,
+        storeRole: true,
+      },
+    });
+    if (!membership) {
+      return NextResponse.json({ error: 'User not found in this store' }, { status: 404 });
     }
 
-    // Prevent self-lockout (demoting or deactivating own admin account)
-    if (id === adminUser.id) {
+    const existing = membership.user;
+
+    // Resolve target StoreRole if changed
+    let targetRole = membership.storeRole;
+    if (parsed.storeRoleId && parsed.storeRoleId !== membership.storeRoleId) {
+      const found = await prisma.storeRole.findFirst({
+        where: { id: parsed.storeRoleId, storeId: operator.storeId },
+      });
+      if (!found) {
+        throw new ApiError('Selected store role not found', 400);
+      }
+      targetRole = found;
+    } else if (parsed.role && !parsed.storeRoleId) {
+      const desiredKey = mapRoleKeyFromLegacy(parsed.role);
+      if (desiredKey !== membership.storeRole.systemKey) {
+        const found = await prisma.storeRole.findFirst({
+          where: { storeId: operator.storeId, systemKey: desiredKey },
+        });
+        if (found) targetRole = found;
+      }
+    }
+
+    const nextIsOwner = targetRole.systemKey === 'OWNER';
+    const nextMemberActive = parsed.isActive !== undefined ? parsed.isActive : membership.isActive;
+
+    if (!membership.isActive && nextMemberActive) {
+      await assertStoreQuota({
+        storeId: operator.storeId,
+        planQuotas: operator.store.planQuotas,
+        quota: 'users',
+      });
+    }
+
+    if ((nextIsOwner || membership.isOwner) && !operator.store.isOwner) {
+      throw new ApiError('Only store owners can modify Owner accounts or roles', 403);
+    }
+
+    if (id === operator.id) {
       if (parsed.isActive === false) {
         throw new ApiError('You cannot deactivate your own account', 400);
       }
-      if (parsed.role !== undefined && parsed.role !== 'ADMIN') {
-        throw new ApiError('You cannot remove your own ADMIN role', 400);
+      if (membership.isOwner && !nextIsOwner) {
+        throw new ApiError('You cannot remove your own Owner role', 400);
       }
     }
 
-    // Normalize email if provided
-    const email = parsed.email ? parsed.email.toLowerCase().trim() : undefined;
+    // Check whether this user belongs to unrelated stores (protects shared multi-store credentials)
+    const [allUserMemberships, operatorOwnedStores] = await Promise.all([
+      prisma.storeMember.findMany({
+        where: { userId: id },
+        select: { storeId: true },
+      }),
+      prisma.storeMember.findMany({
+        where: { userId: operator.id, isOwner: true, isActive: true },
+        select: { storeId: true },
+      }),
+    ]);
+    const operatorOwnedSet = new Set(operatorOwnedStores.map((s) => s.storeId));
+    const hasUnrelatedStore = allUserMemberships.some(
+      (m) => m.storeId !== operator.storeId && !operatorOwnedSet.has(m.storeId)
+    );
 
-    // If email changed, check for duplicates
-    if (email && email !== existing.email) {
+    const email = parsed.email ? parsed.email.toLowerCase().trim() : undefined;
+    if (!hasUnrelatedStore && email && email !== existing.email) {
       const emailTaken = await prisma.user.findUnique({ where: { email } });
       if (emailTaken) {
         return NextResponse.json(
@@ -46,85 +109,132 @@ export async function PUT(
       }
     }
 
-    // Build update data
-    const updateData: Record<string, unknown> = {};
-    if (parsed.name !== undefined) updateData.name = parsed.name;
-    if (email !== undefined) updateData.email = email;
-    if (parsed.role !== undefined) updateData.role = parsed.role;
-    if (parsed.phone !== undefined) updateData.phone = parsed.phone || null;
-    if (parsed.isActive !== undefined) updateData.isActive = parsed.isActive;
+    const nextLegacyRole = deriveLegacyRole(
+      targetRole.systemKey,
+      nextIsOwner,
+      normalizeRolePermissions(targetRole.permissions)
+    );
 
-    // Hash new password if provided
-    if (parsed.password && parsed.password.trim().length > 0) {
-      updateData.password = await bcrypt.hash(parsed.password, 10);
+    const userUpdateData: Record<string, unknown> = {};
+    if (!hasUnrelatedStore) {
+      if (parsed.name !== undefined) userUpdateData.name = parsed.name;
+      if (email !== undefined) userUpdateData.email = email;
+      if (parsed.phone !== undefined) userUpdateData.phone = parsed.phone || null;
+      if (parsed.password && parsed.password.trim().length > 0) {
+        userUpdateData.password = await bcrypt.hash(parsed.password, 10);
+      }
+      if (allUserMemberships.length === 1) {
+        userUpdateData.role = nextLegacyRole;
+        if (parsed.isActive !== undefined) {
+          userUpdateData.isActive = parsed.isActive;
+        }
+      }
     }
 
-    const nextRole = parsed.role ?? existing.role;
-    const nextActive = parsed.isActive ?? existing.isActive;
-    const demotingOrDeactivatingAdmin =
-      existing.role === 'ADMIN' &&
-      existing.isActive &&
-      (nextRole !== 'ADMIN' || !nextActive);
+    const roleChanged = targetRole.id !== membership.storeRoleId;
+    const activeChanged = nextMemberActive !== membership.isActive;
+    const demotingOrDeactivatingOwner =
+      membership.isOwner &&
+      membership.isActive &&
+      (!nextIsOwner || !nextMemberActive);
 
-    // Any credential/authorization change invalidates all JWTs immediately.
     if (
+      roleChanged ||
+      activeChanged ||
       (email !== undefined && email !== existing.email) ||
-      (parsed.role !== undefined && parsed.role !== existing.role) ||
-      (parsed.isActive !== undefined && parsed.isActive !== existing.isActive) ||
-      (parsed.password && parsed.password.trim().length > 0)
+      Boolean(parsed.password && parsed.password.trim().length > 0)
     ) {
-      updateData.sessionVersion = { increment: 1 };
+      userUpdateData.sessionVersion = { increment: 1 };
     }
 
-    const user = await prisma.$transaction(async (tx) => {
-      if (demotingOrDeactivatingAdmin) {
-        const remainingAdmins = await tx.user.count({
-          where: { role: 'ADMIN', isActive: true, id: { not: id } },
+    const updated = await prisma.$transaction(async (tx) => {
+      if (demotingOrDeactivatingOwner) {
+        const remainingOwners = await tx.storeMember.count({
+          where: {
+            storeId: operator.storeId,
+            isOwner: true,
+            isActive: true,
+            userId: { not: id },
+          },
         });
-        if (remainingAdmins < 1) {
-          throw new ApiError('Cannot deactivate or demote the last active ADMIN account', 409);
+        if (remainingOwners < 1) {
+          throw new ApiError('Cannot deactivate or demote the last active Owner of this store', 409);
         }
       }
 
-      const updated = await tx.user.update({
-        where: { id },
-        data: updateData,
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          role: true,
-          phone: true,
-          isActive: true,
-          createdAt: true,
-          updatedAt: true,
+      const updatedMember = await tx.storeMember.update({
+        where: { id: membership.id },
+        data: {
+          storeRoleId: targetRole.id,
+          isOwner: nextIsOwner,
+          isActive: nextMemberActive,
         },
       });
 
+      const updatedUser =
+        Object.keys(userUpdateData).length > 0
+          ? await tx.user.update({
+              where: { id },
+              data: userUpdateData,
+              select: {
+                id: true,
+                name: true,
+                email: true,
+                phone: true,
+                isActive: true,
+                createdAt: true,
+                updatedAt: true,
+              },
+            })
+          : {
+              id: existing.id,
+              name: existing.name,
+              email: existing.email,
+              phone: existing.phone,
+              isActive: existing.isActive,
+              createdAt: existing.createdAt,
+              updatedAt: existing.updatedAt,
+            };
+
       await logAudit(
         {
-          userId: adminUser.id,
+          storeId: operator.storeId,
+          userId: operator.id,
           action: 'USER_UPDATED',
           entityType: 'USER',
-          entityId: updated.id,
-          summary: `Updated user ${updated.name} (Role: ${existing.role} -> ${updated.role}, Active: ${existing.isActive} -> ${updated.isActive})`,
+          entityId: updatedUser.id,
+          summary: `Updated staff ${updatedUser.name} (Role: ${membership.storeRole.name} -> ${targetRole.name}, Active: ${membership.isActive} -> ${updatedMember.isActive})`,
           metadata: {
-            targetUserId: updated.id,
-            targetEmail: updated.email,
-            oldRole: existing.role,
-            newRole: updated.role,
-            oldActive: existing.isActive,
-            newActive: updated.isActive,
-            passwordChanged: Boolean(parsed.password && parsed.password.trim().length > 0),
+            targetUserId: updatedUser.id,
+            targetEmail: updatedUser.email,
+            oldRoleName: membership.storeRole.name,
+            newRoleName: targetRole.name,
+            oldActive: membership.isActive,
+            newActive: updatedMember.isActive,
+            passwordChanged: Boolean(!hasUnrelatedStore && parsed.password && parsed.password.trim().length > 0),
           },
         },
         tx
       );
 
-      return updated;
+      return { updatedUser, updatedMember };
     });
 
-    return NextResponse.json(user);
+    return NextResponse.json({
+      id: updated.updatedUser.id,
+      memberId: updated.updatedMember.id,
+      name: updated.updatedUser.name,
+      email: updated.updatedUser.email,
+      role: nextLegacyRole,
+      storeRoleId: targetRole.id,
+      storeRoleName: targetRole.name,
+      storeRoleSystemKey: targetRole.systemKey,
+      isOwner: updated.updatedMember.isOwner,
+      phone: updated.updatedUser.phone,
+      isActive: updated.updatedMember.isActive && updated.updatedUser.isActive,
+      createdAt: updated.updatedUser.createdAt,
+      updatedAt: updated.updatedUser.updatedAt,
+    });
   } catch (error) {
     return handleApiError(error, 'Failed to update user');
   }
@@ -136,46 +246,66 @@ export async function DELETE(
 ) {
   try {
     await validateCsrf(request);
-    const adminUser = await requireRole('ADMIN');
+    const operator = await requirePermission('users', 'delete');
 
     const { id } = await params;
 
-    if (id === adminUser.id) {
+    if (id === operator.id) {
       throw new ApiError('You cannot deactivate your own account', 400);
     }
 
-    const existing = await prisma.user.findUnique({ where: { id } });
-    if (!existing) {
-      return NextResponse.json({ error: 'User not found' }, { status: 404 });
+    const membership = await prisma.storeMember.findUnique({
+      where: { storeId_userId: { storeId: operator.storeId, userId: id } },
+      include: { user: true },
+    });
+    if (!membership) {
+      return NextResponse.json({ error: 'User not found in this store' }, { status: 404 });
+    }
+    if (membership.isOwner && !operator.store.isOwner) {
+      throw new ApiError('Only store owners can deactivate an Owner account', 403);
     }
 
     await prisma.$transaction(async (tx) => {
-      if (existing.role === 'ADMIN' && existing.isActive) {
-        const remainingAdmins = await tx.user.count({
-          where: { role: 'ADMIN', isActive: true, id: { not: id } },
+      if (membership.isOwner && membership.isActive) {
+        const remainingOwners = await tx.storeMember.count({
+          where: {
+            storeId: operator.storeId,
+            isOwner: true,
+            isActive: true,
+            userId: { not: id },
+          },
         });
-        if (remainingAdmins < 1) {
-          throw new ApiError('Cannot deactivate the last active ADMIN account', 409);
+        if (remainingOwners < 1) {
+          throw new ApiError('Cannot deactivate the last active Owner of this store', 409);
         }
       }
 
-      // Soft delete - deactivate user instead of hard delete
+      await tx.storeMember.update({
+        where: { id: membership.id },
+        data: { isActive: false },
+      });
+
+      const otherActiveMemberships = await tx.storeMember.count({
+        where: { userId: id, isActive: true, storeId: { not: operator.storeId } },
+      });
+
       await tx.user.update({
         where: { id },
         data: {
-          isActive: false,
           sessionVersion: { increment: 1 },
+          ...(otherActiveMemberships === 0 ? { isActive: false } : {}),
         },
       });
 
       await logAudit(
         {
-          userId: adminUser.id,
+          storeId: operator.storeId,
+          userId: operator.id,
           action: 'USER_UPDATED',
           entityType: 'USER',
-          entityId: existing.id,
-          summary: `Deactivated user ${existing.name} (${existing.email})`,
-          metadata: { targetUserId: existing.id, deactivated: true },
+          entityId: membership.user.id,
+          summary: `Deactivated staff ${membership.user.name} (${membership.user.email})`,
+          metadata: { targetUserId: membership.user.id, deactivated: true },
         },
         tx
       );

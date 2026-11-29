@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { requireRole, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
 import { updateCustomerSchema } from '@/lib/validations';
 import { serializePrismaData } from '@/lib/number';
 
@@ -9,14 +9,15 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('customers', 'view');
 
     const { id } = await params;
 
-    const customer = await prisma.customer.findUnique({
-      where: { id },
+    const customer = await prisma.customer.findFirst({
+      where: { id, storeId: user.storeId },
       include: {
         sales: {
+          where: { storeId: user.storeId },
           include: {
             items: {
               include: {
@@ -30,7 +31,7 @@ export async function GET(
           take: 50,
         },
         salePayments: {
-          where: { type: 'DEBT_REPAYMENT' },
+          where: { storeId: user.storeId, type: 'DEBT_REPAYMENT' },
           orderBy: { createdAt: 'desc' },
           take: 25,
         },
@@ -56,7 +57,7 @@ export async function PUT(
 ) {
   try {
     await validateCsrf(request);
-    await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('customers', 'edit');
 
     const { id } = await params;
     const parsed = updateCustomerSchema.parse(await request.json());
@@ -65,7 +66,9 @@ export async function PUT(
     const email = parsed.email !== undefined ? parsed.email?.trim() || null : undefined;
     const address = parsed.address !== undefined ? parsed.address?.trim() || null : undefined;
 
-    const existing = await prisma.customer.findUnique({ where: { id } });
+    const existing = await prisma.customer.findFirst({
+      where: { id, storeId: user.storeId },
+    });
     if (!existing) {
       return NextResponse.json(
         { error: 'Customer not found' },
@@ -75,7 +78,7 @@ export async function PUT(
 
     if (phone && phone !== existing.phone) {
       const phoneExists = await prisma.customer.findUnique({
-        where: { phone },
+        where: { storeId_phone: { storeId: user.storeId, phone } },
       });
       if (phoneExists) {
         return NextResponse.json(
@@ -86,7 +89,7 @@ export async function PUT(
     }
 
     const customer = await prisma.customer.update({
-      where: { id },
+      where: { id: existing.id },
       data: {
         ...(name !== undefined && { name: name || existing.name }),
         ...(phone !== undefined && { phone }),
@@ -111,12 +114,12 @@ export async function DELETE(
 ) {
   try {
     await validateCsrf(_request);
-    await requireRole('ADMIN');
+    const user = await requirePermission('customers', 'delete');
 
     const { id } = await params;
 
-    const existing = await prisma.customer.findUnique({
-      where: { id },
+    const existing = await prisma.customer.findFirst({
+      where: { id, storeId: user.storeId },
       include: {
         sales: { select: { id: true }, take: 1 },
         salePayments: { select: { id: true }, take: 1 },
@@ -144,7 +147,7 @@ export async function DELETE(
       );
     }
 
-    await prisma.customer.delete({ where: { id } });
+    await prisma.customer.delete({ where: { id: existing.id } });
 
     return NextResponse.json({ message: 'Customer deleted successfully' });
   } catch (error) {

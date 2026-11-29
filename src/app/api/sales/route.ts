@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
 import { createSaleSchema } from '@/lib/validations';
 import { createSale, listSales } from '@/services/saleService';
 
 export async function GET(request: NextRequest) {
   try {
-    const user = await requireAuth();
+    const user = await requirePermission('sales', 'view');
     const { searchParams } = new URL(request.url);
 
     const result = await listSales(
@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     await validateCsrf(request);
-    const user = await requireAuth();
+    const user = await requirePermission('pos', 'edit');
     const body = await request.json();
 
     const parsed = createSaleSchema.safeParse(body);

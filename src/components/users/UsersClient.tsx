@@ -1,16 +1,21 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/contexts/ToastContext';
 import { formatDate } from '@/lib/utils';
-import { Plus, User, Pencil, Trash2, X } from '@/components/ui/Icons';
+import { Plus, User, Pencil, Trash2, X, Shield, Users } from '@/components/ui/Icons';
+import { StoreRolesSection, type StoreRoleRecord } from '@/components/users/StoreRolesSection';
 
 interface UserRecord {
   id: string;
   name: string;
   email: string;
   role: string;
+  storeRoleId?: string;
+  storeRoleName?: string;
+  storeRoleSystemKey?: string | null;
+  isOwner?: boolean;
   phone: string | null;
   isActive: boolean;
   createdAt: string | Date;
@@ -22,30 +27,46 @@ interface UserFormData {
   email: string;
   password: string;
   role: string;
+  storeRoleId: string;
   phone: string;
   isActive: boolean;
 }
-
-const ROLES = [{ value: 'ADMIN' }, { value: 'MANAGER' }, { value: 'CASHIER' }];
 
 const emptyUserForm: UserFormData = {
   name: '',
   email: '',
   password: '',
   role: 'CASHIER',
+  storeRoleId: '',
   phone: '',
   isActive: true,
 };
 
 interface UsersClientProps {
   currentUserId: string;
+  isStoreOwner?: boolean;
+  canManageRoles?: boolean;
+  canEditRoles?: boolean;
+  canDeleteRoles?: boolean;
+  canUseCustomRoles?: boolean;
+  currentPlanCode?: string;
 }
 
-export function UsersClient({ currentUserId }: UsersClientProps) {
+export function UsersClient({
+  currentUserId,
+  isStoreOwner = true,
+  canManageRoles = true,
+  canEditRoles = true,
+  canDeleteRoles = true,
+  canUseCustomRoles = true,
+  currentPlanCode = 'PRO',
+}: UsersClientProps) {
   const { t } = useI18n();
   const { addToast } = useToast();
 
+  const [activeTab, setActiveTab] = useState<'users' | 'roles'>('users');
   const [users, setUsers] = useState<UserRecord[]>([]);
+  const [roles, setRoles] = useState<StoreRoleRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [editingUser, setEditingUser] = useState<UserRecord | null>(null);
@@ -56,37 +77,52 @@ export function UsersClient({ currentUserId }: UsersClientProps) {
   const [deleting, setDeleting] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
-  useEffect(() => {
-    void fetchUsers();
-  }, []);
-
-  async function fetchUsers() {
+  const fetchData = useCallback(async () => {
     try {
-      const res = await fetch('/api/users', { cache: 'no-store' });
-      if (res.ok) {
-        const data = await res.json();
-        setUsers(data);
+      const [usersRes, rolesRes] = await Promise.all([
+        fetch('/api/users', { cache: 'no-store' }),
+        fetch('/api/roles', { cache: 'no-store' }),
+      ]);
+      if (usersRes.ok) {
+        setUsers(await usersRes.json());
+      }
+      if (rolesRes.ok) {
+        setRoles(await rolesRes.json());
       }
     } catch {
       addToast(t('failedLoadUsers'), 'error');
     } finally {
       setLoading(false);
     }
-  }
+  }, [addToast, t]);
 
-  function getRoleLabel(role: string): string {
-    return t(role.toLowerCase());
-  }
+  useEffect(() => {
+    void fetchData();
+  }, [fetchData]);
 
-  function getRoleBadgeClass(role: string): string {
-    if (role === 'ADMIN') return 'badge-primary';
-    if (role === 'MANAGER') return 'badge-success';
+  function getRoleBadgeClass(user: UserRecord): string {
+    if (user.isOwner || user.storeRoleSystemKey === 'OWNER' || user.role === 'ADMIN') {
+      return 'badge-primary';
+    }
+    if (user.storeRoleSystemKey === 'MANAGER' || user.role === 'MANAGER') {
+      return 'badge-success';
+    }
     return 'badge-neutral';
   }
 
+  function getRoleDisplayName(user: UserRecord): string {
+    if (user.storeRoleName) return user.storeRoleName;
+    return t(user.role.toLowerCase());
+  }
+
   function openAdd() {
+    const defaultCashier =
+      roles.find((r) => r.systemKey === 'CASHIER') ?? roles[roles.length - 1];
     setEditingUser(null);
-    setForm(emptyUserForm);
+    setForm({
+      ...emptyUserForm,
+      storeRoleId: defaultCashier?.id ?? '',
+    });
     setFormErrors({});
     setShowModal(true);
   }
@@ -98,6 +134,7 @@ export function UsersClient({ currentUserId }: UsersClientProps) {
       email: user.email,
       password: '',
       role: user.role,
+      storeRoleId: user.storeRoleId || '',
       phone: user.phone || '',
       isActive: user.isActive,
     });
@@ -154,10 +191,14 @@ export function UsersClient({ currentUserId }: UsersClientProps) {
       const payload: Record<string, unknown> = {
         name: form.name.trim(),
         email: form.email.trim(),
-        role: form.role,
         phone: form.phone.trim() || null,
         isActive: form.isActive,
       };
+      if (form.storeRoleId) {
+        payload.storeRoleId = form.storeRoleId;
+      } else {
+        payload.role = form.role;
+      }
       if (form.password) {
         payload.password = form.password;
       }
@@ -179,15 +220,15 @@ export function UsersClient({ currentUserId }: UsersClientProps) {
         return;
       }
 
-      if (editingUser) {
-        setUsers((prev) => prev.map((u) => (u.id === editingUser.id ? data : u)));
-        addToast(t('User updated', 'အသုံးပြုသူအပ်ဒိတ်ပြီး'), 'success');
-      } else {
-        setUsers((prev) => [data, ...prev]);
-        addToast(t('User created', 'အသုံးပြုသူအသစ်ဖန်တီးပြီး'), 'success');
-      }
+      addToast(
+        editingUser
+          ? t('User updated', 'အသုံးပြုသူအပ်ဒိတ်ပြီး')
+          : t('User created', 'အသုံးပြုသူအသစ်ဖန်တီးပြီး'),
+        'success'
+      );
 
       closeModal();
+      await fetchData();
     } catch {
       addToast(t('networkError'), 'error');
     } finally {
@@ -211,11 +252,9 @@ export function UsersClient({ currentUserId }: UsersClientProps) {
         return;
       }
 
-      setUsers((prev) =>
-        prev.map((u) => (u.id === deleteTarget.id ? { ...u, isActive: false } : u))
-      );
       addToast(t('userDeactivated'), 'success');
       setDeleteTarget(null);
+      await fetchData();
     } catch {
       addToast(t('networkError'), 'error');
     } finally {
@@ -229,12 +268,13 @@ export function UsersClient({ currentUserId }: UsersClientProps) {
     return (
       u.name.toLowerCase().includes(q) ||
       u.email.toLowerCase().includes(q) ||
-      u.role.toLowerCase().includes(q)
+      (u.storeRoleName || u.role).toLowerCase().includes(q)
     );
   });
 
   const activeCount = users.filter((u) => u.isActive).length;
   const isEditingSelf = editingUser?.id === currentUserId;
+  const assignableRoles = roles.filter((r) => isStoreOwner || r.systemKey !== 'OWNER');
 
   if (loading) {
     return (
@@ -249,195 +289,236 @@ export function UsersClient({ currentUserId }: UsersClientProps) {
     <>
       <div className="page-header">
         <div className="page-title-group">
-          <h1 className="page-title">{t('User Management', 'အသုံးပြုသူစီမံခန့်ခွဲရေး')}</h1>
+          <h1 className="page-title">{t('Staff & Roles', 'ဝန်ထမ်းနှင့် ရာထူးစီမံခန့်ခွဲရေး')}</h1>
           <p className="page-subtitle mm-text">
-            {t('Manage system users and their roles', 'အသုံးပြုသူနှင့်ရာထူးများစီမံပါ')}
+            {t(
+              'Manage store staff accounts and customizable module permissions',
+              'ဆိုင်ဝန်ထမ်းအကောင့်များနှင့် စိတ်ကြိုက်ဖောင်ခွင့်ပြုချက်များ စီမံပါ'
+            )}
           </p>
         </div>
-        <button
-          className="btn btn-primary"
-          onClick={openAdd}
-          style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-        >
-          <Plus size={16} strokeWidth={2} />
-          {t('Add User', 'အသုံးပြုသူထည့်ရန်')}
-        </button>
+        {activeTab === 'users' && (
+          <button
+            className="btn btn-primary"
+            onClick={openAdd}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+          >
+            <Plus size={16} strokeWidth={2} />
+            {t('Add User', 'အသုံးပြုသူထည့်ရန်')}
+          </button>
+        )}
       </div>
 
       <div className="page-body">
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-            gap: 'var(--space-md)',
-            marginBottom: 'var(--space-xl)',
-          }}
-        >
-          <div className="glass-card" style={{ textAlign: 'center', padding: 'var(--space-lg)' }}>
-            <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--primary)' }}>
-              {users.length}
-            </div>
-            <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
-              {t('Total Users', 'စုစုပေါင်း')}
-            </div>
+        {canManageRoles && (
+          <div style={{ display: 'flex', gap: 8, marginBottom: 'var(--space-lg)' }}>
+            <button
+              type="button"
+              className={`btn ${activeTab === 'users' ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setActiveTab('users')}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <Users size={15} />
+              {t('Staff Members', 'ဝန်ထမ်းများ')} ({users.length})
+            </button>
+            <button
+              type="button"
+              className={`btn ${activeTab === 'roles' ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setActiveTab('roles')}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <Shield size={15} />
+              {t('Roles & Permissions', 'ရာထူးနှင့် ခွင့်ပြုချက်များ')} ({roles.length})
+            </button>
           </div>
-          <div className="glass-card" style={{ textAlign: 'center', padding: 'var(--space-lg)' }}>
-            <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--success)' }}>
-              {activeCount}
-            </div>
-            <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
-              {t('Active', 'အသုံးပြုနေဆဲ')}
-            </div>
-          </div>
-          <div className="glass-card" style={{ textAlign: 'center', padding: 'var(--space-lg)' }}>
-            <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--warning)' }}>
-              {users.filter((u) => u.role === 'ADMIN').length}
-            </div>
-            <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
-              {t('Admins', 'အက်ဒမင်')}
-            </div>
-          </div>
-          <div className="glass-card" style={{ textAlign: 'center', padding: 'var(--space-lg)' }}>
-            <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--info)' }}>
-              {users.length - activeCount}
-            </div>
-            <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
-              {t('Inactive', 'ပိတ်ထားသည်')}
-            </div>
-          </div>
-        </div>
+        )}
 
-        <div className="glass-card" style={{ marginBottom: 'var(--space-xl)' }}>
-          <div style={{ marginBottom: 'var(--space-md)' }}>
-            <input
-              type="text"
-              className="input"
-              placeholder={t(
-                'Search users by name, email, or role...',
-                'အမည်၊ အီးမေးလ်၊ ရာထူးဖြင့်ရှာဖွေပါ...'
-              )}
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              style={{ maxWidth: 400 }}
-            />
-          </div>
-
-          {filteredUsers.length === 0 ? (
-            <div className="empty-state">
-              <div className="empty-state-icon">
-                <User size={28} strokeWidth={1.5} />
+        {activeTab === 'roles' && canManageRoles ? (
+          <StoreRolesSection
+            roles={roles}
+            canEditRoles={canEditRoles && canUseCustomRoles}
+            canDeleteRoles={canDeleteRoles && canUseCustomRoles}
+            canUseCustomRoles={canUseCustomRoles}
+            currentPlanCode={currentPlanCode}
+            onRolesChanged={fetchData}
+          />
+        ) : (
+          <>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                gap: 'var(--space-md)',
+                marginBottom: 'var(--space-xl)',
+              }}
+            >
+              <div className="glass-card" style={{ textAlign: 'center', padding: 'var(--space-lg)' }}>
+                <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--primary)' }}>
+                  {users.length}
+                </div>
+                <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
+                  {t('Total Users', 'စုစုပေါင်း')}
+                </div>
               </div>
-              <div className="empty-state-title">
-                {t('No users found', 'အသုံးပြုသူမတွေ့ပါ')}
+              <div className="glass-card" style={{ textAlign: 'center', padding: 'var(--space-lg)' }}>
+                <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--success)' }}>
+                  {activeCount}
+                </div>
+                <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
+                  {t('Active', 'အသုံးပြုနေဆဲ')}
+                </div>
+              </div>
+              <div className="glass-card" style={{ textAlign: 'center', padding: 'var(--space-lg)' }}>
+                <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--warning)' }}>
+                  {roles.length}
+                </div>
+                <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
+                  {t('Store Roles', 'ဆိုင်ရာထူးများ')}
+                </div>
+              </div>
+              <div className="glass-card" style={{ textAlign: 'center', padding: 'var(--space-lg)' }}>
+                <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--info)' }}>
+                  {users.length - activeCount}
+                </div>
+                <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
+                  {t('Inactive', 'ပိတ်ထားသည်')}
+                </div>
               </div>
             </div>
-          ) : (
-            <div className="table-container">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>{t('Name', 'အမည်')}</th>
-                    <th>{t('Email', 'အီးမေးလ်')}</th>
-                    <th>{t('Role', 'ရာထူး')}</th>
-                    <th>{t('Status', 'အခြေအနေ')}</th>
-                    <th>{t('Created', 'ဖန်တီးသည့်ရက်')}</th>
-                    <th style={{ width: 100 }}>{t('Actions', 'လုပ်ဆောင်ချက်')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredUsers.map((user) => {
-                    const isSelf = user.id === currentUserId;
-                    return (
-                      <tr key={user.id}>
-                        <td>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-sm)' }}>
-                            <div
-                              style={{
-                                width: 36,
-                                height: 36,
-                                borderRadius: '50%',
-                                background: 'var(--bg-tertiary)',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                fontSize: 14,
-                                fontWeight: 700,
-                                color: 'var(--primary)',
-                                flexShrink: 0,
-                              }}
-                            >
-                              {user.name
-                                .split(' ')
-                                .map((p) => p[0])
-                                .join('')
-                                .toUpperCase()
-                                .slice(0, 2)}
-                            </div>
-                            <div>
-                              <div style={{ fontWeight: 600 }}>
-                                {user.name}
-                                {isSelf && (
-                                  <span
-                                    className="badge badge-neutral"
-                                    style={{ marginLeft: 6, fontSize: 10 }}
+
+            <div className="glass-card" style={{ marginBottom: 'var(--space-xl)' }}>
+              <div style={{ marginBottom: 'var(--space-md)' }}>
+                <input
+                  type="text"
+                  className="input"
+                  placeholder={t(
+                    'Search users by name, email, or role...',
+                    'အမည်၊ အီးမေးလ်၊ ရာထူးဖြင့်ရှာဖွေပါ...'
+                  )}
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  style={{ maxWidth: 400 }}
+                />
+              </div>
+
+              {filteredUsers.length === 0 ? (
+                <div className="empty-state">
+                  <div className="empty-state-icon">
+                    <User size={28} strokeWidth={1.5} />
+                  </div>
+                  <div className="empty-state-title">
+                    {t('No users found', 'အသုံးပြုသူမတွေ့ပါ')}
+                  </div>
+                </div>
+              ) : (
+                <div className="table-container">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>{t('Name', 'အမည်')}</th>
+                        <th>{t('Email', 'အီးမေးလ်')}</th>
+                        <th>{t('Role', 'ရာထူး')}</th>
+                        <th>{t('Status', 'အခြေအနေ')}</th>
+                        <th>{t('Created', 'ဖန်တီးသည့်ရက်')}</th>
+                        <th style={{ width: 100 }}>{t('Actions', 'လုပ်ဆောင်ချက်')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredUsers.map((user) => {
+                        const isSelf = user.id === currentUserId;
+                        return (
+                          <tr key={user.id}>
+                            <td>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-sm)' }}>
+                                <div
+                                  style={{
+                                    width: 36,
+                                    height: 36,
+                                    borderRadius: '50%',
+                                    background: 'var(--bg-tertiary)',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    fontSize: 14,
+                                    fontWeight: 700,
+                                    color: 'var(--primary)',
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  {user.name
+                                    .split(' ')
+                                    .map((p) => p[0])
+                                    .join('')
+                                    .toUpperCase()
+                                    .slice(0, 2)}
+                                </div>
+                                <div>
+                                  <div style={{ fontWeight: 600 }}>
+                                    {user.name}
+                                    {isSelf && (
+                                      <span
+                                        className="badge badge-neutral"
+                                        style={{ marginLeft: 6, fontSize: 10 }}
+                                      >
+                                        {t('You', 'သင်')}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {user.phone && (
+                                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
+                                      {user.phone}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            </td>
+                            <td style={{ fontSize: 'var(--text-sm)' }}>{user.email}</td>
+                            <td>
+                              <span className={`badge ${getRoleBadgeClass(user)}`}>
+                                {getRoleDisplayName(user)}
+                              </span>
+                            </td>
+                            <td>
+                              <span
+                                className={`badge ${user.isActive ? 'badge-success' : 'badge-neutral'}`}
+                              >
+                                {user.isActive ? t('active') : t('inactive')}
+                              </span>
+                            </td>
+                            <td style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
+                              {formatDate(user.createdAt)}
+                            </td>
+                            <td>
+                              <div className="table-actions">
+                                <button
+                                  className="btn btn-ghost btn-sm"
+                                  onClick={() => openEdit(user)}
+                                  title={t('edit')}
+                                >
+                                  <Pencil size={15} strokeWidth={1.75} />
+                                </button>
+                                {!isSelf && user.isActive && (
+                                  <button
+                                    className="btn btn-ghost btn-sm"
+                                    onClick={() => setDeleteTarget(user)}
+                                    title={t('deactivate')}
+                                    style={{ color: 'var(--danger)' }}
                                   >
-                                    {t('You', 'သင်')}
-                                  </span>
+                                    <Trash2 size={15} strokeWidth={1.75} />
+                                  </button>
                                 )}
                               </div>
-                              {user.phone && (
-                                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
-                                  {user.phone}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </td>
-                        <td style={{ fontSize: 'var(--text-sm)' }}>{user.email}</td>
-                        <td>
-                          <span className={`badge ${getRoleBadgeClass(user.role)}`}>
-                            {getRoleLabel(user.role)}
-                          </span>
-                        </td>
-                        <td>
-                          <span
-                            className={`badge ${user.isActive ? 'badge-success' : 'badge-neutral'}`}
-                          >
-                            {user.isActive ? t('active') : t('inactive')}
-                          </span>
-                        </td>
-                        <td style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
-                          {formatDate(user.createdAt)}
-                        </td>
-                        <td>
-                          <div className="table-actions">
-                            <button
-                              className="btn btn-ghost btn-sm"
-                              onClick={() => openEdit(user)}
-                              title={t('edit')}
-                            >
-                              <Pencil size={15} strokeWidth={1.75} />
-                            </button>
-                            {!isSelf && user.isActive && (
-                              <button
-                                className="btn btn-ghost btn-sm"
-                                onClick={() => setDeleteTarget(user)}
-                                title={t('deactivate')}
-                                style={{ color: 'var(--danger)' }}
-                              >
-                                <Trash2 size={15} strokeWidth={1.75} />
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
-          )}
-        </div>
+          </>
+        )}
       </div>
 
       {showModal && (
@@ -514,16 +595,17 @@ export function UsersClient({ currentUserId }: UsersClientProps) {
                 )}
               </div>
               <div className="input-group">
-                <label className="input-label">{t('Role', 'ရာထူး')}</label>
+                <label className="input-label">{t('Store Role', 'ဆိုင်ရာထူး')}</label>
                 <select
                   className="input"
-                  value={form.role}
+                  value={form.storeRoleId}
                   disabled={isEditingSelf}
-                  onChange={(e) => handleChange('role', e.target.value)}
+                  onChange={(e) => handleChange('storeRoleId', e.target.value)}
                 >
-                  {ROLES.map((r) => (
-                    <option key={r.value} value={r.value}>
-                      {t(r.value.toLowerCase())}
+                  {assignableRoles.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                      {r.systemKey ? '' : ` (${t('Custom', 'စိတ်ကြိုက်')})`}
                     </option>
                   ))}
                 </select>
@@ -595,8 +677,8 @@ export function UsersClient({ currentUserId }: UsersClientProps) {
             <div className="modal-body">
               <p>
                 {t(
-                  `Are you sure you want to deactivate "${deleteTarget.name}"? They will no longer be able to log in.`,
-                  `"${deleteTarget.name}" ကို ပိတ်ထားလိုသည်မှာ သေချာပါသလား? ၎င်းသည် ဝင်ရောက်ခွင့်ရမည်မဟုတ်ပါ။`
+                  `Are you sure you want to deactivate "${deleteTarget.name}"? They will no longer be able to log in to this store.`,
+                  `"${deleteTarget.name}" ကို ဤဆိုင်တွင် ပိတ်ထားလိုသည်မှာ သေချာပါသလား?`
                 )}
               </p>
             </div>

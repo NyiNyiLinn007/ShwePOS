@@ -78,6 +78,11 @@ import {
   Tag,
   FileCheck,
   Loader2,
+  Store,
+  Building2,
+  ChevronDown,
+  Lock,
+  Shield,
 } from 'lucide-react';
 
 export {
@@ -157,6 +162,11 @@ export {
   Tag,
   FileCheck,
   Loader2,
+  Store,
+  Building2,
+  ChevronDown,
+  Lock,
+  Shield,
 };
 
 export function NavIcon({

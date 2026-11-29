@@ -1,17 +1,32 @@
 import prisma from '@/lib/prisma';
-import { requirePageRole } from '@/lib/pageAuth';
+import { requirePagePermission } from '@/lib/pageAuth';
 import { listStocktakeSessions } from '@/services/stocktakeService';
 import { StocktakeClient } from '@/components/stocktake/StocktakeClient';
+import { PlanUpgradeGate } from '@/components/plan/PlanUpgradeGate';
 
 export const dynamic = 'force-dynamic';
 
 export default async function StocktakePage() {
-  await requirePageRole('MANAGER', 'ADMIN');
+  const session = await requirePagePermission('stocktake', 'view');
+  const storeId = session.user.storeId;
+
+  if (!session.user.store.planFeatures.stocktake) {
+    const existingCount = await prisma.stocktakeSession.count({ where: { storeId } });
+    return (
+      <PlanUpgradeGate
+        feature="stocktake"
+        currentPlanCode={session.user.store.effectivePlanCode}
+        existingRecordCount={existingCount}
+        existingRecordLabelEn="stocktake sessions"
+        existingRecordLabelMm="ကုန်လက်ကျန်စစ်ဆေးမှုမှတ်တမ်း"
+      />
+    );
+  }
 
   const [sessions, categories] = await Promise.all([
-    listStocktakeSessions(),
+    listStocktakeSessions(storeId),
     prisma.category.findMany({
-      where: { isActive: true },
+      where: { storeId, isActive: true },
       select: { id: true, name: true, nameMm: true },
       orderBy: { name: 'asc' },
     }),

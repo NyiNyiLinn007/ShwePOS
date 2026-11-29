@@ -23,8 +23,9 @@ function parsePromoBoundary(dateStr: string, endOfDay: boolean): Date {
   return d;
 }
 
-export async function listPromotions(): Promise<PromotionDTO[]> {
+export async function listPromotions(storeId: string): Promise<PromotionDTO[]> {
   const promos = await prisma.promotion.findMany({
+    where: { storeId },
     include: promotionInclude,
     orderBy: [{ isActive: 'desc' }, { startDate: 'desc' }],
   });
@@ -34,9 +35,13 @@ export async function listPromotions(): Promise<PromotionDTO[]> {
   }));
 }
 
-export async function listActivePromotions(now: Date = new Date()): Promise<PromotionDTO[]> {
+export async function listActivePromotions(
+  storeId: string,
+  now: Date = new Date()
+): Promise<PromotionDTO[]> {
   const promos = await prisma.promotion.findMany({
     where: {
+      storeId,
       isActive: true,
       startDate: { lte: now },
       endDate: { gte: now },
@@ -59,14 +64,32 @@ export async function createPromotion(input: CreatePromotionInput, user: AuthUse
 
   const normalizedCode = input.code?.trim().toUpperCase() || null;
   if (normalizedCode) {
-    const dup = await prisma.promotion.findUnique({ where: { code: normalizedCode } });
+    const dup = await prisma.promotion.findUnique({
+      where: { storeId_code: { storeId: user.storeId, code: normalizedCode } },
+    });
     if (dup) {
       throw new ApiError(`Promo code "${normalizedCode}" already exists`, 409);
     }
   }
 
+  if (input.categoryId) {
+    const cat = await prisma.category.findFirst({
+      where: { id: input.categoryId, storeId: user.storeId },
+      select: { id: true },
+    });
+    if (!cat) throw new ApiError('Category not found', 404);
+  }
+  if (input.productId) {
+    const prod = await prisma.product.findFirst({
+      where: { id: input.productId, storeId: user.storeId },
+      select: { id: true },
+    });
+    if (!prod) throw new ApiError('Product not found', 404);
+  }
+
   const created = await prisma.promotion.create({
     data: {
+      storeId: user.storeId,
       name: input.name.trim(),
       nameMm: input.nameMm?.trim() || null,
       code: normalizedCode,
@@ -86,6 +109,7 @@ export async function createPromotion(input: CreatePromotionInput, user: AuthUse
   });
 
   await logAudit({
+    storeId: user.storeId,
     userId: user.id,
     action: 'PROMOTION_UPDATED',
     entityType: 'PROMOTION',
@@ -97,7 +121,9 @@ export async function createPromotion(input: CreatePromotionInput, user: AuthUse
 }
 
 export async function updatePromotion(id: string, input: UpdatePromotionInput, user: AuthUser) {
-  const existing = await prisma.promotion.findUnique({ where: { id } });
+  const existing = await prisma.promotion.findFirst({
+    where: { id, storeId: user.storeId },
+  });
   if (!existing) throw new ApiError('Promotion not found', 404);
 
   const startDate = input.startDate ? parsePromoBoundary(input.startDate, false) : existing.startDate;
@@ -109,14 +135,31 @@ export async function updatePromotion(id: string, input: UpdatePromotionInput, u
   const normalizedCode =
     input.code !== undefined ? input.code?.trim().toUpperCase() || null : existing.code;
   if (normalizedCode && normalizedCode !== existing.code) {
-    const dup = await prisma.promotion.findUnique({ where: { code: normalizedCode } });
+    const dup = await prisma.promotion.findUnique({
+      where: { storeId_code: { storeId: user.storeId, code: normalizedCode } },
+    });
     if (dup) {
       throw new ApiError(`Promo code "${normalizedCode}" already exists`, 409);
     }
   }
 
+  if (input.categoryId) {
+    const cat = await prisma.category.findFirst({
+      where: { id: input.categoryId, storeId: user.storeId },
+      select: { id: true },
+    });
+    if (!cat) throw new ApiError('Category not found', 404);
+  }
+  if (input.productId) {
+    const prod = await prisma.product.findFirst({
+      where: { id: input.productId, storeId: user.storeId },
+      select: { id: true },
+    });
+    if (!prod) throw new ApiError('Product not found', 404);
+  }
+
   const updated = await prisma.promotion.update({
-    where: { id },
+    where: { id: existing.id },
     data: {
       ...(input.name !== undefined && { name: input.name.trim() }),
       ...(input.nameMm !== undefined && { nameMm: input.nameMm?.trim() || null }),
@@ -137,6 +180,7 @@ export async function updatePromotion(id: string, input: UpdatePromotionInput, u
   });
 
   await logAudit({
+    storeId: user.storeId,
     userId: user.id,
     action: 'PROMOTION_UPDATED',
     entityType: 'PROMOTION',
@@ -147,21 +191,21 @@ export async function updatePromotion(id: string, input: UpdatePromotionInput, u
   return serializePrismaData(updated);
 }
 
-export async function deletePromotion(id: string) {
-  const existing = await prisma.promotion.findUnique({
-    where: { id },
+export async function deletePromotion(id: string, storeId: string) {
+  const existing = await prisma.promotion.findFirst({
+    where: { id, storeId },
     include: { _count: { select: { sales: true } } },
   });
   if (!existing) throw new ApiError('Promotion not found', 404);
 
   if (existing._count.sales > 0) {
     const deactivated = await prisma.promotion.update({
-      where: { id },
+      where: { id: existing.id },
       data: { isActive: false },
     });
     return { deactivated: true, promotion: serializePrismaData(deactivated) };
   }
 
-  await prisma.promotion.delete({ where: { id } });
+  await prisma.promotion.delete({ where: { id: existing.id } });
   return { deleted: true };
 }

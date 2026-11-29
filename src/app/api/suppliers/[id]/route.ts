@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireRole, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
 import { updateSupplierSchema } from '@/lib/validations';
 import { deactivateSupplier, updateSupplier } from '@/services/supplierService';
 
@@ -10,7 +10,7 @@ interface RouteParams {
 export async function PUT(request: NextRequest, { params }: RouteParams) {
   try {
     await validateCsrf(request);
-    const user = await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('suppliers', 'edit');
     const { id } = await params;
 
     const parsed = updateSupplierSchema.safeParse(await request.json());
@@ -31,7 +31,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
 export async function DELETE(request: NextRequest, { params }: RouteParams) {
   try {
     await validateCsrf(request);
-    const user = await requireRole('ADMIN');
+    const user = await requirePermission('suppliers', 'delete');
     const { id } = await params;
 
     const updated = await deactivateSupplier(id, user);

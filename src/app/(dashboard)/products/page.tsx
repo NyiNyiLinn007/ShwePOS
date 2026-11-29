@@ -1,13 +1,15 @@
 import prisma from '@/lib/prisma';
 import { ProductsClient } from '@/components/products/ProductsClient';
-import { requirePageRole } from '@/lib/pageAuth';
+import { requirePagePermission } from '@/lib/pageAuth';
 import { toNumber } from '@/lib/number';
 
 export default async function ProductsPage() {
-  const session = await requirePageRole('MANAGER', 'ADMIN');
+  const session = await requirePagePermission('products', 'view');
+  const storeId = session.user.storeId;
 
   const [products, categories] = await Promise.all([
     prisma.product.findMany({
+      where: { storeId },
       include: {
         category: {
           select: {
@@ -23,6 +25,7 @@ export default async function ProductsPage() {
       orderBy: { createdAt: 'desc' },
     }),
     prisma.category.findMany({
+      where: { storeId },
       orderBy: [{ isActive: 'desc' }, { name: 'asc' }],
     }),
   ]);

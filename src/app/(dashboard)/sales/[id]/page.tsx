@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 import prisma from '@/lib/prisma';
-import { requirePageAuth } from '@/lib/pageAuth';
+import { requirePagePermission } from '@/lib/pageAuth';
 import { SaleDetailClient } from '@/components/sales/SaleDetailClient';
 import SaleDetailHeader from '@/components/sales/SaleDetailHeader';
 import { serializePrismaData } from '@/lib/number';
@@ -10,11 +10,11 @@ interface SaleDetailPageProps {
 }
 
 export default async function SaleDetailPage({ params }: SaleDetailPageProps) {
-  const session = await requirePageAuth();
+  const session = await requirePagePermission('sales', 'view');
   const { id } = await params;
 
-  const sale = await prisma.sale.findUnique({
-    where: { id },
+  const sale = await prisma.sale.findFirst({
+    where: { id, storeId: session.user.storeId },
     include: {
       items: {
         include: {

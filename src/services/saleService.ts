@@ -1,5 +1,7 @@
 import prisma from '@/lib/prisma';
 import { ApiError, AuthUser } from '@/lib/apiAuth';
+import { hasCapability } from '@/lib/permissions';
+import { assertPlanFeature, assertStoreQuota } from '@/lib/plans';
 import { CreateSaleInput, UpdateSaleStatusInput } from '@/lib/validations';
 import { roundMoney, serializePrismaData, toNumber } from '@/lib/number';
 import { calculateLineAmounts, calculateOrderTotals, roundMmk } from '@/lib/saleCalculator';
@@ -42,9 +44,9 @@ function isUniqueConstraintError(error: unknown): boolean {
   );
 }
 
-function findExistingSaleByClientSaleId(clientSaleId: string) {
+function findExistingSaleByClientSaleId(storeId: string, clientSaleId: string) {
   return prisma.sale.findUnique({
-    where: { clientSaleId },
+    where: { storeId_clientSaleId: { storeId, clientSaleId } },
     include: saleResponseInclude,
   });
 }
@@ -64,7 +66,9 @@ export async function listSales(filters: ListSalesFilters, user: AuthUser) {
   const page = Math.max(1, Math.floor(safePage));
   const limit = Math.min(500, Math.max(1, Math.floor(safeLimit)));
 
-  const where: Record<string, unknown> = {};
+  const where: Record<string, unknown> = {
+    storeId: user.storeId,
+  };
   if (user.role === 'CASHIER') {
     where.userId = user.id;
   }
@@ -129,8 +133,8 @@ export async function listSales(filters: ListSalesFilters, user: AuthUser) {
 }
 
 export async function getSaleById(id: string, user: AuthUser) {
-  const sale = await prisma.sale.findUnique({
-    where: { id },
+  const sale = await prisma.sale.findFirst({
+    where: { id, storeId: user.storeId },
     include: {
       items: {
         include: {
@@ -192,10 +196,32 @@ export async function createSale(
   const cleanPaymentReference = paymentReference?.trim() || null;
 
   if (clientSaleId) {
-    const existingSale = await findExistingSaleByClientSaleId(clientSaleId);
+    const existingSale = await findExistingSaleByClientSaleId(user.storeId, clientSaleId);
     if (existingSale) {
       return { sale: serializePrismaData(existingSale), created: false };
     }
+  }
+
+  // Enforce plan quotas & feature flags before opening transaction
+  await assertStoreQuota({
+    storeId: user.storeId,
+    planQuotas: user.store.planQuotas,
+    quota: 'monthlySales',
+  });
+  if (quotationId) {
+    assertPlanFeature(user.store.planFeatures, 'quotations');
+  }
+  if (promotionCode && promotionCode.trim().length > 0) {
+    assertPlanFeature(user.store.planFeatures, 'promotions');
+  }
+  if (pointsRedeemed > 0) {
+    assertPlanFeature(user.store.planFeatures, 'loyaltyPoints');
+  }
+  if (
+    paymentMethod === 'CREDIT' ||
+    (paymentMethod === 'SPLIT' && inputPayments?.some((leg) => leg.method === 'CREDIT' && leg.amount > 0))
+  ) {
+    assertPlanFeature(user.store.planFeatures, 'creditLedger');
   }
 
   let lastError: unknown = null;
@@ -206,15 +232,15 @@ export async function createSale(
           const dateStr = getMyanmarDateCompact();
 
           const counter = await tx.invoiceCounter.upsert({
-            where: { date: dateStr },
-            create: { date: dateStr, counter: 1 },
+            where: { storeId_date: { storeId: user.storeId, date: dateStr } },
+            create: { storeId: user.storeId, date: dateStr, counter: 1 },
             update: { counter: { increment: 1 } },
           });
           const invoiceNumber = `INV-${dateStr}-${counter.counter.toString().padStart(4, '0')}`;
 
           const productIds = items.map((i) => i.productId);
           const products = await tx.product.findMany({
-            where: { id: { in: productIds } },
+            where: { storeId: user.storeId, id: { in: productIds } },
             select: {
               id: true,
               name: true,
@@ -240,10 +266,11 @@ export async function createSale(
           const productMap = new Map(products.map((p) => [p.id, p]));
 
           const settings = await tx.settings.findUnique({
-            where: { id: 'default' },
+            where: { storeId: user.storeId },
           });
           const taxRate = settings?.taxRate ?? 0;
-          const loyaltyEnabled = settings?.loyaltyEnabled ?? true;
+          const loyaltyEnabled =
+            (settings?.loyaltyEnabled ?? true) && user.store.planFeatures.loyaltyPoints;
           const loyaltyEarnRate = Math.max(1, toNumber(settings?.loyaltyEarnRate ?? 1000));
           const loyaltyRedeemRate = Math.max(0, toNumber(settings?.loyaltyRedeemRate ?? 10));
 
@@ -257,9 +284,9 @@ export async function createSale(
 
           if (customerId) {
             // Lock Customer row to prevent concurrent loyalty double-spend or credit limit breach
-            await tx.$executeRaw`SELECT 1 FROM "Customer" WHERE "id" = ${customerId} FOR UPDATE`;
-            const cust = await tx.customer.findUnique({
-              where: { id: customerId },
+            await tx.$executeRaw`SELECT 1 FROM "Customer" WHERE "id" = ${customerId} AND "storeId" = ${user.storeId} FOR UPDATE`;
+            const cust = await tx.customer.findFirst({
+              where: { id: customerId, storeId: user.storeId },
               select: {
                 id: true,
                 name: true,
@@ -358,6 +385,15 @@ export async function createSale(
             const sellingPrice =
               item.unitPrice !== undefined ? roundMmk(item.unitPrice) : roundMmk(catalogPrice);
             if (sellingPrice !== roundMmk(catalogPrice)) {
+              if (
+                !hasCapability(user.store.permissions, 'posPriceOverride', user.store.isOwner)
+              ) {
+                throw new ApiError(
+                  'Your role does not permit custom POS unit price overrides',
+                  403,
+                  'CAPABILITY_DENIED'
+                );
+              }
               priceOverrides.push({
                 productId: product.id,
                 productName: product.name,
@@ -402,15 +438,17 @@ export async function createSale(
 
           // Server-side Best Single Promotion evaluation (integer MMK rounding)
           const nowTs = new Date();
-          const activePromosRaw = skipAutoPromotions
-            ? []
-            : await tx.promotion.findMany({
-                where: {
-                  isActive: true,
-                  startDate: { lte: nowTs },
-                  endDate: { gte: nowTs },
-                },
-              });
+          const activePromosRaw =
+            skipAutoPromotions || !user.store.planFeatures.promotions
+              ? []
+              : await tx.promotion.findMany({
+                  where: {
+                    storeId: user.storeId,
+                    isActive: true,
+                    startDate: { lte: nowTs },
+                    endDate: { gte: nowTs },
+                  },
+                });
           const evaluablePromos: EvaluablePromotion[] = activePromosRaw.map((p) => ({
             id: p.id,
             name: p.name,
@@ -573,6 +611,7 @@ export async function createSale(
           }
 
           if (dueAmount > 0) {
+            assertPlanFeature(user.store.planFeatures, 'creditLedger');
             if (!customerRecord) {
               throw new ApiError('Customer is required when recording credit balance', 400);
             }
@@ -599,7 +638,7 @@ export async function createSale(
           const openShift =
             netCashCollected > 0
               ? await tx.shift.findFirst({
-                  where: { userId: user.id, status: 'OPEN' },
+                  where: { storeId: user.storeId, userId: user.id, status: 'OPEN' },
                   select: { id: true },
                   orderBy: { openedAt: 'desc' },
                 })
@@ -610,7 +649,7 @@ export async function createSale(
               throw new ApiError('Open a cashier shift before recording a cash sale', 409);
             }
             const lockedShift = await tx.$queryRaw<Array<{ status: string }>>`
-              SELECT "status" FROM "Shift" WHERE "id" = ${openShift.id} FOR UPDATE
+              SELECT "status" FROM "Shift" WHERE "id" = ${openShift.id} AND "storeId" = ${user.storeId} FOR UPDATE
             `;
             if (!lockedShift[0] || lockedShift[0].status !== 'OPEN') {
               throw new ApiError('Open a cashier shift before recording a cash sale', 409);
@@ -632,6 +671,7 @@ export async function createSale(
             const result = await tx.product.updateMany({
               where: {
                 id: productId,
+                storeId: user.storeId,
                 stockQuantity: { gte: quantity },
               },
               data: {
@@ -640,8 +680,8 @@ export async function createSale(
             });
             if (result.count === 0) {
               const currentProduct =
-                (await tx.product.findUnique({
-                  where: { id: productId },
+                (await tx.product.findFirst({
+                  where: { id: productId, storeId: user.storeId },
                   select: { name: true, stockQuantity: true },
                 })) ?? productMap.get(productId);
               throw new ApiError(
@@ -650,8 +690,8 @@ export async function createSale(
               );
             }
 
-            const updatedProduct = await tx.product.findUnique({
-              where: { id: productId },
+            const updatedProduct = await tx.product.findFirst({
+              where: { id: productId, storeId: user.storeId },
               select: { stockQuantity: true },
             });
             const newStock = roundQuantity(toNumber(updatedProduct?.stockQuantity));
@@ -669,6 +709,7 @@ export async function createSale(
               const claimed = await tx.promotion.updateMany({
                 where: {
                   id: appliedPromo.id,
+                  storeId: user.storeId,
                   isActive: true,
                   usedCount: { lt: appliedPromo.usageLimit },
                 },
@@ -681,8 +722,8 @@ export async function createSale(
                 );
               }
             } else {
-              await tx.promotion.update({
-                where: { id: appliedPromo.id },
+              await tx.promotion.updateMany({
+                where: { id: appliedPromo.id, storeId: user.storeId },
                 data: { usedCount: { increment: 1 } },
               });
             }
@@ -709,6 +750,7 @@ export async function createSale(
                 remainingSplitChange = roundMmk(remainingSplitChange - deducted);
               }
               return {
+                storeId: user.storeId,
                 customerId: customerId || null,
                 userId: user.id,
                 shiftId: leg.method === 'CASH' ? openShift?.id ?? null : null,
@@ -722,6 +764,7 @@ export async function createSale(
 
           const newSale = await tx.sale.create({
             data: {
+              storeId: user.storeId,
               invoiceNumber,
               clientSaleId: clientSaleId || null,
               customerId: customerId || null,
@@ -766,6 +809,7 @@ export async function createSale(
           for (const movement of stockMovementsData) {
             await tx.stockMovement.create({
               data: {
+                storeId: user.storeId,
                 productId: movement.productId,
                 userId: user.id,
                 saleId: newSale.id,
@@ -793,6 +837,7 @@ export async function createSale(
           if (netCashCollected > 0 && openShift) {
             await tx.cashDrawerMovement.create({
               data: {
+                storeId: user.storeId,
                 shiftId: openShift.id,
                 saleId: newSale.id,
                 userId: user.id,
@@ -807,6 +852,7 @@ export async function createSale(
             const converted = await tx.quotation.updateMany({
               where: {
                 id: quotationId,
+                storeId: user.storeId,
                 status: { in: ['DRAFT', 'SENT', 'ACCEPTED'] },
                 validUntil: { gte: nowTs },
               },
@@ -823,6 +869,7 @@ export async function createSale(
           if (priceOverrides.length > 0) {
             await logAudit(
               {
+                storeId: user.storeId,
                 userId: user.id,
                 action: 'PRICE_OVERRIDE',
                 entityType: 'SALE',
@@ -846,7 +893,7 @@ export async function createSale(
     } catch (e: unknown) {
       if (isUniqueConstraintError(e)) {
         if (clientSaleId) {
-          const existingSale = await findExistingSaleByClientSaleId(clientSaleId);
+          const existingSale = await findExistingSaleByClientSaleId(user.storeId, clientSaleId);
           if (existingSale) {
             return { sale: serializePrismaData(existingSale), created: false };
           }
@@ -880,21 +927,21 @@ export async function refundOrVoidSale(
     async (tx) => {
       // Acquire Customer row lock BEFORE Sale/Product locks to match createSale & repayCustomerDebt
       // lock order (Customer -> Sale -> sorted Product IDs) and eliminate AB-BA deadlock hazards.
-      const saleMeta = await tx.sale.findUnique({
-        where: { id },
+      const saleMeta = await tx.sale.findFirst({
+        where: { id, storeId: user.storeId },
         select: { id: true, customerId: true },
       });
       if (!saleMeta) {
         throw new ApiError('Sale not found', 404);
       }
       if (saleMeta.customerId) {
-        await tx.$executeRaw`SELECT 1 FROM "Customer" WHERE "id" = ${saleMeta.customerId} FOR UPDATE`;
+        await tx.$executeRaw`SELECT 1 FROM "Customer" WHERE "id" = ${saleMeta.customerId} AND "storeId" = ${user.storeId} FOR UPDATE`;
       }
       // Lock the Sale row to serialize concurrent partial refunds / voids
-      await tx.$executeRaw`SELECT 1 FROM "Sale" WHERE "id" = ${id} FOR UPDATE`;
+      await tx.$executeRaw`SELECT 1 FROM "Sale" WHERE "id" = ${id} AND "storeId" = ${user.storeId} FOR UPDATE`;
 
-      const existingSale = await tx.sale.findUnique({
-        where: { id },
+      const existingSale = await tx.sale.findFirst({
+        where: { id, storeId: user.storeId },
         include: {
           items: {
             include: {
@@ -1047,17 +1094,17 @@ export async function refundOrVoidSale(
       if (cashRefundOut > 0) {
         const openShift =
           (await tx.shift.findFirst({
-            where: { userId: user.id, status: 'OPEN' },
+            where: { storeId: user.storeId, userId: user.id, status: 'OPEN' },
             select: { id: true },
             orderBy: { openedAt: 'desc' },
           })) ??
           (await tx.shift.findFirst({
-            where: { userId: existingSale.userId, status: 'OPEN' },
+            where: { storeId: user.storeId, userId: existingSale.userId, status: 'OPEN' },
             select: { id: true },
             orderBy: { openedAt: 'desc' },
           })) ??
           (await tx.shift.findFirst({
-            where: { status: 'OPEN' },
+            where: { storeId: user.storeId, status: 'OPEN' },
             select: { id: true },
             orderBy: { openedAt: 'desc' },
           }));
@@ -1069,7 +1116,7 @@ export async function refundOrVoidSale(
           );
         }
         const lockedShift = await tx.$queryRaw<Array<{ status: string }>>`
-          SELECT "status" FROM "Shift" WHERE "id" = ${openShift.id} FOR UPDATE
+          SELECT "status" FROM "Shift" WHERE "id" = ${openShift.id} AND "storeId" = ${user.storeId} FOR UPDATE
         `;
         if (!lockedShift[0] || lockedShift[0].status !== 'OPEN') {
           throw new ApiError(
@@ -1149,6 +1196,7 @@ export async function refundOrVoidSale(
 
       await tx.saleAdjustment.create({
         data: {
+          storeId: user.storeId,
           saleId: existingSale.id,
           approverUserId: user.id,
           type:
@@ -1201,6 +1249,7 @@ export async function refundOrVoidSale(
 
         await tx.stockMovement.create({
           data: {
+            storeId: user.storeId,
             productId: saleItem.productId,
             userId: user.id,
             saleId: existingSale.id,
@@ -1242,6 +1291,7 @@ export async function refundOrVoidSale(
       if (cashRefundOut > 0 && targetShiftId) {
         await tx.cashDrawerMovement.create({
           data: {
+            storeId: user.storeId,
             shiftId: targetShiftId,
             saleId: existingSale.id,
             userId: user.id,
@@ -1258,13 +1308,14 @@ export async function refundOrVoidSale(
         existingSale.promotionId
       ) {
         await tx.promotion.updateMany({
-          where: { id: existingSale.promotionId, usedCount: { gt: 0 } },
+          where: { id: existingSale.promotionId, storeId: user.storeId, usedCount: { gt: 0 } },
           data: { usedCount: { decrement: 1 } },
         });
       }
 
       await logAudit(
         {
+          storeId: user.storeId,
           userId: user.id,
           action:
             finalStatus === 'VOIDED'

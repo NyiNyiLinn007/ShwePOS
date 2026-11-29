@@ -1,22 +1,37 @@
 import prisma from '@/lib/prisma';
-import { requirePageRole } from '@/lib/pageAuth';
+import { requirePagePermission } from '@/lib/pageAuth';
 import { listPromotions } from '@/services/promotionService';
 import { PromotionsClient } from '@/components/promotions/PromotionsClient';
+import { PlanUpgradeGate } from '@/components/plan/PlanUpgradeGate';
 
 export const dynamic = 'force-dynamic';
 
 export default async function PromotionsPage() {
-  await requirePageRole('MANAGER', 'ADMIN');
+  const session = await requirePagePermission('promotions', 'view');
+  const storeId = session.user.storeId;
+
+  if (!session.user.store.planFeatures.promotions) {
+    const existingCount = await prisma.promotion.count({ where: { storeId } });
+    return (
+      <PlanUpgradeGate
+        feature="promotions"
+        currentPlanCode={session.user.store.effectivePlanCode}
+        existingRecordCount={existingCount}
+        existingRecordLabelEn="promotions"
+        existingRecordLabelMm="ပရိုမိုးရှင်း"
+      />
+    );
+  }
 
   const [promotions, categories, products] = await Promise.all([
-    listPromotions(),
+    listPromotions(storeId),
     prisma.category.findMany({
-      where: { isActive: true },
+      where: { storeId, isActive: true },
       select: { id: true, name: true, nameMm: true },
       orderBy: { name: 'asc' },
     }),
     prisma.product.findMany({
-      where: { isActive: true },
+      where: { storeId, isActive: true },
       select: { id: true, name: true, nameMm: true, sku: true },
       orderBy: { name: 'asc' },
     }),

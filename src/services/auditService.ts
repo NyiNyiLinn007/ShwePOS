@@ -16,6 +16,10 @@ export type AuditAction =
   | 'SHIFT_CLOSED'
   | 'USER_CREATED'
   | 'USER_UPDATED'
+  | 'ROLE_CREATED'
+  | 'ROLE_UPDATED'
+  | 'ROLE_DELETED'
+  | 'STORE_CREATED'
   | 'SETTINGS_UPDATED'
   | 'DATA_MIGRATION_IMPORT'
   | 'DATA_MIGRATION_EXPORT'
@@ -25,7 +29,11 @@ export type AuditAction =
   | 'QUOTATION_CREATED'
   | 'EXPENSE_CREATED'
   | 'EXPENSE_UPDATED'
-  | 'EXPENSE_DELETED';
+  | 'EXPENSE_DELETED'
+  | 'SUBSCRIPTION_SLIP_SUBMITTED'
+  | 'VOUCHER_REDEEMED'
+  | 'DEMO_DATA_LOADED'
+  | 'DEMO_DATA_CLEARED';
 
 export type AuditEntityType =
   | 'SALE'
@@ -36,6 +44,9 @@ export type AuditEntityType =
   | 'PURCHASE_ORDER'
   | 'SHIFT'
   | 'USER'
+  | 'ROLE'
+  | 'STORE'
+  | 'SUBSCRIPTION'
   | 'SETTINGS'
   | 'DATA_MIGRATION'
   | 'STOCKTAKE'
@@ -44,6 +55,7 @@ export type AuditEntityType =
   | 'EXPENSE';
 
 export interface AuditLogInput {
+  storeId: string;
   userId: string;
   action: AuditAction;
   entityType: AuditEntityType;
@@ -55,7 +67,7 @@ export interface AuditLogInput {
 type PrismaLike = PrismaClient | Prisma.TransactionClient;
 
 /**
- * Records an immutable security/activity audit trail entry.
+ * Records an immutable store-scoped security/activity audit trail entry.
  * Works both inside a Prisma $transaction (pass `tx`) and standalone (defaults to `prisma`).
  */
 export async function logAudit(
@@ -65,6 +77,7 @@ export async function logAudit(
   try {
     await db.auditLog.create({
       data: {
+        storeId: input.storeId,
         userId: input.userId,
         action: input.action,
         entityType: input.entityType,
@@ -80,6 +93,7 @@ export async function logAudit(
 }
 
 export interface ListAuditLogsFilters {
+  storeId: string;
   startDate?: string | null;
   endDate?: string | null;
   action?: string | null;
@@ -94,7 +108,9 @@ export async function listAuditLogs(filters: ListAuditLogsFilters) {
   const page = Math.max(1, filters.page ?? 1);
   const limit = Math.min(200, Math.max(1, filters.limit ?? 50));
 
-  const where: Prisma.AuditLogWhereInput = {};
+  const where: Prisma.AuditLogWhereInput = {
+    storeId: filters.storeId,
+  };
 
   if (filters.action) {
     where.action = filters.action;

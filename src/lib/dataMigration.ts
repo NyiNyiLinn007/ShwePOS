@@ -501,6 +501,7 @@ async function resolveUser(
   tx: ImportClient,
   raw: unknown,
   maps: ImportMaps,
+  storeId: string,
   sheet: string,
   row: number
 ): Promise<string> {
@@ -508,17 +509,24 @@ async function resolveUser(
   if (!value) return relationError('userId', '', sheet, row);
   const byMap = maps.usersById.get(value) ?? maps.usersByEmail.get(value.toLowerCase());
   if (byMap) return byMap;
-  const user = value.includes('@')
-    ? await tx.user.findUnique({ where: { email: value.toLowerCase() }, select: { id: true } })
-    : await tx.user.findUnique({ where: { id: value }, select: { id: true } });
-  if (!user) return relationError('userId', value, sheet, row);
-  return user.id;
+  const member = value.includes('@')
+    ? await tx.storeMember.findFirst({
+        where: { storeId, user: { email: value.toLowerCase() } },
+        select: { userId: true },
+      })
+    : await tx.storeMember.findFirst({
+        where: { storeId, userId: value },
+        select: { userId: true },
+      });
+  if (!member) return relationError('userId', value, sheet, row);
+  return member.userId;
 }
 
 async function resolveCategory(
   tx: ImportClient,
   raw: unknown,
   maps: ImportMaps,
+  storeId: string,
   sheet: string,
   row: number
 ): Promise<string> {
@@ -530,7 +538,7 @@ async function resolveCategory(
     maps.categoriesByName.get(value);
   if (byMap) return byMap;
   const category = await tx.category.findFirst({
-    where: { OR: [{ id: value }, { slug: value }, { name: value }] },
+    where: { storeId, OR: [{ id: value }, { slug: value }, { name: value }] },
     select: { id: true },
   });
   if (!category) return relationError('categoryId', value, sheet, row);
@@ -541,6 +549,7 @@ async function resolveProduct(
   tx: ImportClient,
   raw: unknown,
   maps: ImportMaps,
+  storeId: string,
   sheet: string,
   row: number
 ): Promise<string> {
@@ -549,7 +558,7 @@ async function resolveProduct(
   const byMap = maps.productsById.get(value) ?? maps.productsBySku.get(value);
   if (byMap) return byMap;
   const product = await tx.product.findFirst({
-    where: { OR: [{ id: value }, { sku: value }] },
+    where: { storeId, OR: [{ id: value }, { sku: value }] },
     select: { id: true },
   });
   if (!product) return relationError('productId', value, sheet, row);
@@ -560,6 +569,7 @@ async function resolveCustomer(
   tx: ImportClient,
   raw: unknown,
   maps: ImportMaps,
+  storeId: string,
   sheet: string,
   row: number
 ): Promise<string> {
@@ -568,7 +578,7 @@ async function resolveCustomer(
   const byMap = maps.customersById.get(value) ?? maps.customersByPhone.get(value);
   if (byMap) return byMap;
   const customer = await tx.customer.findFirst({
-    where: { OR: [{ id: value }, { phone: value }] },
+    where: { storeId, OR: [{ id: value }, { phone: value }] },
     select: { id: true },
   });
   if (!customer) return relationError('customerId', value, sheet, row);
@@ -579,6 +589,7 @@ async function resolveSupplier(
   tx: ImportClient,
   raw: unknown,
   maps: ImportMaps,
+  storeId: string,
   sheet: string,
   row: number
 ): Promise<string> {
@@ -587,7 +598,7 @@ async function resolveSupplier(
   const byMap = maps.suppliersById.get(value) ?? maps.suppliersByName.get(value.toLowerCase());
   if (byMap) return byMap;
   const supplier = await tx.supplier.findFirst({
-    where: { OR: [{ id: value }, { name: value }] },
+    where: { storeId, OR: [{ id: value }, { name: value }] },
     select: { id: true },
   });
   if (!supplier) return relationError('supplierId', value, sheet, row);
@@ -598,6 +609,7 @@ async function resolvePurchaseOrder(
   tx: ImportClient,
   raw: unknown,
   maps: ImportMaps,
+  storeId: string,
   sheet: string,
   row: number
 ): Promise<string> {
@@ -607,7 +619,7 @@ async function resolvePurchaseOrder(
     maps.purchaseOrdersById.get(value) ?? maps.purchaseOrdersByPoNumber.get(value);
   if (byMap) return byMap;
   const po = await tx.purchaseOrder.findFirst({
-    where: { OR: [{ id: value }, { poNumber: value }] },
+    where: { storeId, OR: [{ id: value }, { poNumber: value }] },
     select: { id: true },
   });
   if (!po) return relationError('purchaseOrderId', value, sheet, row);
@@ -618,6 +630,7 @@ async function resolveSale(
   tx: ImportClient,
   raw: unknown,
   maps: ImportMaps,
+  storeId: string,
   sheet: string,
   row: number
 ): Promise<string> {
@@ -626,7 +639,7 @@ async function resolveSale(
   const byMap = maps.salesById.get(value) ?? maps.salesByInvoice.get(value);
   if (byMap) return byMap;
   const sale = await tx.sale.findFirst({
-    where: { OR: [{ id: value }, { invoiceNumber: value }] },
+    where: { storeId, OR: [{ id: value }, { invoiceNumber: value }] },
     select: { id: true },
   });
   if (!sale) return relationError('saleId', value, sheet, row);
@@ -637,6 +650,7 @@ async function resolveShift(
   tx: ImportClient,
   raw: unknown,
   maps: ImportMaps,
+  storeId: string,
   sheet: string,
   row: number
 ): Promise<string> {
@@ -644,7 +658,10 @@ async function resolveShift(
   if (!value) return relationError('shiftId', '', sheet, row);
   const byMap = maps.shiftsById.get(value);
   if (byMap) return byMap;
-  const shift = await tx.shift.findUnique({ where: { id: value }, select: { id: true } });
+  const shift = await tx.shift.findFirst({
+    where: { id: value, storeId },
+    select: { id: true },
+  });
   if (!shift) return relationError('shiftId', value, sheet, row);
   return shift.id;
 }
@@ -653,6 +670,7 @@ async function resolveExpense(
   tx: ImportClient,
   raw: unknown,
   maps: ImportMaps,
+  storeId: string,
   sheet: string,
   row: number
 ): Promise<string> {
@@ -660,7 +678,10 @@ async function resolveExpense(
   if (!value) return relationError('expenseId', '', sheet, row);
   const byMap = maps.expensesById.get(value);
   if (byMap) return byMap;
-  const expense = await tx.expense.findUnique({ where: { id: value }, select: { id: true } });
+  const expense = await tx.expense.findFirst({
+    where: { id: value, storeId },
+    select: { id: true },
+  });
   if (!expense) return relationError('expenseId', value, sheet, row);
   return expense.id;
 }
@@ -724,8 +745,22 @@ function passwordIsHash(value: string): boolean {
 async function importUsers(
   tx: ImportClient,
   rows: Record<string, unknown>[],
-  maps: ImportMaps
+  maps: ImportMaps,
+  storeId: string
 ): Promise<number> {
+  const storeRoles = await tx.storeRole.findMany({
+    where: { storeId },
+    select: { id: true, systemKey: true },
+  });
+  const roleBySystemKey = new Map(
+    storeRoles.filter((r) => r.systemKey).map((r) => [r.systemKey!, r.id])
+  );
+  const fallbackRoleId =
+    roleBySystemKey.get('CASHIER') ??
+    roleBySystemKey.get('MANAGER') ??
+    roleBySystemKey.get('OWNER') ??
+    storeRoles[0]?.id;
+
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
     const rowNumber = index + 2;
@@ -736,17 +771,40 @@ async function importUsers(
       migrationError('email', 'email must be a valid address', 'Users', rowNumber);
     }
     const password = boundedString(row, 'password', 'Users', rowNumber, 256);
-    const existing =
+
+    // Match ONLY users who already belong to THIS store (never mutate another tenant's users!)
+    const existingMember =
       (id
-        ? await tx.user.findUnique({
-            where: { id },
-            select: { id: true, email: true, role: true, isActive: true, password: true },
+        ? await tx.storeMember.findFirst({
+            where: { storeId, userId: id },
+            include: {
+              user: { select: { id: true, email: true, role: true, isActive: true, password: true } },
+            },
           })
         : null) ??
-      (await tx.user.findUnique({
-        where: { email },
-        select: { id: true, email: true, role: true, isActive: true, password: true },
+      (await tx.storeMember.findFirst({
+        where: { storeId, user: { email } },
+        include: {
+          user: { select: { id: true, email: true, role: true, isActive: true, password: true } },
+        },
       }));
+
+    if (!existingMember) {
+      const globalEmailClash = await tx.user.findUnique({
+        where: { email },
+        select: { id: true },
+      });
+      if (globalEmailClash) {
+        migrationError(
+          'email',
+          `email '${email}' already belongs to another ShwePOS account outside this store`,
+          'Users',
+          rowNumber
+        );
+      }
+    }
+
+    const existing = existingMember?.user ?? null;
     if (!existing && !password) {
       migrationError('password', 'password is required for a new user', 'Users', rowNumber);
     }
@@ -770,6 +828,11 @@ async function importUsers(
 
     const role = enumValue(row, 'role', USER_ROLES, 'Users', rowNumber, 'CASHIER');
     const isActive = booleanValue(row, 'isActive', 'Users', rowNumber, true);
+    const targetSystemKey = role === 'ADMIN' ? 'OWNER' : role === 'MANAGER' ? 'MANAGER' : 'CASHIER';
+    const targetRoleId = roleBySystemKey.get(targetSystemKey) ?? fallbackRoleId;
+    if (!targetRoleId) {
+      migrationError('role', 'store roles are not initialized for this store', 'Users', rowNumber);
+    }
 
     const authChanged =
       !existing ||
@@ -790,23 +853,53 @@ async function importUsers(
       ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
       updatedAt: dateValue(row, 'updatedAt', 'Users', rowNumber) ?? new Date(),
     };
-    const user = existing
-      ? await tx.user.update({
-          where: { id: existing.id },
-          data: authChanged ? { ...data, sessionVersion: { increment: 1 } } : data,
-        })
-      : await tx.user.create({
-          data: { ...(id ? { id } : {}), ...data, createdAt: parsedCreatedAt ?? new Date() },
-        });
-    track(maps.usersById, id, user.id);
-    maps.usersByEmail.set(email, user.id);
+
+    let userId: string;
+    if (existing && existingMember) {
+      const updatedUser = await tx.user.update({
+        where: { id: existing.id },
+        data: authChanged ? { ...data, sessionVersion: { increment: 1 } } : data,
+      });
+      await tx.storeMember.update({
+        where: { id: existingMember.id },
+        data: {
+          storeRoleId: targetRoleId,
+          isOwner: targetSystemKey === 'OWNER',
+          isActive,
+        },
+      });
+      userId = updatedUser.id;
+    } else {
+      const createdUser = await tx.user.create({
+        data: {
+          ...data,
+          emailVerifiedAt: new Date(),
+          defaultStoreId: storeId,
+          createdAt: parsedCreatedAt ?? new Date(),
+        },
+      });
+      await tx.storeMember.create({
+        data: {
+          storeId,
+          userId: createdUser.id,
+          storeRoleId: targetRoleId,
+          isOwner: targetSystemKey === 'OWNER',
+          isActive,
+        },
+      });
+      userId = createdUser.id;
+    }
+
+    track(maps.usersById, id, userId);
+    maps.usersByEmail.set(email, userId);
   }
 
-  // Prevent accidentally locking everyone out by deactivating/demoting all ADMIN accounts via Excel
-  const activeAdmins = await tx.user.count({ where: { role: 'ADMIN', isActive: true } });
-  if (activeAdmins < 1) {
-    throw new DataMigrationError('Import aborted: at least one active ADMIN account must remain', [
-      { sheet: 'Users', row: 2, message: 'At least one active ADMIN user is required' },
+  const activeOwners = await tx.storeMember.count({
+    where: { storeId, isOwner: true, isActive: true, user: { isActive: true } },
+  });
+  if (activeOwners < 1) {
+    throw new DataMigrationError('Import aborted: at least one active store owner must remain', [
+      { sheet: 'Users', row: 2, message: 'At least one active ADMIN/Owner user is required' },
     ]);
   }
 
@@ -816,7 +909,8 @@ async function importUsers(
 async function importCategories(
   tx: ImportClient,
   rows: Record<string, unknown>[],
-  maps: ImportMaps
+  maps: ImportMaps,
+  storeId: string
 ): Promise<number> {
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
@@ -825,8 +919,8 @@ async function importCategories(
     const name = boundedString(row, 'name', 'Categories', rowNumber, 100, true) as string;
     const slug = boundedString(row, 'slug', 'Categories', rowNumber, 100, true) as string;
     const existing =
-      (id ? await tx.category.findUnique({ where: { id }, select: { id: true } }) : null) ??
-      (await tx.category.findUnique({ where: { slug }, select: { id: true } }));
+      (id ? await tx.category.findFirst({ where: { id, storeId }, select: { id: true } }) : null) ??
+      (await tx.category.findUnique({ where: { storeId_slug: { storeId, slug } }, select: { id: true } }));
     const parsedCreatedAt = dateValue(row, 'createdAt', 'Categories', rowNumber);
     const data = {
       name,
@@ -839,7 +933,7 @@ async function importCategories(
     const category = existing
       ? await tx.category.update({ where: { id: existing.id }, data })
       : await tx.category.create({
-          data: { ...(id ? { id } : {}), ...data, createdAt: parsedCreatedAt ?? new Date() },
+          data: { storeId, ...data, createdAt: parsedCreatedAt ?? new Date() },
         });
     track(maps.categoriesById, id, category.id);
     maps.categoriesBySlug.set(slug, category.id);
@@ -851,7 +945,8 @@ async function importCategories(
 async function importProducts(
   tx: ImportClient,
   rows: Record<string, unknown>[],
-  maps: ImportMaps
+  maps: ImportMaps,
+  storeId: string
 ): Promise<number> {
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
@@ -859,10 +954,13 @@ async function importProducts(
     const id = inputId(row);
     const name = boundedString(row, 'name', 'Products', rowNumber, 200, true) as string;
     const sku = boundedString(row, 'sku', 'Products', rowNumber, 50, true) as string;
-    const categoryId = await resolveCategory(tx, row.categoryId, maps, 'Products', rowNumber);
+    const categoryId = await resolveCategory(tx, row.categoryId, maps, storeId, 'Products', rowNumber);
     const existing =
-      (id ? await tx.product.findUnique({ where: { id }, select: { id: true, imageUrl: true } }) : null) ??
-      (await tx.product.findUnique({ where: { sku }, select: { id: true, imageUrl: true } }));
+      (id ? await tx.product.findFirst({ where: { id, storeId }, select: { id: true, imageUrl: true } }) : null) ??
+      (await tx.product.findUnique({
+        where: { storeId_sku: { storeId, sku } },
+        select: { id: true, imageUrl: true },
+      }));
     const rawImageUrl = assertSafeMediaUrl(
       boundedString(row, 'imageUrl', 'Products', rowNumber, 500_000),
       'imageUrl',
@@ -893,7 +991,7 @@ async function importProducts(
     const product = existing
       ? await tx.product.update({ where: { id: existing.id }, data })
       : await tx.product.create({
-          data: { ...(id ? { id } : {}), ...data, createdAt: parsedCreatedAt ?? new Date() },
+          data: { storeId, ...data, createdAt: parsedCreatedAt ?? new Date() },
         });
     track(maps.productsById, id, product.id);
     maps.productsBySku.set(sku, product.id);
@@ -904,16 +1002,17 @@ async function importProducts(
 async function importProductUnits(
   tx: ImportClient,
   rows: Record<string, unknown>[],
-  maps: ImportMaps
+  maps: ImportMaps,
+  storeId: string
 ): Promise<number> {
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
     const rowNumber = index + 2;
     const id = inputId(row);
-    const productId = await resolveProduct(tx, row.productId, maps, 'ProductUnits', rowNumber);
+    const productId = await resolveProduct(tx, row.productId, maps, storeId, 'ProductUnits', rowNumber);
     const unitName = boundedString(row, 'unitName', 'ProductUnits', rowNumber, 50, true) as string;
     const existing =
-      (id ? await tx.productUnit.findUnique({ where: { id }, select: { id: true } }) : null) ??
+      (id ? await tx.productUnit.findFirst({ where: { id, storeId }, select: { id: true } }) : null) ??
       (await tx.productUnit.findUnique({
         where: { productId_unitName: { productId, unitName } },
         select: { id: true },
@@ -945,7 +1044,7 @@ async function importProductUnits(
       await tx.productUnit.update({ where: { id: existing.id }, data });
     } else {
       await tx.productUnit.create({
-        data: { ...(id ? { id } : {}), ...data, createdAt: parsedCreatedAt ?? new Date() },
+        data: { storeId, ...data, createdAt: parsedCreatedAt ?? new Date() },
       });
     }
   }
@@ -955,7 +1054,8 @@ async function importProductUnits(
 async function importCustomers(
   tx: ImportClient,
   rows: Record<string, unknown>[],
-  maps: ImportMaps
+  maps: ImportMaps,
+  storeId: string
 ): Promise<number> {
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
@@ -964,8 +1064,13 @@ async function importCustomers(
     const name = boundedString(row, 'name', 'Customers', rowNumber, 200, true) as string;
     const phone = boundedString(row, 'phone', 'Customers', rowNumber, 20);
     const existing =
-      (id ? await tx.customer.findUnique({ where: { id }, select: { id: true } }) : null) ??
-      (phone ? await tx.customer.findUnique({ where: { phone }, select: { id: true } }) : null);
+      (id ? await tx.customer.findFirst({ where: { id, storeId }, select: { id: true } }) : null) ??
+      (phone
+        ? await tx.customer.findUnique({
+            where: { storeId_phone: { storeId, phone } },
+            select: { id: true },
+          })
+        : null);
     const parsedCreatedAt = dateValue(row, 'createdAt', 'Customers', rowNumber);
     const data = {
       name,
@@ -987,7 +1092,7 @@ async function importCustomers(
     const customer = existing
       ? await tx.customer.update({ where: { id: existing.id }, data })
       : await tx.customer.create({
-          data: { ...(id ? { id } : {}), ...data, createdAt: parsedCreatedAt ?? new Date() },
+          data: { storeId, ...data, createdAt: parsedCreatedAt ?? new Date() },
         });
     track(maps.customersById, id, customer.id);
     if (phone) maps.customersByPhone.set(phone, customer.id);
@@ -998,7 +1103,8 @@ async function importCustomers(
 async function importSuppliers(
   tx: ImportClient,
   rows: Record<string, unknown>[],
-  maps: ImportMaps
+  maps: ImportMaps,
+  storeId: string
 ): Promise<number> {
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
@@ -1006,8 +1112,8 @@ async function importSuppliers(
     const id = inputId(row);
     const name = boundedString(row, 'name', 'Suppliers', rowNumber, 200, true) as string;
     const existing =
-      (id ? await tx.supplier.findUnique({ where: { id }, select: { id: true } }) : null) ??
-      (await tx.supplier.findFirst({ where: { name }, select: { id: true } }));
+      (id ? await tx.supplier.findFirst({ where: { id, storeId }, select: { id: true } }) : null) ??
+      (await tx.supplier.findFirst({ where: { storeId, name }, select: { id: true } }));
     const parsedCreatedAt = dateValue(row, 'createdAt', 'Suppliers', rowNumber);
     const data = {
       name,
@@ -1029,7 +1135,7 @@ async function importSuppliers(
     const supplier = existing
       ? await tx.supplier.update({ where: { id: existing.id }, data })
       : await tx.supplier.create({
-          data: { ...(id ? { id } : {}), ...data, createdAt: parsedCreatedAt ?? new Date() },
+          data: { storeId, ...data, createdAt: parsedCreatedAt ?? new Date() },
         });
     track(maps.suppliersById, id, supplier.id);
     maps.suppliersByName.set(name.toLowerCase(), supplier.id);
@@ -1040,7 +1146,8 @@ async function importSuppliers(
 async function importPurchaseOrders(
   tx: ImportClient,
   rows: Record<string, unknown>[],
-  maps: ImportMaps
+  maps: ImportMaps,
+  storeId: string
 ): Promise<number> {
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
@@ -1051,13 +1158,17 @@ async function importPurchaseOrders(
       tx,
       row.supplierId,
       maps,
+      storeId,
       'PurchaseOrders',
       rowNumber
     );
-    const userId = await resolveUser(tx, row.userId, maps, 'PurchaseOrders', rowNumber);
+    const userId = await resolveUser(tx, row.userId, maps, storeId, 'PurchaseOrders', rowNumber);
     const existing =
-      (id ? await tx.purchaseOrder.findUnique({ where: { id }, select: { id: true } }) : null) ??
-      (await tx.purchaseOrder.findUnique({ where: { poNumber }, select: { id: true } }));
+      (id ? await tx.purchaseOrder.findFirst({ where: { id, storeId }, select: { id: true } }) : null) ??
+      (await tx.purchaseOrder.findUnique({
+        where: { storeId_poNumber: { storeId, poNumber } },
+        select: { id: true },
+      }));
 
     const subtotal = nonNegativeNumberValue(row, 'subtotal', 'PurchaseOrders', rowNumber) ?? 0;
     const discountAmount =
@@ -1113,7 +1224,7 @@ async function importPurchaseOrders(
     const po = existing
       ? await tx.purchaseOrder.update({ where: { id: existing.id }, data })
       : await tx.purchaseOrder.create({
-          data: { ...(id ? { id } : {}), ...data, createdAt: parsedCreatedAt ?? new Date() },
+          data: { storeId, ...data, createdAt: parsedCreatedAt ?? new Date() },
         });
     track(maps.purchaseOrdersById, id, po.id);
     maps.purchaseOrdersByPoNumber.set(poNumber, po.id);
@@ -1124,7 +1235,8 @@ async function importPurchaseOrders(
 async function importPurchaseItems(
   tx: ImportClient,
   rows: Record<string, unknown>[],
-  maps: ImportMaps
+  maps: ImportMaps,
+  storeId: string
 ): Promise<number> {
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
@@ -1134,10 +1246,11 @@ async function importPurchaseItems(
       tx,
       row.purchaseOrderId,
       maps,
+      storeId,
       'PurchaseItems',
       rowNumber
     );
-    const productId = await resolveProduct(tx, row.productId, maps, 'PurchaseItems', rowNumber);
+    const productId = await resolveProduct(tx, row.productId, maps, storeId, 'PurchaseItems', rowNumber);
     const quantity = positiveNumberValue(
       row,
       'quantity',
@@ -1167,8 +1280,14 @@ async function importPurchaseItems(
       batchNumber: boundedString(row, 'batchNumber', 'PurchaseItems', rowNumber, 100),
       expiryDate: dateValue(row, 'expiryDate', 'PurchaseItems', rowNumber),
     };
-    if (id) {
-      await tx.purchaseItem.upsert({ where: { id }, create: { id, ...data }, update: data });
+    const existing = id
+      ? await tx.purchaseItem.findFirst({
+          where: { id, purchaseOrder: { storeId } },
+          select: { id: true },
+        })
+      : null;
+    if (existing) {
+      await tx.purchaseItem.update({ where: { id: existing.id }, data });
     } else {
       await tx.purchaseItem.create({ data });
     }
@@ -1179,7 +1298,8 @@ async function importPurchaseItems(
 async function importSupplierPayments(
   tx: ImportClient,
   rows: Record<string, unknown>[],
-  maps: ImportMaps
+  maps: ImportMaps,
+  storeId: string
 ): Promise<number> {
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
@@ -1189,10 +1309,11 @@ async function importSupplierPayments(
       tx,
       row.supplierId,
       maps,
+      storeId,
       'SupplierPayments',
       rowNumber
     );
-    const userId = await resolveUser(tx, row.userId, maps, 'SupplierPayments', rowNumber);
+    const userId = await resolveUser(tx, row.userId, maps, storeId, 'SupplierPayments', rowNumber);
     const parsedCreatedAt = dateValue(row, 'createdAt', 'SupplierPayments', rowNumber);
     const data = {
       supplierId,
@@ -1210,14 +1331,15 @@ async function importSupplierPayments(
       notes: boundedString(row, 'notes', 'SupplierPayments', rowNumber, 500),
       ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
     };
-    if (id) {
-      await tx.supplierPayment.upsert({
-        where: { id },
-        create: { id, ...data, createdAt: parsedCreatedAt ?? new Date() },
-        update: data,
-      });
+    const existing = id
+      ? await tx.supplierPayment.findFirst({ where: { id, storeId }, select: { id: true } })
+      : null;
+    if (existing) {
+      await tx.supplierPayment.update({ where: { id: existing.id }, data });
     } else {
-      await tx.supplierPayment.create({ data: { ...data, createdAt: parsedCreatedAt ?? new Date() } });
+      await tx.supplierPayment.create({
+        data: { storeId, ...data, createdAt: parsedCreatedAt ?? new Date() },
+      });
     }
   }
   return rows.length;
@@ -1226,13 +1348,14 @@ async function importSupplierPayments(
 async function importShifts(
   tx: ImportClient,
   rows: Record<string, unknown>[],
-  maps: ImportMaps
+  maps: ImportMaps,
+  storeId: string
 ): Promise<number> {
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
     const rowNumber = index + 2;
     const id = inputId(row);
-    const userId = await resolveUser(tx, row.userId, maps, 'Shifts', rowNumber);
+    const userId = await resolveUser(tx, row.userId, maps, storeId, 'Shifts', rowNumber);
     const status = enumValue(row, 'status', SHIFT_STATUSES, 'Shifts', rowNumber);
     const closedAt = dateValue(row, 'closedAt', 'Shifts', rowNumber);
     if (status === 'OPEN' && closedAt) {
@@ -1253,11 +1376,15 @@ async function importShifts(
       closedAt,
       notes: boundedString(row, 'notes', 'Shifts', rowNumber, 500),
     };
-    if (id) {
-      await tx.shift.upsert({ where: { id }, create: { id, ...data }, update: data });
-      maps.shiftsById.set(id, id);
+    const existing = id
+      ? await tx.shift.findFirst({ where: { id, storeId }, select: { id: true } })
+      : null;
+    if (existing) {
+      await tx.shift.update({ where: { id: existing.id }, data });
+      track(maps.shiftsById, id, existing.id);
     } else {
-      const shift = await tx.shift.create({ data });
+      const shift = await tx.shift.create({ data: { storeId, ...data } });
+      track(maps.shiftsById, id, shift.id);
       maps.shiftsById.set(shift.id, shift.id);
     }
   }
@@ -1267,28 +1394,29 @@ async function importShifts(
 async function importSales(
   tx: ImportClient,
   rows: Record<string, unknown>[],
-  maps: ImportMaps
+  maps: ImportMaps,
+  storeId: string
 ): Promise<number> {
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
     const rowNumber = index + 2;
     const id = inputId(row);
     const invoiceNumber = boundedString(row, 'invoiceNumber', 'Sales', rowNumber, 50, true) as string;
-    const userId = await resolveUser(tx, row.userId, maps, 'Sales', rowNumber);
+    const userId = await resolveUser(tx, row.userId, maps, storeId, 'Sales', rowNumber);
     const rawCustomerId = stringValue(row.customerId);
     const customerId = rawCustomerId
-      ? await resolveCustomer(tx, rawCustomerId, maps, 'Sales', rowNumber)
+      ? await resolveCustomer(tx, rawCustomerId, maps, storeId, 'Sales', rowNumber)
       : null;
     const clientSaleId = boundedString(row, 'clientSaleId', 'Sales', rowNumber, 100);
     const existing =
       (id
-        ? await tx.sale.findUnique({
-            where: { id },
+        ? await tx.sale.findFirst({
+            where: { id, storeId },
             select: { id: true, paymentReference: true, paymentProviderResponse: true },
           })
         : null) ??
       (await tx.sale.findUnique({
-        where: { invoiceNumber },
+        where: { storeId_invoiceNumber: { storeId, invoiceNumber } },
         select: { id: true, paymentReference: true, paymentProviderResponse: true },
       }));
 
@@ -1301,7 +1429,7 @@ async function importSales(
         null;
       if (!promotionId) {
         const dbPromo = await tx.promotion.findFirst({
-          where: { OR: [{ id: rawPromoId }, { code: rawPromoId.toUpperCase() }] },
+          where: { storeId, OR: [{ id: rawPromoId }, { code: rawPromoId.toUpperCase() }] },
           select: { id: true, code: true },
         });
         if (dbPromo) {
@@ -1363,7 +1491,7 @@ async function importSales(
     const sale = existing
       ? await tx.sale.update({ where: { id: existing.id }, data })
       : await tx.sale.create({
-          data: { ...(id ? { id } : {}), ...data, createdAt: parsedCreatedAt ?? new Date() },
+          data: { storeId, ...data, createdAt: parsedCreatedAt ?? new Date() },
         });
     track(maps.salesById, id, sale.id);
     maps.salesByInvoice.set(invoiceNumber, sale.id);
@@ -1374,14 +1502,15 @@ async function importSales(
 async function importSaleItems(
   tx: ImportClient,
   rows: Record<string, unknown>[],
-  maps: ImportMaps
+  maps: ImportMaps,
+  storeId: string
 ): Promise<number> {
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
     const rowNumber = index + 2;
     const id = inputId(row);
-    const saleId = await resolveSale(tx, row.saleId, maps, 'SaleItems', rowNumber);
-    const productId = await resolveProduct(tx, row.productId, maps, 'SaleItems', rowNumber);
+    const saleId = await resolveSale(tx, row.saleId, maps, storeId, 'SaleItems', rowNumber);
+    const productId = await resolveProduct(tx, row.productId, maps, storeId, 'SaleItems', rowNumber);
     const quantity = positiveNumberValue(row, 'quantity', 'SaleItems', rowNumber, true) as number;
     const refundedQuantity =
       nonNegativeNumberValue(row, 'refundedQuantity', 'SaleItems', rowNumber) ?? 0;
@@ -1424,8 +1553,11 @@ async function importSaleItems(
         rowNumber
       );
     }
-    if (id) {
-      await tx.saleItem.upsert({ where: { id }, create: { id, ...data }, update: data });
+    const existing = id
+      ? await tx.saleItem.findFirst({ where: { id, sale: { storeId } }, select: { id: true } })
+      : null;
+    if (existing) {
+      await tx.saleItem.update({ where: { id: existing.id }, data });
     } else {
       await tx.saleItem.create({ data });
     }
@@ -1436,7 +1568,8 @@ async function importSaleItems(
 async function importSalePayments(
   tx: ImportClient,
   rows: Record<string, unknown>[],
-  maps: ImportMaps
+  maps: ImportMaps,
+  storeId: string
 ): Promise<number> {
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
@@ -1445,14 +1578,14 @@ async function importSalePayments(
     const rawSaleId = stringValue(row.saleId);
     const rawCustomerId = stringValue(row.customerId);
     const rawShiftId = stringValue(row.shiftId);
-    const saleId = rawSaleId ? await resolveSale(tx, rawSaleId, maps, 'SalePayments', rowNumber) : null;
+    const saleId = rawSaleId ? await resolveSale(tx, rawSaleId, maps, storeId, 'SalePayments', rowNumber) : null;
     const customerId = rawCustomerId
-      ? await resolveCustomer(tx, rawCustomerId, maps, 'SalePayments', rowNumber)
+      ? await resolveCustomer(tx, rawCustomerId, maps, storeId, 'SalePayments', rowNumber)
       : null;
     const shiftId = rawShiftId
-      ? await resolveShift(tx, rawShiftId, maps, 'SalePayments', rowNumber)
+      ? await resolveShift(tx, rawShiftId, maps, storeId, 'SalePayments', rowNumber)
       : null;
-    const userId = await resolveUser(tx, row.userId, maps, 'SalePayments', rowNumber);
+    const userId = await resolveUser(tx, row.userId, maps, storeId, 'SalePayments', rowNumber);
 
     const parsedCreatedAt = dateValue(row, 'createdAt', 'SalePayments', rowNumber);
     const data = {
@@ -1467,14 +1600,15 @@ async function importSalePayments(
       notes: boundedString(row, 'notes', 'SalePayments', rowNumber, 500),
       ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
     };
-    if (id) {
-      await tx.salePayment.upsert({
-        where: { id },
-        create: { id, ...data, createdAt: parsedCreatedAt ?? new Date() },
-        update: data,
-      });
+    const existing = id
+      ? await tx.salePayment.findFirst({ where: { id, storeId }, select: { id: true } })
+      : null;
+    if (existing) {
+      await tx.salePayment.update({ where: { id: existing.id }, data });
     } else {
-      await tx.salePayment.create({ data: { ...data, createdAt: parsedCreatedAt ?? new Date() } });
+      await tx.salePayment.create({
+        data: { storeId, ...data, createdAt: parsedCreatedAt ?? new Date() },
+      });
     }
   }
   return rows.length;
@@ -1483,7 +1617,8 @@ async function importSalePayments(
 async function importSaleAdjustments(
   tx: ImportClient,
   rows: Record<string, unknown>[],
-  maps: ImportMaps
+  maps: ImportMaps,
+  storeId: string
 ): Promise<number> {
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
@@ -1491,8 +1626,8 @@ async function importSaleAdjustments(
     const id = inputId(row);
     const parsedCreatedAt = dateValue(row, 'createdAt', 'SaleAdjustments', rowNumber);
     const data = {
-      saleId: await resolveSale(tx, row.saleId, maps, 'SaleAdjustments', rowNumber),
-      approverUserId: await resolveUser(tx, row.approverUserId, maps, 'SaleAdjustments', rowNumber),
+      saleId: await resolveSale(tx, row.saleId, maps, storeId, 'SaleAdjustments', rowNumber),
+      approverUserId: await resolveUser(tx, row.approverUserId, maps, storeId, 'SaleAdjustments', rowNumber),
       type: enumValue(row, 'type', ADJUSTMENT_TYPES, 'SaleAdjustments', rowNumber),
       reason: boundedString(row, 'reason', 'SaleAdjustments', rowNumber, 500, true) as string,
       amount: nonNegativeNumberValue(row, 'amount', 'SaleAdjustments', rowNumber, true) as number,
@@ -1507,14 +1642,15 @@ async function importSaleAdjustments(
       ),
       ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
     };
-    if (id) {
-      await tx.saleAdjustment.upsert({
-        where: { id },
-        create: { id, ...data, createdAt: parsedCreatedAt ?? new Date() },
-        update: data,
-      });
+    const existing = id
+      ? await tx.saleAdjustment.findFirst({ where: { id, storeId }, select: { id: true } })
+      : null;
+    if (existing) {
+      await tx.saleAdjustment.update({ where: { id: existing.id }, data });
     } else {
-      await tx.saleAdjustment.create({ data: { ...data, createdAt: parsedCreatedAt ?? new Date() } });
+      await tx.saleAdjustment.create({
+        data: { storeId, ...data, createdAt: parsedCreatedAt ?? new Date() },
+      });
     }
   }
   return rows.length;
@@ -1523,17 +1659,18 @@ async function importSaleAdjustments(
 async function importStockMovements(
   tx: ImportClient,
   rows: Record<string, unknown>[],
-  maps: ImportMaps
+  maps: ImportMaps,
+  storeId: string
 ): Promise<number> {
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
     const rowNumber = index + 2;
     const id = inputId(row);
-    const productId = await resolveProduct(tx, row.productId, maps, 'StockMovements', rowNumber);
-    const userId = await resolveUser(tx, row.userId, maps, 'StockMovements', rowNumber);
+    const productId = await resolveProduct(tx, row.productId, maps, storeId, 'StockMovements', rowNumber);
+    const userId = await resolveUser(tx, row.userId, maps, storeId, 'StockMovements', rowNumber);
     const rawSaleId = stringValue(row.saleId);
     const saleId = rawSaleId
-      ? await resolveSale(tx, rawSaleId, maps, 'StockMovements', rowNumber)
+      ? await resolveSale(tx, rawSaleId, maps, storeId, 'StockMovements', rowNumber)
       : null;
     const type = enumValue(row, 'type', MOVEMENT_TYPES, 'StockMovements', rowNumber);
     const quantity =
@@ -1584,14 +1721,15 @@ async function importStockMovements(
         );
       }
     }
-    if (id) {
-      await tx.stockMovement.upsert({
-        where: { id },
-        create: { id, ...data, createdAt: parsedCreatedAt ?? new Date() },
-        update: data,
-      });
+    const existing = id
+      ? await tx.stockMovement.findFirst({ where: { id, storeId }, select: { id: true } })
+      : null;
+    if (existing) {
+      await tx.stockMovement.update({ where: { id: existing.id }, data });
     } else {
-      await tx.stockMovement.create({ data: { ...data, createdAt: parsedCreatedAt ?? new Date() } });
+      await tx.stockMovement.create({
+        data: { storeId, ...data, createdAt: parsedCreatedAt ?? new Date() },
+      });
     }
   }
   return rows.length;
@@ -1600,13 +1738,14 @@ async function importStockMovements(
 async function importExpenses(
   tx: ImportClient,
   rows: Record<string, unknown>[],
-  maps: ImportMaps
+  maps: ImportMaps,
+  storeId: string
 ): Promise<number> {
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
     const rowNumber = index + 2;
     const id = inputId(row);
-    const userId = await resolveUser(tx, row.userId, maps, 'Expenses', rowNumber);
+    const userId = await resolveUser(tx, row.userId, maps, storeId, 'Expenses', rowNumber);
     const parsedDate = dateValue(row, 'date', 'Expenses', rowNumber);
     const parsedCreatedAt = dateValue(row, 'createdAt', 'Expenses', rowNumber);
     const data = {
@@ -1617,26 +1756,22 @@ async function importExpenses(
       ...(parsedDate ? { date: parsedDate } : {}),
       ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
     };
-    if (id) {
-      await tx.expense.upsert({
-        where: { id },
-        create: {
-          id,
-          ...data,
-          date: parsedDate ?? new Date(),
-          createdAt: parsedCreatedAt ?? new Date(),
-        },
-        update: data,
-      });
-      maps.expensesById.set(id, id);
+    const existing = id
+      ? await tx.expense.findFirst({ where: { id, storeId }, select: { id: true } })
+      : null;
+    if (existing) {
+      await tx.expense.update({ where: { id: existing.id }, data });
+      track(maps.expensesById, id, existing.id);
     } else {
       const expense = await tx.expense.create({
         data: {
+          storeId,
           ...data,
           date: parsedDate ?? new Date(),
           createdAt: parsedCreatedAt ?? new Date(),
         },
       });
+      track(maps.expensesById, id, expense.id);
       maps.expensesById.set(expense.id, expense.id);
     }
   }
@@ -1646,7 +1781,8 @@ async function importExpenses(
 async function importCashDrawerMovements(
   tx: ImportClient,
   rows: Record<string, unknown>[],
-  maps: ImportMaps
+  maps: ImportMaps,
+  storeId: string
 ): Promise<number> {
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
@@ -1656,20 +1792,20 @@ async function importCashDrawerMovements(
     const rawSaleId = stringValue(row.saleId);
     const rawExpenseId = stringValue(row.expenseId);
     const shiftId = rawShiftId
-      ? await resolveShift(tx, rawShiftId, maps, 'CashDrawerMovements', rowNumber)
+      ? await resolveShift(tx, rawShiftId, maps, storeId, 'CashDrawerMovements', rowNumber)
       : null;
     const saleId = rawSaleId
-      ? await resolveSale(tx, rawSaleId, maps, 'CashDrawerMovements', rowNumber)
+      ? await resolveSale(tx, rawSaleId, maps, storeId, 'CashDrawerMovements', rowNumber)
       : null;
     const expenseId = rawExpenseId
-      ? await resolveExpense(tx, rawExpenseId, maps, 'CashDrawerMovements', rowNumber)
+      ? await resolveExpense(tx, rawExpenseId, maps, storeId, 'CashDrawerMovements', rowNumber)
       : null;
     const parsedCreatedAt = dateValue(row, 'createdAt', 'CashDrawerMovements', rowNumber);
     const data = {
       shiftId,
       saleId,
       expenseId,
-      userId: await resolveUser(tx, row.userId, maps, 'CashDrawerMovements', rowNumber),
+      userId: await resolveUser(tx, row.userId, maps, storeId, 'CashDrawerMovements', rowNumber),
       type: enumValue(row, 'type', CASH_MOVEMENT_TYPES, 'CashDrawerMovements', rowNumber),
       amount: numberValue(row, 'amount', 'CashDrawerMovements', rowNumber, true) as number,
       reason: boundedString(row, 'reason', 'CashDrawerMovements', rowNumber, 500),
@@ -1730,14 +1866,15 @@ async function importCashDrawerMovements(
       }
     }
 
-    if (id) {
-      await tx.cashDrawerMovement.upsert({
-        where: { id },
-        create: { id, ...data, createdAt: parsedCreatedAt ?? new Date() },
-        update: data,
-      });
+    const existing = id
+      ? await tx.cashDrawerMovement.findFirst({ where: { id, storeId }, select: { id: true } })
+      : null;
+    if (existing) {
+      await tx.cashDrawerMovement.update({ where: { id: existing.id }, data });
     } else {
-      await tx.cashDrawerMovement.create({ data: { ...data, createdAt: parsedCreatedAt ?? new Date() } });
+      await tx.cashDrawerMovement.create({
+        data: { storeId, ...data, createdAt: parsedCreatedAt ?? new Date() },
+      });
     }
   }
   return rows.length;
@@ -1745,14 +1882,14 @@ async function importCashDrawerMovements(
 
 async function importSettings(
   tx: ImportClient,
-  rows: Record<string, unknown>[]
+  rows: Record<string, unknown>[],
+  storeId: string
 ): Promise<number> {
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
     const rowNumber = index + 2;
-    const id = boundedString(row, 'id', 'Settings', rowNumber, 100) || 'default';
     const existingSettings = await tx.settings.findUnique({
-      where: { id },
+      where: { storeId },
       select: { mobileBankingQrUrl: true, logo: true },
     });
     const rawQrUrl = assertSafeMediaUrl(
@@ -1793,14 +1930,19 @@ async function importSettings(
     if (data.taxRate > 100) {
       migrationError('taxRate', 'taxRate cannot exceed 100', 'Settings', rowNumber);
     }
-    await tx.settings.upsert({ where: { id }, create: { id, ...data }, update: data });
+    await tx.settings.upsert({
+      where: { storeId },
+      create: { storeId, ...data },
+      update: data,
+    });
   }
   return rows.length;
 }
 
 async function importInvoiceCounters(
   tx: ImportClient,
-  rows: Record<string, unknown>[]
+  rows: Record<string, unknown>[],
+  storeId: string
 ): Promise<number> {
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
@@ -1822,8 +1964,8 @@ async function importInvoiceCounters(
       true
     ) as number;
     await tx.invoiceCounter.upsert({
-      where: { date },
-      create: { date, counter },
+      where: { storeId_date: { storeId, date } },
+      create: { storeId, date, counter },
       update: { counter },
     });
   }
@@ -1833,7 +1975,8 @@ async function importInvoiceCounters(
 async function importPromotions(
   tx: ImportClient,
   rows: Record<string, unknown>[],
-  maps: ImportMaps
+  maps: ImportMaps,
+  storeId: string
 ): Promise<number> {
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
@@ -1843,11 +1986,16 @@ async function importPromotions(
     const code = boundedString(row, 'code', 'Promotions', rowNumber, 50)?.toUpperCase() || null;
     const rawCat = stringValue(row.categoryId);
     const rawProd = stringValue(row.productId);
-    const categoryId = rawCat ? await resolveCategory(tx, rawCat, maps, 'Promotions', rowNumber) : null;
-    const productId = rawProd ? await resolveProduct(tx, rawProd, maps, 'Promotions', rowNumber) : null;
+    const categoryId = rawCat ? await resolveCategory(tx, rawCat, maps, storeId, 'Promotions', rowNumber) : null;
+    const productId = rawProd ? await resolveProduct(tx, rawProd, maps, storeId, 'Promotions', rowNumber) : null;
     const existing =
-      (id ? await tx.promotion.findUnique({ where: { id }, select: { id: true } }) : null) ??
-      (code ? await tx.promotion.findUnique({ where: { code }, select: { id: true } }) : null);
+      (id ? await tx.promotion.findFirst({ where: { id, storeId }, select: { id: true } }) : null) ??
+      (code
+        ? await tx.promotion.findUnique({
+            where: { storeId_code: { storeId, code } },
+            select: { id: true },
+          })
+        : null);
     const parsedCreatedAt = dateValue(row, 'createdAt', 'Promotions', rowNumber);
     const data = {
       name,
@@ -1871,7 +2019,7 @@ async function importPromotions(
     const promo = existing
       ? await tx.promotion.update({ where: { id: existing.id }, data })
       : await tx.promotion.create({
-          data: { ...(id ? { id } : {}), ...data, createdAt: parsedCreatedAt ?? new Date() },
+          data: { storeId, ...data, createdAt: parsedCreatedAt ?? new Date() },
         });
     track(maps.promotionsById, id, promo.id);
     if (code) maps.promotionsByCode.set(code, promo.id);
@@ -1882,21 +2030,25 @@ async function importPromotions(
 async function importQuotations(
   tx: ImportClient,
   rows: Record<string, unknown>[],
-  maps: ImportMaps
+  maps: ImportMaps,
+  storeId: string
 ): Promise<number> {
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
     const rowNumber = index + 2;
     const id = inputId(row);
     const quoteNumber = boundedString(row, 'quoteNumber', 'Quotations', rowNumber, 50, true) as string;
-    const userId = await resolveUser(tx, row.userId, maps, 'Quotations', rowNumber);
+    const userId = await resolveUser(tx, row.userId, maps, storeId, 'Quotations', rowNumber);
     const rawCustomer = stringValue(row.customerId);
-    const customerId = rawCustomer ? await resolveCustomer(tx, rawCustomer, maps, 'Quotations', rowNumber) : null;
+    const customerId = rawCustomer ? await resolveCustomer(tx, rawCustomer, maps, storeId, 'Quotations', rowNumber) : null;
     const rawSale = stringValue(row.convertedSaleId);
-    const convertedSaleId = rawSale ? await resolveSale(tx, rawSale, maps, 'Quotations', rowNumber) : null;
+    const convertedSaleId = rawSale ? await resolveSale(tx, rawSale, maps, storeId, 'Quotations', rowNumber) : null;
     const existing =
-      (id ? await tx.quotation.findUnique({ where: { id }, select: { id: true } }) : null) ??
-      (await tx.quotation.findUnique({ where: { quoteNumber }, select: { id: true } }));
+      (id ? await tx.quotation.findFirst({ where: { id, storeId }, select: { id: true } }) : null) ??
+      (await tx.quotation.findUnique({
+        where: { storeId_quoteNumber: { storeId, quoteNumber } },
+        select: { id: true },
+      }));
     const parsedCreatedAt = dateValue(row, 'createdAt', 'Quotations', rowNumber);
     const data = {
       quoteNumber,
@@ -1918,7 +2070,7 @@ async function importQuotations(
     const quote = existing
       ? await tx.quotation.update({ where: { id: existing.id }, data })
       : await tx.quotation.create({
-          data: { ...(id ? { id } : {}), ...data, createdAt: parsedCreatedAt ?? new Date() },
+          data: { storeId, ...data, createdAt: parsedCreatedAt ?? new Date() },
         });
     track(maps.quotationsById, id, quote.id);
     maps.quotationsByNumber.set(quoteNumber, quote.id);
@@ -1929,7 +2081,8 @@ async function importQuotations(
 async function importQuotationItems(
   tx: ImportClient,
   rows: Record<string, unknown>[],
-  maps: ImportMaps
+  maps: ImportMaps,
+  storeId: string
 ): Promise<number> {
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
@@ -1940,13 +2093,13 @@ async function importQuotationItems(
     let quotationId = maps.quotationsById.get(rawQuote) ?? maps.quotationsByNumber.get(rawQuote);
     if (!quotationId) {
       const q = await tx.quotation.findFirst({
-        where: { OR: [{ id: rawQuote }, { quoteNumber: rawQuote }] },
+        where: { storeId, OR: [{ id: rawQuote }, { quoteNumber: rawQuote }] },
         select: { id: true },
       });
       if (!q) relationError('quotationId', rawQuote, 'QuotationItems', rowNumber);
       quotationId = q.id;
     }
-    const productId = await resolveProduct(tx, row.productId, maps, 'QuotationItems', rowNumber);
+    const productId = await resolveProduct(tx, row.productId, maps, storeId, 'QuotationItems', rowNumber);
     const quantity = positiveNumberValue(row, 'quantity', 'QuotationItems', rowNumber, true) as number;
     const unitPrice = nonNegativeNumberValue(row, 'unitPrice', 'QuotationItems', rowNumber) ?? 0;
     const discount = nonNegativeNumberValue(row, 'discount', 'QuotationItems', rowNumber) ?? 0;
@@ -1963,8 +2116,14 @@ async function importQuotationItems(
       discount,
       total,
     };
-    if (id) {
-      await tx.quotationItem.upsert({ where: { id }, create: { id, ...data }, update: data });
+    const existing = id
+      ? await tx.quotationItem.findFirst({
+          where: { id, quotation: { storeId } },
+          select: { id: true },
+        })
+      : null;
+    if (existing) {
+      await tx.quotationItem.update({ where: { id: existing.id }, data });
     } else {
       await tx.quotationItem.create({ data });
     }
@@ -1975,25 +2134,29 @@ async function importQuotationItems(
 async function importStocktakeSessions(
   tx: ImportClient,
   rows: Record<string, unknown>[],
-  maps: ImportMaps
+  maps: ImportMaps,
+  storeId: string
 ): Promise<number> {
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
     const rowNumber = index + 2;
     const id = inputId(row);
     const sessionNumber = boundedString(row, 'sessionNumber', 'StocktakeSessions', rowNumber, 50, true) as string;
-    const userId = await resolveUser(tx, row.userId, maps, 'StocktakeSessions', rowNumber);
+    const userId = await resolveUser(tx, row.userId, maps, storeId, 'StocktakeSessions', rowNumber);
     const rawCompletedBy = stringValue(row.completedById);
     const completedById = rawCompletedBy
-      ? await resolveUser(tx, rawCompletedBy, maps, 'StocktakeSessions', rowNumber)
+      ? await resolveUser(tx, rawCompletedBy, maps, storeId, 'StocktakeSessions', rowNumber)
       : null;
     const rawCategory = stringValue(row.categoryId);
     const categoryId = rawCategory
-      ? await resolveCategory(tx, rawCategory, maps, 'StocktakeSessions', rowNumber)
+      ? await resolveCategory(tx, rawCategory, maps, storeId, 'StocktakeSessions', rowNumber)
       : null;
     const existing =
-      (id ? await tx.stocktakeSession.findUnique({ where: { id }, select: { id: true } }) : null) ??
-      (await tx.stocktakeSession.findUnique({ where: { sessionNumber }, select: { id: true } }));
+      (id ? await tx.stocktakeSession.findFirst({ where: { id, storeId }, select: { id: true } }) : null) ??
+      (await tx.stocktakeSession.findUnique({
+        where: { storeId_sessionNumber: { storeId, sessionNumber } },
+        select: { id: true },
+      }));
     const parsedCreatedAt = dateValue(row, 'createdAt', 'StocktakeSessions', rowNumber);
     const data = {
       sessionNumber,
@@ -2012,7 +2175,7 @@ async function importStocktakeSessions(
     const sess = existing
       ? await tx.stocktakeSession.update({ where: { id: existing.id }, data })
       : await tx.stocktakeSession.create({
-          data: { ...(id ? { id } : {}), ...data, createdAt: parsedCreatedAt ?? new Date() },
+          data: { storeId, ...data, createdAt: parsedCreatedAt ?? new Date() },
         });
     track(maps.stocktakesById, id, sess.id);
     maps.stocktakesByNumber.set(sessionNumber, sess.id);
@@ -2023,7 +2186,8 @@ async function importStocktakeSessions(
 async function importStocktakeItems(
   tx: ImportClient,
   rows: Record<string, unknown>[],
-  maps: ImportMaps
+  maps: ImportMaps,
+  storeId: string
 ): Promise<number> {
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
@@ -2034,15 +2198,20 @@ async function importStocktakeItems(
     let sessionId = maps.stocktakesById.get(rawSess) ?? maps.stocktakesByNumber.get(rawSess);
     if (!sessionId) {
       const s = await tx.stocktakeSession.findFirst({
-        where: { OR: [{ id: rawSess }, { sessionNumber: rawSess }] },
+        where: { storeId, OR: [{ id: rawSess }, { sessionNumber: rawSess }] },
         select: { id: true },
       });
       if (!s) relationError('sessionId', rawSess, 'StocktakeItems', rowNumber);
       sessionId = s.id;
     }
-    const productId = await resolveProduct(tx, row.productId, maps, 'StocktakeItems', rowNumber);
+    const productId = await resolveProduct(tx, row.productId, maps, storeId, 'StocktakeItems', rowNumber);
     const existing =
-      (id ? await tx.stocktakeItem.findUnique({ where: { id }, select: { id: true } }) : null) ??
+      (id
+        ? await tx.stocktakeItem.findFirst({
+            where: { id, session: { storeId } },
+            select: { id: true },
+          })
+        : null) ??
       (await tx.stocktakeItem.findUnique({
         where: { sessionId_productId: { sessionId, productId } },
         select: { id: true },
@@ -2060,7 +2229,7 @@ async function importStocktakeItems(
     if (existing) {
       await tx.stocktakeItem.update({ where: { id: existing.id }, data });
     } else {
-      await tx.stocktakeItem.create({ data: id ? { id, ...data } : data });
+      await tx.stocktakeItem.create({ data });
     }
   }
   return rows.length;
@@ -2070,64 +2239,66 @@ async function importStocktakeItems(
 
 export async function importDataMigration(
   prisma: PrismaClient,
-  rows: MigrationRows
+  rows: MigrationRows,
+  storeId: string
 ): Promise<Record<string, number>> {
   const run = async (tx: Prisma.TransactionClient): Promise<Record<string, number>> => {
     const maps = createImportMaps();
     const summary: Record<string, number> = {};
 
-    // Strict topological dependency order across all 19 sheets
-    if (rows.Users) summary.Users = await importUsers(tx, rows.Users, maps);
-    if (rows.Categories) summary.Categories = await importCategories(tx, rows.Categories, maps);
-    if (rows.Products) summary.Products = await importProducts(tx, rows.Products, maps);
+    // Strict topological dependency order across all 24 sheets (strictly scoped to storeId)
+    if (rows.Users) summary.Users = await importUsers(tx, rows.Users, maps, storeId);
+    if (rows.Categories) summary.Categories = await importCategories(tx, rows.Categories, maps, storeId);
+    if (rows.Products) summary.Products = await importProducts(tx, rows.Products, maps, storeId);
     if (rows.ProductUnits) {
-      summary.ProductUnits = await importProductUnits(tx, rows.ProductUnits, maps);
+      summary.ProductUnits = await importProductUnits(tx, rows.ProductUnits, maps, storeId);
     }
-    if (rows.Customers) summary.Customers = await importCustomers(tx, rows.Customers, maps);
-    if (rows.Suppliers) summary.Suppliers = await importSuppliers(tx, rows.Suppliers, maps);
+    if (rows.Customers) summary.Customers = await importCustomers(tx, rows.Customers, maps, storeId);
+    if (rows.Suppliers) summary.Suppliers = await importSuppliers(tx, rows.Suppliers, maps, storeId);
     if (rows.PurchaseOrders) {
-      summary.PurchaseOrders = await importPurchaseOrders(tx, rows.PurchaseOrders, maps);
+      summary.PurchaseOrders = await importPurchaseOrders(tx, rows.PurchaseOrders, maps, storeId);
     }
     if (rows.PurchaseItems) {
-      summary.PurchaseItems = await importPurchaseItems(tx, rows.PurchaseItems, maps);
+      summary.PurchaseItems = await importPurchaseItems(tx, rows.PurchaseItems, maps, storeId);
     }
     if (rows.SupplierPayments) {
-      summary.SupplierPayments = await importSupplierPayments(tx, rows.SupplierPayments, maps);
+      summary.SupplierPayments = await importSupplierPayments(tx, rows.SupplierPayments, maps, storeId);
     }
-    if (rows.Shifts) summary.Shifts = await importShifts(tx, rows.Shifts, maps);
-    if (rows.Promotions) summary.Promotions = await importPromotions(tx, rows.Promotions, maps);
-    if (rows.Sales) summary.Sales = await importSales(tx, rows.Sales, maps);
-    if (rows.SaleItems) summary.SaleItems = await importSaleItems(tx, rows.SaleItems, maps);
+    if (rows.Shifts) summary.Shifts = await importShifts(tx, rows.Shifts, maps, storeId);
+    if (rows.Promotions) summary.Promotions = await importPromotions(tx, rows.Promotions, maps, storeId);
+    if (rows.Sales) summary.Sales = await importSales(tx, rows.Sales, maps, storeId);
+    if (rows.SaleItems) summary.SaleItems = await importSaleItems(tx, rows.SaleItems, maps, storeId);
     if (rows.SalePayments) {
-      summary.SalePayments = await importSalePayments(tx, rows.SalePayments, maps);
+      summary.SalePayments = await importSalePayments(tx, rows.SalePayments, maps, storeId);
     }
     if (rows.SaleAdjustments) {
-      summary.SaleAdjustments = await importSaleAdjustments(tx, rows.SaleAdjustments, maps);
+      summary.SaleAdjustments = await importSaleAdjustments(tx, rows.SaleAdjustments, maps, storeId);
     }
-    if (rows.Quotations) summary.Quotations = await importQuotations(tx, rows.Quotations, maps);
+    if (rows.Quotations) summary.Quotations = await importQuotations(tx, rows.Quotations, maps, storeId);
     if (rows.QuotationItems) {
-      summary.QuotationItems = await importQuotationItems(tx, rows.QuotationItems, maps);
+      summary.QuotationItems = await importQuotationItems(tx, rows.QuotationItems, maps, storeId);
     }
     if (rows.StocktakeSessions) {
-      summary.StocktakeSessions = await importStocktakeSessions(tx, rows.StocktakeSessions, maps);
+      summary.StocktakeSessions = await importStocktakeSessions(tx, rows.StocktakeSessions, maps, storeId);
     }
     if (rows.StocktakeItems) {
-      summary.StocktakeItems = await importStocktakeItems(tx, rows.StocktakeItems, maps);
+      summary.StocktakeItems = await importStocktakeItems(tx, rows.StocktakeItems, maps, storeId);
     }
     if (rows.StockMovements) {
-      summary.StockMovements = await importStockMovements(tx, rows.StockMovements, maps);
+      summary.StockMovements = await importStockMovements(tx, rows.StockMovements, maps, storeId);
     }
-    if (rows.Expenses) summary.Expenses = await importExpenses(tx, rows.Expenses, maps);
+    if (rows.Expenses) summary.Expenses = await importExpenses(tx, rows.Expenses, maps, storeId);
     if (rows.CashDrawerMovements) {
       summary.CashDrawerMovements = await importCashDrawerMovements(
         tx,
         rows.CashDrawerMovements,
-        maps
+        maps,
+        storeId
       );
     }
-    if (rows.Settings) summary.Settings = await importSettings(tx, rows.Settings);
+    if (rows.Settings) summary.Settings = await importSettings(tx, rows.Settings, storeId);
     if (rows.InvoiceCounters) {
-      summary.InvoiceCounters = await importInvoiceCounters(tx, rows.InvoiceCounters);
+      summary.InvoiceCounters = await importInvoiceCounters(tx, rows.InvoiceCounters, storeId);
     }
 
     return summary;

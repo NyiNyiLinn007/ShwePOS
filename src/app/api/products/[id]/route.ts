@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { updateProductSchema } from '@/lib/validations';
-import { requireRole, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { assertPlanFeature, assertStoreQuota } from '@/lib/plans';
 import { serializePrismaData, toNumber } from '@/lib/number';
 import { isFractionalUnit, parseMyanmarDateBoundary } from '@/lib/utils';
 import { logAudit } from '@/services/auditService';
@@ -12,11 +13,11 @@ interface RouteParams {
 
 export async function GET(_request: NextRequest, { params }: RouteParams) {
   try {
-    await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('products', 'view');
 
     const { id } = await params;
-    const product = await prisma.product.findUnique({
-      where: { id },
+    const product = await prisma.product.findFirst({
+      where: { id, storeId: user.storeId },
       include: {
         category: {
           select: {
@@ -47,7 +48,7 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
 export async function PUT(request: NextRequest, { params }: RouteParams) {
   try {
     await validateCsrf(request);
-    const user = await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('products', 'edit');
 
     const { id } = await params;
     const body = await request.json();
@@ -60,8 +61,8 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       );
     }
 
-    const existing = await prisma.product.findUnique({
-      where: { id },
+    const existing = await prisma.product.findFirst({
+      where: { id, storeId: user.storeId },
       select: {
         id: true,
         name: true,
@@ -77,12 +78,24 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       return NextResponse.json({ error: 'Product not found' }, { status: 404 });
     }
 
-    // Align product deactivation RBAC with DELETE /api/products/[id] (ADMIN only)
-    if (parsed.data.isActive === false && existing.isActive === true && user.role !== 'ADMIN') {
+    if (
+      parsed.data.isActive === false &&
+      existing.isActive === true &&
+      !user.store.isOwner &&
+      !user.store.permissions.modules.products.delete
+    ) {
       return NextResponse.json(
-        { error: 'Only administrators can deactivate products' },
+        { error: 'Insufficient permissions to deactivate products' },
         { status: 403 }
       );
+    }
+
+    if (existing.isActive === false && parsed.data.isActive === true) {
+      await assertStoreQuota({
+        storeId: user.storeId,
+        planQuotas: user.store.planQuotas,
+        quota: 'products',
+      });
     }
 
     const effectiveUnit = parsed.data.unit ?? existing.unit;
@@ -107,10 +120,10 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       }
     }
 
-    // Check SKU uniqueness if being updated
     if (parsed.data.sku) {
       const existingSku = await prisma.product.findFirst({
         where: {
+          storeId: user.storeId,
           sku: parsed.data.sku,
           id: { not: id },
         },
@@ -143,6 +156,37 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
             }))
         : undefined;
 
+    if (cleanUnits !== undefined && cleanUnits.length > 0 && !user.store.planFeatures.multiUnitPackaging) {
+      const existingUnits = await prisma.productUnit.findMany({
+        where: { storeId: user.storeId, productId: id },
+        select: { unitName: true, nameMm: true, conversionFactor: true, sellingPrice: true, barcode: true },
+        orderBy: { conversionFactor: 'asc' },
+      });
+      const existingSig = JSON.stringify(
+        existingUnits.map((u) => ({
+          unitName: u.unitName,
+          nameMm: u.nameMm ?? null,
+          conversionFactor: toNumber(u.conversionFactor),
+          sellingPrice: toNumber(u.sellingPrice),
+          barcode: u.barcode ?? null,
+        }))
+      );
+      const incomingSig = JSON.stringify(
+        [...cleanUnits]
+          .sort((a, b) => a.conversionFactor - b.conversionFactor)
+          .map((u) => ({
+            unitName: u.unitName,
+            nameMm: u.nameMm ?? null,
+            conversionFactor: u.conversionFactor,
+            sellingPrice: u.sellingPrice,
+            barcode: u.barcode ?? null,
+          }))
+      );
+      if (existingSig !== incomingSig) {
+        assertPlanFeature(user.store.planFeatures, 'multiUnitPackaging');
+      }
+    }
+
     if (cleanUnits && !isFractionalUnit(effectiveUnit)) {
       const fractionalUnit = cleanUnits.find((u) => !Number.isInteger(u.conversionFactor));
       if (fractionalUnit) {
@@ -155,7 +199,6 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       }
     }
 
-    // Validate duplicate unit names and cross-table barcodes (Product.barcode + ProductUnit.barcode)
     const payloadBarcodes = new Set<string>();
     if (effectiveMainBarcode) payloadBarcodes.add(effectiveMainBarcode);
     if (cleanUnits) {
@@ -185,16 +228,16 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       const barcodeList = Array.from(payloadBarcodes);
       const [dupProd, dupUnit, dupOwnUnit] = await Promise.all([
         prisma.product.findFirst({
-          where: { barcode: { in: barcodeList }, id: { not: id } },
+          where: { storeId: user.storeId, barcode: { in: barcodeList }, id: { not: id } },
           select: { barcode: true },
         }),
         prisma.productUnit.findFirst({
-          where: { barcode: { in: barcodeList }, productId: { not: id } },
+          where: { storeId: user.storeId, barcode: { in: barcodeList }, productId: { not: id } },
           select: { barcode: true },
         }),
         cleanUnits === undefined && effectiveMainBarcode
           ? prisma.productUnit.findFirst({
-              where: { productId: id, barcode: effectiveMainBarcode },
+              where: { storeId: user.storeId, productId: id, barcode: effectiveMainBarcode },
               select: { barcode: true },
             })
           : Promise.resolve(null),
@@ -217,10 +260,9 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       }
     }
 
-    // Verify category if being updated
     if (parsed.data.categoryId) {
-      const category = await prisma.category.findUnique({
-        where: { id: parsed.data.categoryId },
+      const category = await prisma.category.findFirst({
+        where: { id: parsed.data.categoryId, storeId: user.storeId },
       });
 
       if (!category) {
@@ -244,17 +286,14 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
 
     const product = await prisma.$transaction(async (tx) => {
       if (cleanUnits !== undefined) {
-        // Diff & upsert ProductUnit rows in place so existing IDs stay valid for active POS carts, Held Bills & Offline Queue
         const existingUnits = await tx.productUnit.findMany({
-          where: { productId: id },
+          where: { storeId: user.storeId, productId: id },
           select: { id: true, unitName: true },
         });
         const existingById = new Map(existingUnits.map((u) => [u.id, u]));
         const existingByName = new Map(existingUnits.map((u) => [u.unitName.toLowerCase(), u]));
         const keptIds = new Set<string>();
 
-        // Two-pass resolution: claim explicit ID matches first, then unclaimed unitName matches
-        // so renaming an existing unit while adding a new unit with the old name never overwrites it.
         const pass1 = cleanUnits.map((u) => {
           const byId = u.id ? (existingById.get(u.id) ?? null) : null;
           if (byId) keptIds.add(byId.id);
@@ -272,14 +311,14 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
 
         const idsToDelete = existingUnits.map((u) => u.id).filter((uid) => !keptIds.has(uid));
         if (idsToDelete.length > 0) {
-          await tx.productUnit.deleteMany({ where: { id: { in: idsToDelete } } });
+          await tx.productUnit.deleteMany({
+            where: { storeId: user.storeId, id: { in: idsToDelete } },
+          });
         }
 
-        // Clear existing barcodes and temporarily rename changing unitNames on kept rows
-        // so swapping unitNames or barcodes between units never triggers transient P2002 errors.
         if (keptIds.size > 0) {
           await tx.productUnit.updateMany({
-            where: { id: { in: Array.from(keptIds) } },
+            where: { storeId: user.storeId, id: { in: Array.from(keptIds) } },
             data: { barcode: null },
           });
           for (const u of incomingResolved) {
@@ -309,6 +348,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
           } else {
             await tx.productUnit.create({
               data: {
+                storeId: user.storeId,
                 productId: id,
                 unitName: u.unitName,
                 nameMm: u.nameMm,
@@ -322,7 +362,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       }
 
       const updated = await tx.product.update({
-        where: { id },
+        where: { id: existing.id },
         data: updateData,
         include: {
           category: {
@@ -345,6 +385,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       if (oldCost !== newCost || oldSell !== newSell) {
         await logAudit(
           {
+            storeId: user.storeId,
             userId: user.id,
             action: 'PRODUCT_PRICE_CHANGE',
             entityType: 'PRODUCT',
@@ -374,13 +415,20 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
 export async function DELETE(request: NextRequest, { params }: RouteParams) {
   try {
     await validateCsrf(request);
-    await requireRole('ADMIN');
+    const user = await requirePermission('products', 'delete');
 
     const { id } = await params;
 
-    // Soft delete by setting isActive to false
+    const existing = await prisma.product.findFirst({
+      where: { id, storeId: user.storeId },
+      select: { id: true },
+    });
+    if (!existing) {
+      return NextResponse.json({ error: 'Product not found' }, { status: 404 });
+    }
+
     const product = await prisma.product.update({
-      where: { id },
+      where: { id: existing.id },
       data: { isActive: false },
       include: {
         category: {

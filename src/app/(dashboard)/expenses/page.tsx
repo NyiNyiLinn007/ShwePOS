@@ -1,19 +1,19 @@
 import prisma from '@/lib/prisma';
 import { ExpensesClient } from '@/components/expenses/ExpensesClient';
-import { requirePageRole } from '@/lib/pageAuth';
+import { requirePagePermission } from '@/lib/pageAuth';
 import { roundMoney, toNumber } from '@/lib/number';
 
 export default async function ExpensesPage() {
-  await requirePageRole('MANAGER', 'ADMIN');
+  const session = await requirePagePermission('expenses', 'view');
 
   const expenses = await prisma.expense.findMany({
+    where: { storeId: session.user.storeId },
     include: {
       user: { select: { id: true, name: true } },
     },
     orderBy: { date: 'desc' },
   });
 
-  // Calculate category totals
   const categoryTotals: Record<string, number> = {};
   let totalAmount = 0;
   const serializedExpenses = expenses.map((expense) => {

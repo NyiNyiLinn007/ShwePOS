@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { handleApiError, requireRole, validateCsrf } from '@/lib/apiAuth';
+import { handleApiError, requirePermission, validateCsrf } from '@/lib/apiAuth';
 import { updateStocktakeItemsSchema } from '@/lib/validations';
 import {
   cancelStocktakeSession,
@@ -12,9 +12,9 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('stocktake', 'view');
     const { id } = await params;
-    const session = await getStocktakeSession(id);
+    const session = await getStocktakeSession(id, user.storeId);
     return NextResponse.json(session, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     return handleApiError(error, 'Failed to fetch stocktake session');
@@ -27,7 +27,7 @@ export async function PUT(
 ) {
   try {
     await validateCsrf(request);
-    await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('stocktake', 'edit');
     const { id } = await params;
     const parsed = updateStocktakeItemsSchema.safeParse(await request.json());
     if (!parsed.success) {
@@ -36,7 +36,7 @@ export async function PUT(
         { status: 400 }
       );
     }
-    const updated = await updateStocktakeItems(id, parsed.data);
+    const updated = await updateStocktakeItems(id, user.storeId, parsed.data);
     return NextResponse.json(updated);
   } catch (error) {
     return handleApiError(error, 'Failed to save stocktake counts');
@@ -49,9 +49,9 @@ export async function DELETE(
 ) {
   try {
     await validateCsrf(request);
-    await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('stocktake', 'delete');
     const { id } = await params;
-    const cancelled = await cancelStocktakeSession(id);
+    const cancelled = await cancelStocktakeSession(id, user.storeId);
     return NextResponse.json(cancelled);
   } catch (error) {
     return handleApiError(error, 'Failed to cancel stocktake session');

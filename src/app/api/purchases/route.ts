@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireRole, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
 import { createPurchaseOrderSchema } from '@/lib/validations';
 import { createPurchaseOrder, listPurchaseOrders } from '@/services/purchaseService';
 
 export async function GET(request: NextRequest) {
   try {
-    await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('purchases', 'view');
     const { searchParams } = request.nextUrl;
     const orders = await listPurchaseOrders({
+      storeId: user.storeId,
       supplierId: searchParams.get('supplierId'),
       status: searchParams.get('status'),
       startDate: searchParams.get('startDate'),
@@ -22,7 +23,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     await validateCsrf(request);
-    const user = await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('purchases', 'edit');
     const parsed = createPurchaseOrderSchema.safeParse(await request.json());
     if (!parsed.success) {
       return NextResponse.json(

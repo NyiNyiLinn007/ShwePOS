@@ -1,12 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { handleApiError, requireRole } from '@/lib/apiAuth';
+import { handleApiError, requirePermission } from '@/lib/apiAuth';
+import { assertPlanFeature } from '@/lib/plans';
 import { generateCashierPerformanceReport } from '@/services/cashierAnalyticsService';
 
 export async function GET(request: NextRequest) {
   try {
-    await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('reports', 'view');
+    assertPlanFeature(user.store.planFeatures, 'advancedReports');
     const sp = request.nextUrl.searchParams;
     const report = await generateCashierPerformanceReport({
+      storeId: user.storeId,
       startDate: sp.get('startDate'),
       endDate: sp.get('endDate'),
     });

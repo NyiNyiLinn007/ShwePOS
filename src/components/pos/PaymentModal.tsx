@@ -30,6 +30,7 @@ interface PaymentModalProps {
   activePromotions?: EvaluablePromotion[];
   hasOpenShift?: boolean | null;
   autoFocusCustomer?: boolean;
+  canUseOfflineQueue?: boolean;
 }
 
 export interface SaleResponse {
@@ -131,6 +132,7 @@ export default function PaymentModal({
   activePromotions = [],
   hasOpenShift,
   autoFocusCustomer = false,
+  canUseOfflineQueue = true,
 }: PaymentModalProps) {
   const router = useRouter();
   const customerSearchRef = useRef<HTMLInputElement>(null);
@@ -536,6 +538,15 @@ export default function PaymentModal({
         err instanceof TypeError;
 
       if (isNetworkFailure) {
+        if (!canUseOfflineQueue) {
+          setError(
+            t(
+              'Internet connection lost. Offline POS Queue requires the Pro plan.',
+              'အင်တာနက်ချိတ်ဆက်မှု ပြတ်တောက်နေပါသည်။ အော့ဖ်လိုင်းအရောင်းသိမ်းစနစ်အတွက် Pro Plan လိုအပ်ပါသည်။'
+            )
+          );
+          return;
+        }
         const offlineInvoice = generateInvoiceNumber();
         const nowIso = new Date().toISOString();
         const offlineItems = items.map((i, idx) => ({

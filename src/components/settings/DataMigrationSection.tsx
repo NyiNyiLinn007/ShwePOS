@@ -6,8 +6,17 @@ import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/contexts/ToastContext';
 import { useSettingsStore } from '@/store/settingsStore';
 import { Package, FileSpreadsheet, Download, Upload } from '@/components/ui/Icons';
+import { PlanUpgradeGate } from '@/components/plan/PlanUpgradeGate';
 
-export function DataMigrationSection() {
+interface DataMigrationSectionProps {
+  canUseDataMigration?: boolean;
+  currentPlanCode?: string;
+}
+
+export function DataMigrationSection({
+  canUseDataMigration = true,
+  currentPlanCode = 'PRO',
+}: DataMigrationSectionProps) {
   const router = useRouter();
   const { t } = useI18n();
   const { addToast } = useToast();
@@ -15,6 +24,18 @@ export function DataMigrationSection() {
   const migrationFileInput = useRef<HTMLInputElement>(null);
   const [migrationFile, setMigrationFile] = useState<File | null>(null);
   const [importingData, setImportingData] = useState(false);
+
+  if (!canUseDataMigration) {
+    return (
+      <div style={{ marginBottom: 'var(--space-xl)' }}>
+        <PlanUpgradeGate
+          feature="dataMigration"
+          currentPlanCode={currentPlanCode}
+          compact
+        />
+      </div>
+    );
+  }
 
   function downloadMigrationWorkbook(mode: 'template' | 'export') {
     window.location.href = `/api/data-migration?mode=${mode}`;

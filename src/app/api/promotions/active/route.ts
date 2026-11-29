@@ -4,8 +4,11 @@ import { listActivePromotions } from '@/services/promotionService';
 
 export async function GET() {
   try {
-    await requireAuth();
-    const promos = await listActivePromotions();
+    const user = await requireAuth();
+    if (!user.store.planFeatures.promotions) {
+      return NextResponse.json([], { headers: { 'Cache-Control': 'no-store' } });
+    }
+    const promos = await listActivePromotions(user.storeId);
     return NextResponse.json(promos, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     return handleApiError(error, 'Failed to fetch active promotions');

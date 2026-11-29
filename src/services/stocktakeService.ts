@@ -41,8 +41,9 @@ const sessionDetailInclude = {
   },
 };
 
-export async function listStocktakeSessions(): Promise<StocktakeSessionDTO[]> {
+export async function listStocktakeSessions(storeId: string): Promise<StocktakeSessionDTO[]> {
   const sessions = await prisma.stocktakeSession.findMany({
+    where: { storeId },
     include: {
       category: { select: { id: true, name: true, nameMm: true } },
       user: { select: { id: true, name: true } },
@@ -57,9 +58,9 @@ export async function listStocktakeSessions(): Promise<StocktakeSessionDTO[]> {
   }));
 }
 
-export async function getStocktakeSession(id: string) {
-  const session = await prisma.stocktakeSession.findUnique({
-    where: { id },
+export async function getStocktakeSession(id: string, storeId: string) {
+  const session = await prisma.stocktakeSession.findFirst({
+    where: { id, storeId },
     include: sessionDetailInclude,
   });
   if (!session) {
@@ -71,8 +72,17 @@ export async function getStocktakeSession(id: string) {
 export async function createStocktakeSession(input: CreateStocktakeInput, user: AuthUser) {
   const created = await prisma.$transaction(
     async (tx) => {
+      if (input.categoryId) {
+        const cat = await tx.category.findFirst({
+          where: { id: input.categoryId, storeId: user.storeId },
+          select: { id: true },
+        });
+        if (!cat) throw new ApiError('Category not found', 404);
+      }
+
       const products = await tx.product.findMany({
         where: {
+          storeId: user.storeId,
           isActive: true,
           ...(input.categoryId ? { categoryId: input.categoryId } : {}),
         },
@@ -91,14 +101,15 @@ export async function createStocktakeSession(input: CreateStocktakeInput, user: 
       const dateStr = getMyanmarDateCompact();
       const counterKey = `ST-${dateStr}`;
       const counter = await tx.invoiceCounter.upsert({
-        where: { date: counterKey },
-        create: { date: counterKey, counter: 1 },
+        where: { storeId_date: { storeId: user.storeId, date: counterKey } },
+        create: { storeId: user.storeId, date: counterKey, counter: 1 },
         update: { counter: { increment: 1 } },
       });
       const sessionNumber = `ST-${dateStr}-${counter.counter.toString().padStart(4, '0')}`;
 
       const session = await tx.stocktakeSession.create({
         data: {
+          storeId: user.storeId,
           sessionNumber,
           status: 'IN_PROGRESS',
           categoryId: input.categoryId || null,
@@ -129,14 +140,17 @@ export async function createStocktakeSession(input: CreateStocktakeInput, user: 
   return serializePrismaData(created);
 }
 
-export async function updateStocktakeItems(id: string, input: UpdateStocktakeItemsInput) {
+export async function updateStocktakeItems(
+  id: string,
+  storeId: string,
+  input: UpdateStocktakeItemsInput
+) {
   const updated = await prisma.$transaction(
     async (tx) => {
-      // Lock the StocktakeSession row to serialize saves against concurrent complete/cancel
-      await tx.$executeRaw`SELECT 1 FROM "StocktakeSession" WHERE "id" = ${id} FOR UPDATE`;
+      await tx.$executeRaw`SELECT 1 FROM "StocktakeSession" WHERE "id" = ${id} AND "storeId" = ${storeId} FOR UPDATE`;
 
-      const session = await tx.stocktakeSession.findUnique({
-        where: { id },
+      const session = await tx.stocktakeSession.findFirst({
+        where: { id, storeId },
         include: {
           items: {
             include: { product: { select: { unit: true, name: true } } },
@@ -196,7 +210,7 @@ export async function updateStocktakeItems(id: string, input: UpdateStocktakeIte
       }
 
       const saved = await tx.stocktakeSession.update({
-        where: { id },
+        where: { id: session.id },
         data: {
           varianceItems,
           totalVarianceValue,
@@ -220,11 +234,10 @@ export async function completeStocktakeSession(
 ) {
   const completed = await prisma.$transaction(
     async (tx) => {
-      // Lock the StocktakeSession row BEFORE reading session.items so concurrent saves finish first
-      await tx.$executeRaw`SELECT 1 FROM "StocktakeSession" WHERE "id" = ${id} FOR UPDATE`;
+      await tx.$executeRaw`SELECT 1 FROM "StocktakeSession" WHERE "id" = ${id} AND "storeId" = ${user.storeId} FOR UPDATE`;
 
-      const session = await tx.stocktakeSession.findUnique({
-        where: { id },
+      const session = await tx.stocktakeSession.findFirst({
+        where: { id, storeId: user.storeId },
         include: { items: true },
       });
       if (!session) throw new ApiError('Stocktake session not found', 404);
@@ -232,9 +245,8 @@ export async function completeStocktakeSession(
         throw new ApiError('Stocktake session is already finalized', 409);
       }
 
-      // Atomically claim IN_PROGRESS -> COMPLETED FIRST to prevent double-completion / cancel races
       const claimed = await tx.stocktakeSession.updateMany({
-        where: { id, status: 'IN_PROGRESS' },
+        where: { id, storeId: user.storeId, status: 'IN_PROGRESS' },
         data: {
           status: 'COMPLETED',
           completedById: user.id,
@@ -247,18 +259,16 @@ export async function completeStocktakeSession(
 
       const productIds = [...new Set(session.items.map((i) => i.productId))].sort();
       if (productIds.length > 0) {
-        // Lock all referenced Product rows in deterministic sorted ID order so concurrent POS sales
-        // or PO receipts serialize cleanly instead of being overwritten by absolute stock adjustments
         await tx.$executeRaw`
           SELECT "id" FROM "Product"
-          WHERE "id" IN (${Prisma.join(productIds)})
+          WHERE "storeId" = ${user.storeId} AND "id" IN (${Prisma.join(productIds)})
           ORDER BY "id"
           FOR UPDATE
         `;
       }
 
       const liveProducts = await tx.product.findMany({
-        where: { id: { in: productIds } },
+        where: { storeId: user.storeId, id: { in: productIds } },
         select: { id: true, stockQuantity: true, costPrice: true, unit: true },
       });
       const liveMap = new Map(liveProducts.map((p) => [p.id, p]));
@@ -281,8 +291,6 @@ export async function completeStocktakeSession(
 
         const snapshotSystemQty = roundQuantity(toNumber(item.systemQty));
         const liveStock = roundQuantity(toNumber(live.stockQuantity));
-        // Compute shrinkage/surplus delta relative to snapshot systemQty so interim POS sales / PO receipts
-        // that occurred while counting are NEVER silently wiped out.
         const countDelta = roundQuantity(effectiveCounted - snapshotSystemQty);
         const targetLiveStock = roundQuantity(Math.max(0, liveStock + countDelta));
         const actualAdjustment = roundQuantity(targetLiveStock - liveStock);
@@ -311,6 +319,7 @@ export async function completeStocktakeSession(
 
           await tx.stockMovement.create({
             data: {
+              storeId: user.storeId,
               productId: item.productId,
               userId: user.id,
               quantity: targetLiveStock,
@@ -324,7 +333,7 @@ export async function completeStocktakeSession(
       }
 
       const finalSession = await tx.stocktakeSession.update({
-        where: { id },
+        where: { id: session.id },
         data: {
           varianceItems,
           totalVarianceValue,
@@ -335,6 +344,7 @@ export async function completeStocktakeSession(
 
       await logAudit(
         {
+          storeId: user.storeId,
           userId: user.id,
           action: 'STOCKTAKE_COMPLETED',
           entityType: 'STOCKTAKE',
@@ -359,11 +369,11 @@ export async function completeStocktakeSession(
   return serializePrismaData(completed);
 }
 
-export async function cancelStocktakeSession(id: string) {
+export async function cancelStocktakeSession(id: string, storeId: string) {
   const cancelled = await prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT 1 FROM "StocktakeSession" WHERE "id" = ${id} FOR UPDATE`;
-    const existing = await tx.stocktakeSession.findUnique({
-      where: { id },
+    await tx.$executeRaw`SELECT 1 FROM "StocktakeSession" WHERE "id" = ${id} AND "storeId" = ${storeId} FOR UPDATE`;
+    const existing = await tx.stocktakeSession.findFirst({
+      where: { id, storeId },
       select: { id: true, status: true },
     });
     if (!existing) throw new ApiError('Stocktake session not found', 404);
@@ -371,7 +381,7 @@ export async function cancelStocktakeSession(id: string) {
       throw new ApiError('Only IN_PROGRESS stocktake sessions can be cancelled', 409);
     }
     return tx.stocktakeSession.update({
-      where: { id },
+      where: { id: existing.id },
       data: { status: 'CANCELLED' },
       include: sessionDetailInclude,
     });

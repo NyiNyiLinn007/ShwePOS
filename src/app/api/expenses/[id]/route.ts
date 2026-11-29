@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { ApiError, requireRole, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { ApiError, requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
 import { updateExpenseSchema } from '@/lib/validations';
 import { roundMoney, serializePrismaData, toNumber } from '@/lib/number';
 import { parseMyanmarDateBoundary } from '@/lib/utils';
@@ -12,11 +12,11 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('expenses', 'view');
 
     const { id } = await params;
-    const expense = await prisma.expense.findUnique({
-      where: { id },
+    const expense = await prisma.expense.findFirst({
+      where: { id, storeId: user.storeId },
       include: {
         user: { select: { id: true, name: true } },
       },
@@ -38,7 +38,7 @@ export async function PUT(
 ) {
   try {
     await validateCsrf(request);
-    const user = await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('expenses', 'edit');
 
     const { id } = await params;
     const parsed = updateExpenseSchema.safeParse(await request.json());
@@ -53,8 +53,8 @@ export async function PUT(
     const cleanAmount = amount !== undefined ? roundMoney(amount) : undefined;
 
     const expense = await prisma.$transaction(async (tx) => {
-      const existing = await tx.expense.findUnique({
-        where: { id },
+      const existing = await tx.expense.findFirst({
+        where: { id, storeId: user.storeId },
         include: {
           cashDrawerMovements: {
             select: { id: true, shiftId: true, type: true, amount: true },
@@ -72,7 +72,6 @@ export async function PUT(
       const nextDescription =
         description !== undefined ? description || null : existing.description;
 
-      // Sync any linked cash drawer PAID_OUT movements atomically with Shift row lock
       if (existing.cashDrawerMovements.length > 0) {
         const shiftIds = [
           ...new Set(
@@ -82,13 +81,13 @@ export async function PUT(
           ),
         ].sort();
         for (const shiftId of shiftIds) {
-          await tx.$executeRaw`SELECT 1 FROM "Shift" WHERE "id" = ${shiftId} FOR UPDATE`;
+          await tx.$executeRaw`SELECT 1 FROM "Shift" WHERE "id" = ${shiftId} AND "storeId" = ${user.storeId} FOR UPDATE`;
         }
 
         const linkedShifts =
           shiftIds.length > 0
             ? await tx.shift.findMany({
-                where: { id: { in: shiftIds } },
+                where: { storeId: user.storeId, id: { in: shiftIds } },
                 include: {
                   cashDrawerMovements: { select: { type: true, amount: true } },
                 },
@@ -130,7 +129,7 @@ export async function PUT(
       }
 
       const updated = await tx.expense.update({
-        where: { id },
+        where: { id: existing.id },
         data: {
           ...(category !== undefined && { category }),
           ...(cleanAmount !== undefined && { amount: cleanAmount }),
@@ -146,6 +145,7 @@ export async function PUT(
 
       await logAudit(
         {
+          storeId: user.storeId,
           userId: user.id,
           action: 'EXPENSE_UPDATED',
           entityType: 'EXPENSE',
@@ -177,13 +177,13 @@ export async function DELETE(
 ) {
   try {
     await validateCsrf(request);
-    const user = await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('expenses', 'delete');
 
     const { id } = await params;
 
     await prisma.$transaction(async (tx) => {
-      const existing = await tx.expense.findUnique({
-        where: { id },
+      const existing = await tx.expense.findFirst({
+        where: { id, storeId: user.storeId },
         include: {
           cashDrawerMovements: {
             select: { id: true, shiftId: true },
@@ -194,7 +194,6 @@ export async function DELETE(
         throw new ApiError('Expense not found', 404);
       }
 
-      // Lock linked Shift row(s) before deciding which PAID_OUT movements belong to still-OPEN shifts
       const shiftIds = [
         ...new Set(
           existing.cashDrawerMovements
@@ -203,13 +202,13 @@ export async function DELETE(
         ),
       ].sort();
       for (const shiftId of shiftIds) {
-        await tx.$executeRaw`SELECT 1 FROM "Shift" WHERE "id" = ${shiftId} FOR UPDATE`;
+        await tx.$executeRaw`SELECT 1 FROM "Shift" WHERE "id" = ${shiftId} AND "storeId" = ${user.storeId} FOR UPDATE`;
       }
 
       const openShifts =
         shiftIds.length > 0
           ? await tx.shift.findMany({
-              where: { id: { in: shiftIds }, status: 'OPEN' },
+              where: { storeId: user.storeId, id: { in: shiftIds }, status: 'OPEN' },
               select: { id: true },
             })
           : [];
@@ -220,14 +219,15 @@ export async function DELETE(
         .map((m) => m.id);
       if (openMovementIds.length > 0) {
         await tx.cashDrawerMovement.deleteMany({
-          where: { id: { in: openMovementIds } },
+          where: { storeId: user.storeId, id: { in: openMovementIds } },
         });
       }
 
-      await tx.expense.delete({ where: { id } });
+      await tx.expense.delete({ where: { id: existing.id } });
 
       await logAudit(
         {
+          storeId: user.storeId,
           userId: user.id,
           action: 'EXPENSE_DELETED',
           entityType: 'EXPENSE',

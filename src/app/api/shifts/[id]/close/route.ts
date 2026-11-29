@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { ApiError, handleApiError, requireAuth, validateCsrf } from '@/lib/apiAuth';
+import { ApiError, handleApiError, requirePermission, validateCsrf } from '@/lib/apiAuth';
 import { closeShiftSchema } from '@/lib/validations';
 import { roundMoney, toNumber } from '@/lib/number';
 import { summarizeShiftCash } from '@/lib/shiftUtils';
@@ -12,7 +12,7 @@ export async function POST(
 ) {
   try {
     await validateCsrf(request);
-    const user = await requireAuth();
+    const user = await requirePermission('shifts', 'edit');
     const { id } = await params;
     const parsed = closeShiftSchema.safeParse(await request.json());
     if (!parsed.success) {
@@ -22,7 +22,10 @@ export async function POST(
       );
     }
 
-    const shift = await prisma.shift.findUnique({ where: { id }, select: { id: true, userId: true, status: true } });
+    const shift = await prisma.shift.findFirst({
+      where: { id, storeId: user.storeId },
+      select: { id: true, userId: true, status: true },
+    });
     if (!shift) throw new ApiError('Shift not found', 404);
     if (shift.status !== 'OPEN') throw new ApiError('This shift is already closed', 409);
     if (shift.userId !== user.id && user.role === 'CASHIER') {
@@ -30,11 +33,10 @@ export async function POST(
     }
 
     const closed = await prisma.$transaction(async (tx) => {
-      // Serialize shift closing against concurrent cash drawer movements / sales / expenses
-      await tx.$executeRaw`SELECT 1 FROM "Shift" WHERE "id" = ${id} FOR UPDATE`;
+      await tx.$executeRaw`SELECT 1 FROM "Shift" WHERE "id" = ${id} AND "storeId" = ${user.storeId} FOR UPDATE`;
 
-      const current = await tx.shift.findUnique({
-        where: { id },
+      const current = await tx.shift.findFirst({
+        where: { id, storeId: user.storeId },
         include: { cashDrawerMovements: { select: { type: true, amount: true } } },
       });
       if (!current || current.status !== 'OPEN') {
@@ -45,9 +47,8 @@ export async function POST(
       const actualCash = parsed.data.actualCash;
       const variance = roundMoney(actualCash - summary.expectedCash);
 
-      // Atomically claim OPEN -> CLOSED before creating CLOSING movement (prevents double-close race)
       const claimed = await tx.shift.updateMany({
-        where: { id, status: 'OPEN' },
+        where: { id, storeId: user.storeId, status: 'OPEN' },
         data: {
           status: 'CLOSED',
           closingCash: actualCash,
@@ -64,6 +65,7 @@ export async function POST(
 
       await tx.cashDrawerMovement.create({
         data: {
+          storeId: user.storeId,
           shiftId: id,
           userId: user.id,
           type: 'CLOSING',
@@ -85,6 +87,7 @@ export async function POST(
 
       await logAudit(
         {
+          storeId: user.storeId,
           userId: user.id,
           action: 'SHIFT_CLOSED',
           entityType: 'SHIFT',

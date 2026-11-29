@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { handleApiError, requireAuth, validateCsrf } from '@/lib/apiAuth';
+import { handleApiError, requirePermission, validateCsrf } from '@/lib/apiAuth';
 import { updateQuotationSchema } from '@/lib/validations';
 import { deleteQuotation, updateQuotation } from '@/services/quotationService';
 
@@ -9,7 +9,7 @@ export async function PUT(
 ) {
   try {
     await validateCsrf(request);
-    const user = await requireAuth();
+    const user = await requirePermission('quotations', 'edit');
     const { id } = await params;
     const parsed = updateQuotationSchema.safeParse(await request.json());
     if (!parsed.success) {
@@ -31,7 +31,7 @@ export async function DELETE(
 ) {
   try {
     await validateCsrf(request);
-    const user = await requireAuth();
+    const user = await requirePermission('quotations', 'delete');
     const { id } = await params;
     const cancelled = await deleteQuotation(id, user);
     return NextResponse.json(cancelled);

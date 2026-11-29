@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { updateCategorySchema } from '@/lib/validations';
-import { requireRole, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -9,11 +9,11 @@ interface RouteParams {
 
 export async function GET(_request: NextRequest, { params }: RouteParams) {
   try {
-    await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('categories', 'view');
 
     const { id } = await params;
-    const category = await prisma.category.findUnique({
-      where: { id },
+    const category = await prisma.category.findFirst({
+      where: { id, storeId: user.storeId },
       include: {
         _count: {
           select: { products: true },
@@ -37,7 +37,7 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
 export async function PUT(request: NextRequest, { params }: RouteParams) {
   try {
     await validateCsrf(request);
-    await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('categories', 'edit');
 
     const { id } = await params;
     const body = await request.json();
@@ -50,10 +50,18 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       );
     }
 
-    // If slug is being updated, check for duplicates
+    const target = await prisma.category.findFirst({
+      where: { id, storeId: user.storeId },
+      select: { id: true },
+    });
+    if (!target) {
+      return NextResponse.json({ error: 'Category not found' }, { status: 404 });
+    }
+
     if (parsed.data.slug) {
       const existing = await prisma.category.findFirst({
         where: {
+          storeId: user.storeId,
           slug: parsed.data.slug,
           id: { not: id },
         },
@@ -68,7 +76,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
     }
 
     const category = await prisma.category.update({
-      where: { id },
+      where: { id: target.id },
       data: parsed.data,
       include: {
         _count: {
@@ -86,13 +94,20 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
 export async function DELETE(request: NextRequest, { params }: RouteParams) {
   try {
     await validateCsrf(request);
-    await requireRole('ADMIN');
+    const user = await requirePermission('categories', 'delete');
 
     const { id } = await params;
 
-    // Check if there are products using this category
+    const target = await prisma.category.findFirst({
+      where: { id, storeId: user.storeId },
+      select: { id: true },
+    });
+    if (!target) {
+      return NextResponse.json({ error: 'Category not found' }, { status: 404 });
+    }
+
     const productCount = await prisma.product.count({
-      where: { categoryId: id },
+      where: { storeId: user.storeId, categoryId: id },
     });
 
     if (productCount > 0) {
@@ -103,7 +118,7 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
     }
 
     await prisma.category.delete({
-      where: { id },
+      where: { id: target.id },
     });
 
     return NextResponse.json({ message: 'Category deleted successfully' });

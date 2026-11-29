@@ -86,6 +86,7 @@ export function computeNetSalePaymentLegs(
 }
 
 export async function generateSalesAndProfitReport(
+  storeId: string,
   startDate?: string | null,
   endDate?: string | null
 ) {
@@ -115,6 +116,7 @@ export async function generateSalesAndProfitReport(
   const [sales, expenses] = await Promise.all([
     prisma.sale.findMany({
       where: {
+        storeId,
         status: { in: activeStatuses },
         createdAt: { gte: start, lte: end },
       },
@@ -155,6 +157,7 @@ export async function generateSalesAndProfitReport(
     }),
     prisma.expense.findMany({
       where: {
+        storeId,
         date: { gte: start, lte: end },
       },
       select: {

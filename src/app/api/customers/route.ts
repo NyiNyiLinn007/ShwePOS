@@ -1,28 +1,28 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { requireAuth, requireRole, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
 import { createCustomerSchema } from '@/lib/validations';
 
 const MAX_SEARCH_LENGTH = 100;
 
 export async function GET(request: NextRequest) {
   try {
-    const user = await requireAuth();
+    const user = await requirePermission('customers', 'view');
     const searchParams = request.nextUrl.searchParams;
     const search = (searchParams.get('search') || '').trim().slice(0, MAX_SEARCH_LENGTH);
     const page = Math.max(1, Number.parseInt(searchParams.get('page') || '1', 10) || 1);
     const limit = Math.min(20, Math.max(1, Number.parseInt(searchParams.get('limit') || '10', 10) || 10));
     const where = search
       ? {
+          storeId: user.storeId,
           OR: [
             { name: { contains: search, mode: 'insensitive' as const } },
             { phone: { contains: search, mode: 'insensitive' as const } },
             { email: { contains: search, mode: 'insensitive' as const } },
           ],
         }
-      : {};
+      : { storeId: user.storeId };
 
-    // Cashier POS search needs customer identity, loyalty points, and credit state.
     if (user.role === 'CASHIER') {
       const customers = await prisma.customer.findMany({
         where,
@@ -63,7 +63,7 @@ export async function GET(request: NextRequest) {
         createdAt: true,
         updatedAt: true,
         sales: {
-          where: { status: { in: ['COMPLETED', 'PARTIALLY_REFUNDED'] } },
+          where: { storeId: user.storeId, status: { in: ['COMPLETED', 'PARTIALLY_REFUNDED'] } },
           select: { createdAt: true },
           orderBy: { createdAt: 'desc' },
           take: 1,
@@ -80,6 +80,7 @@ export async function GET(request: NextRequest) {
         ? await prisma.sale.groupBy({
             by: ['customerId'],
             where: {
+              storeId: user.storeId,
               customerId: { in: customerIds },
               status: { in: ['COMPLETED', 'PARTIALLY_REFUNDED'] },
             },
@@ -122,15 +123,16 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     await validateCsrf(request);
-    // Allow CASHIER, MANAGER, and ADMIN to register new customers at POS
-    const user = await requireAuth();
+    const user = await requirePermission('customers', 'edit');
 
     const parsed = createCustomerSchema.parse(await request.json());
     const name = parsed.name.trim();
     const phone = parsed.phone?.trim() || null;
 
     if (phone) {
-      const existingPhone = await prisma.customer.findUnique({ where: { phone } });
+      const existingPhone = await prisma.customer.findUnique({
+        where: { storeId_phone: { storeId: user.storeId, phone } },
+      });
       if (existingPhone) {
         return NextResponse.json(
           { error: 'A customer with this phone number already exists' },
@@ -141,6 +143,7 @@ export async function POST(request: NextRequest) {
 
     const customer = await prisma.customer.create({
       data: {
+        storeId: user.storeId,
         name,
         phone,
         email: parsed.email?.trim() || null,

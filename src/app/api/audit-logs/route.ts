@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireRole, handleApiError } from '@/lib/apiAuth';
+import { requirePermission, handleApiError } from '@/lib/apiAuth';
 import { listAuditLogs } from '@/services/auditService';
 
 export async function GET(request: NextRequest) {
   try {
-    await requireRole('ADMIN');
+    const user = await requirePermission('auditLogs', 'view');
     const { searchParams } = request.nextUrl;
 
     const result = await listAuditLogs({
+      storeId: user.storeId,
       startDate: searchParams.get('startDate'),
       endDate: searchParams.get('endDate'),
       action: searchParams.get('action'),

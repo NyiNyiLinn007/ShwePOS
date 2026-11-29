@@ -11,6 +11,8 @@ export interface UserRecord {
   name: string;
   email: string;
   role: string;
+  storeRoleId?: string;
+  storeRoleName?: string;
   phone: string | null;
   isActive: boolean;
   createdAt: string | Date;
@@ -300,7 +302,7 @@ export function UserManagementSection({ users, setUsers }: UserManagementSection
                     <td style={{ fontSize: 'var(--text-sm)' }}>{user.email}</td>
                     <td>
                       <span className={`badge ${getRoleBadgeClass(user.role)}`}>
-                        {getRoleLabel(user.role)}
+                        {user.storeRoleName || getRoleLabel(user.role)}
                       </span>
                     </td>
                     <td>

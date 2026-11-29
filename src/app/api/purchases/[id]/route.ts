@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireRole, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
 import { cancelPurchaseOrder } from '@/services/purchaseService';
 
 export async function DELETE(
@@ -8,7 +8,7 @@ export async function DELETE(
 ) {
   try {
     await validateCsrf(request);
-    const user = await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('purchases', 'delete');
     const { id } = await params;
 
     const cancelled = await cancelPurchaseOrder(id, user);

@@ -2,12 +2,17 @@
  * Full NextAuth configuration WITH Prisma + bcrypt.
  * Used by API routes and server components (NOT Edge/middleware).
  */
-import NextAuth from 'next-auth';
+import NextAuth, { CredentialsSignin } from 'next-auth';
 import Credentials from 'next-auth/providers/credentials';
 import { compare } from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
 import { authConfig } from '@/lib/auth.config';
+import { getPlatformConfig } from '@/lib/planCache';
 import { loginCredentialsSchema } from '@/lib/validations';
+
+class EmailNotVerifiedError extends CredentialsSignin {
+  code = 'EMAIL_NOT_VERIFIED';
+}
 import {
   consumeRateLimit,
   getClientIp,
@@ -64,6 +69,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 
         const user = await prisma.user.findUnique({
           where: { email },
+          include: {
+            storeMemberships: {
+              where: { isActive: true, store: { isActive: true } },
+              orderBy: [{ isOwner: 'desc' }, { joinedAt: 'asc' }],
+              take: 5,
+              select: { storeId: true },
+            },
+          },
         });
 
         if (!user || !user.isActive) {
@@ -76,6 +89,17 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           return null;
         }
 
+        // Enforce email OTP verification after password check (prevents email enumeration)
+        const platformConfig = await getPlatformConfig();
+        if (platformConfig.requireEmailVerification && !user.emailVerifiedAt) {
+          throw new EmailNotVerifiedError();
+        }
+
+        const resolvedStoreId =
+          user.storeMemberships.find((m) => m.storeId === user.defaultStoreId)?.storeId ??
+          user.storeMemberships[0]?.storeId ??
+          null;
+
         // Bump sessionVersion and update lastLoginAt on every successful login
         // This invalidates any existing JWT tokens with older sessionVersion
         const updated = await prisma.user.update({
@@ -83,6 +107,9 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           data: {
             sessionVersion: { increment: 1 },
             lastLoginAt: new Date(),
+            ...(resolvedStoreId && user.defaultStoreId !== resolvedStoreId
+              ? { defaultStoreId: resolvedStoreId }
+              : {}),
           },
         });
 
@@ -94,6 +121,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           email: updated.email,
           role: updated.role,
           sessionVersion: updated.sessionVersion,
+          isPlatformAdmin: updated.isPlatformAdmin,
+          activeStoreId: resolvedStoreId,
         };
       },
     }),

@@ -1,17 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { createCategorySchema } from '@/lib/validations';
-import { requireRole, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
 
 export async function GET(request: NextRequest) {
   try {
-    await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('categories', 'view');
 
     const searchParams = request.nextUrl.searchParams;
     const search = searchParams.get('search') || '';
     const includeInactive = searchParams.get('includeInactive') === 'true';
 
-    const where: Record<string, unknown> = {};
+    const where: Record<string, unknown> = {
+      storeId: user.storeId,
+    };
 
     if (!includeInactive) {
       where.isActive = true;
@@ -43,7 +45,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     await validateCsrf(request);
-    await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('categories', 'edit');
 
     const body = await request.json();
     const parsed = createCategorySchema.safeParse(body);
@@ -55,9 +57,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Check for duplicate slug
     const existing = await prisma.category.findUnique({
-      where: { slug: parsed.data.slug },
+      where: { storeId_slug: { storeId: user.storeId, slug: parsed.data.slug } },
     });
 
     if (existing) {
@@ -69,6 +70,7 @@ export async function POST(request: NextRequest) {
 
     const category = await prisma.category.create({
       data: {
+        storeId: user.storeId,
         name: parsed.data.name,
         nameMm: parsed.data.nameMm ?? null,
         description: parsed.data.description ?? null,

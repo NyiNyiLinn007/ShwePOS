@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { handleApiError, requireRole, validateCsrf } from '@/lib/apiAuth';
+import { handleApiError, requirePermission, validateCsrf } from '@/lib/apiAuth';
 import { roundMoney, toNumber } from '@/lib/number';
 import { logAudit } from '@/services/auditService';
 
@@ -13,21 +13,22 @@ import { logAudit } from '@/services/auditService';
 export async function POST(request: NextRequest) {
   try {
     await validateCsrf(request);
-    const user = await requireRole('ADMIN', 'MANAGER');
+    const user = await requirePermission('customers', 'edit');
 
     const result = await prisma.$transaction(
       async (tx) => {
-        // Lock all customer rows in deterministic ID order so concurrent credit sales,
-        // refunds, or debt repayments serialize cleanly instead of being overwritten.
-        await tx.$executeRaw`SELECT "id" FROM "Customer" ORDER BY "id" FOR UPDATE`;
+        // Lock all customer rows for THIS store in deterministic ID order
+        await tx.$executeRaw`SELECT "id" FROM "Customer" WHERE "storeId" = ${user.storeId} ORDER BY "id" FOR UPDATE`;
 
         const customers = await tx.customer.findMany({
+          where: { storeId: user.storeId },
           select: {
             id: true,
             name: true,
             creditBalance: true,
             creditLimit: true,
             sales: {
+              where: { storeId: user.storeId },
               select: {
                 id: true,
                 subtotal: true,
@@ -42,10 +43,11 @@ export async function POST(request: NextRequest) {
                 status: true,
                 createdAt: true,
                 payments: {
-                  where: { type: 'CHECKOUT', method: 'CREDIT' },
+                  where: { storeId: user.storeId, type: 'CHECKOUT', method: 'CREDIT' },
                   select: { amount: true },
                 },
                 adjustments: {
+                  where: { storeId: user.storeId },
                   select: { id: true, amount: true, createdAt: true },
                   orderBy: { createdAt: 'asc' },
                 },
@@ -53,7 +55,7 @@ export async function POST(request: NextRequest) {
               orderBy: { createdAt: 'asc' },
             },
             salePayments: {
-              where: { type: 'DEBT_REPAYMENT' },
+              where: { storeId: user.storeId, type: 'DEBT_REPAYMENT' },
               select: { id: true, amount: true, createdAt: true },
               orderBy: { createdAt: 'asc' },
             },
@@ -235,6 +237,7 @@ export async function POST(request: NextRequest) {
 
         await logAudit(
           {
+            storeId: user.storeId,
             userId: user.id,
             action: 'CUSTOMER_CREDIT_RECONCILED',
             entityType: 'CUSTOMER',

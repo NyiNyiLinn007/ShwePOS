@@ -2,27 +2,25 @@
 
 import { useEffect, useCallback, useRef } from 'react';
 import { SessionProvider, signOut } from 'next-auth/react';
-import type { Session } from 'next-auth';
 import Sidebar from '@/components/layout/Sidebar';
+import { SubscriptionBanner } from '@/components/plan/SubscriptionBanner';
+import { OnboardingModal } from '@/components/onboarding/OnboardingModal';
 import { SettingsInitializer } from '@/components/SettingsInitializer';
 import { useRefreshOnFocus } from '@/hooks/useRefreshOnFocus';
-import type { UserRole } from '@/lib/constants';
+import type { VerifiedPageSession } from '@/lib/pageAuth';
 
 const SESSION_CHECK_THROTTLE_MS = 30_000;
 
 interface DashboardShellProps {
-  session: Session & {
-    user: {
-      id: string;
-      name: string;
-      email: string;
-      role: UserRole;
-    };
+  session: VerifiedPageSession;
+  announcement?: {
+    en: string | null;
+    mm: string | null;
   };
   children: React.ReactNode;
 }
 
-function DashboardShellInner({ session, children }: DashboardShellProps) {
+function DashboardShellInner({ session, announcement, children }: DashboardShellProps) {
   const lastValidateRef = useRef<number>(Date.now());
 
   // Auto-refresh server data when tab regains visibility/focus (debounced 30s)
@@ -62,21 +60,30 @@ function DashboardShellInner({ session, children }: DashboardShellProps) {
 
   return (
     <div className="app-layout">
-      <SettingsInitializer />
+      <SettingsInitializer activeStoreId={session.user.storeId} />
       <Sidebar
         userName={session.user.name}
         userRole={session.user.role}
         userEmail={session.user.email}
+        isPlatformAdmin={session.user.isPlatformAdmin}
+        activeStore={session.user.store}
+        stores={session.user.stores}
       />
-      <main className="main-content">{children}</main>
+      <main className="main-content">
+        <SubscriptionBanner activeStore={session.user.store} announcement={announcement} />
+        <OnboardingModal activeStore={session.user.store} />
+        {children}
+      </main>
     </div>
   );
 }
 
-export function DashboardShell({ session, children }: DashboardShellProps) {
+export function DashboardShell({ session, announcement, children }: DashboardShellProps) {
   return (
     <SessionProvider session={session} refetchOnWindowFocus={false}>
-      <DashboardShellInner session={session}>{children}</DashboardShellInner>
+      <DashboardShellInner session={session} announcement={announcement}>
+        {children}
+      </DashboardShellInner>
     </SessionProvider>
   );
 }

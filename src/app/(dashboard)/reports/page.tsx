@@ -1,8 +1,13 @@
 import { ReportsClient } from '@/components/reports/ReportsClient';
-import { requirePageRole } from '@/lib/pageAuth';
+import { requirePagePermission } from '@/lib/pageAuth';
 
 export default async function ReportsPage() {
-  await requirePageRole('MANAGER', 'ADMIN');
+  const session = await requirePagePermission('reports', 'view');
 
-  return <ReportsClient />;
+  return (
+    <ReportsClient
+      canUseAdvancedReports={session.user.store.planFeatures.advancedReports}
+      currentPlanCode={session.user.store.effectivePlanCode}
+    />
+  );
 }

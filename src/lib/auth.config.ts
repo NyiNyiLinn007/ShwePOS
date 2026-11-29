@@ -8,6 +8,8 @@ declare module 'next-auth' {
   interface User {
     role: string;
     sessionVersion?: number;
+    isPlatformAdmin?: boolean;
+    activeStoreId?: string | null;
   }
   interface Session {
     user: {
@@ -16,6 +18,8 @@ declare module 'next-auth' {
       email: string;
       role: string;
       sessionVersion: number;
+      isPlatformAdmin: boolean;
+      activeStoreId: string | null;
     };
   }
 }
@@ -25,7 +29,33 @@ declare module '@auth/core/jwt' {
     id: string;
     role: string;
     sessionVersion: number;
+    isPlatformAdmin: boolean;
+    activeStoreId: string | null;
   }
+}
+
+export const PUBLIC_PAGE_PATHS = [
+  '/',
+  '/login',
+  '/register',
+  '/verify-email',
+  '/forgot-password',
+  '/reset-password',
+  '/pricing',
+  '/terms',
+  '/privacy',
+] as const;
+
+export const PUBLIC_API_PATHS = ['/api/plans/public', '/api/cron/subscriptions'] as const;
+
+export function isPublicPath(pathname: string): boolean {
+  if ((PUBLIC_PAGE_PATHS as readonly string[]).includes(pathname)) {
+    return true;
+  }
+  if ((PUBLIC_API_PATHS as readonly string[]).includes(pathname)) {
+    return true;
+  }
+  return false;
 }
 
 export const authConfig: NextAuthConfig = {
@@ -43,6 +73,11 @@ export const authConfig: NextAuthConfig = {
         token.id = user.id as string;
         token.role = (user as { role: string }).role;
         token.sessionVersion = (user as { sessionVersion?: number }).sessionVersion ?? 0;
+        token.isPlatformAdmin = Boolean(
+          (user as { isPlatformAdmin?: boolean }).isPlatformAdmin
+        );
+        token.activeStoreId =
+          (user as { activeStoreId?: string | null }).activeStoreId ?? null;
       }
       return token;
     },
@@ -51,14 +86,16 @@ export const authConfig: NextAuthConfig = {
         session.user.id = token.id;
         session.user.role = token.role;
         session.user.sessionVersion = token.sessionVersion;
+        session.user.isPlatformAdmin = Boolean(token.isPlatformAdmin);
+        session.user.activeStoreId = token.activeStoreId ?? null;
       }
       return session;
     },
     async authorized({ auth: session, request }) {
       const isLoggedIn = !!session?.user;
-      const isOnLogin = request.nextUrl.pathname === '/login';
+      const pathname = request.nextUrl.pathname;
 
-      if (isOnLogin) {
+      if (pathname === '/login' || pathname === '/register') {
         const isExpiredBounce =
           request.nextUrl.searchParams.get('reason') === 'session_expired';
         if (isLoggedIn && !isExpiredBounce) {
@@ -67,9 +104,13 @@ export const authConfig: NextAuthConfig = {
         return true;
       }
 
+      if (isPublicPath(pathname)) {
+        return true;
+      }
+
       // Return JSON 401 for unauthenticated /api/* requests instead of 302 -> /login HTML
       // so fetch() callers (especially Offline POS queue sync) never mistake /login HTML for 200 OK.
-      if (!isLoggedIn && request.nextUrl.pathname.startsWith('/api/')) {
+      if (!isLoggedIn && pathname.startsWith('/api/')) {
         return Response.json({ error: 'Authentication required' }, { status: 401 });
       }
 
@@ -77,4 +118,3 @@ export const authConfig: NextAuthConfig = {
     },
   },
 };
-

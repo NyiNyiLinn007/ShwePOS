@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { handleApiError, requireRole, validateCsrf } from '@/lib/apiAuth';
+import { handleApiError, requirePermission, validateCsrf } from '@/lib/apiAuth';
 import { updatePromotionSchema } from '@/lib/validations';
 import { deletePromotion, updatePromotion } from '@/services/promotionService';
 
@@ -9,7 +9,7 @@ export async function PUT(
 ) {
   try {
     await validateCsrf(request);
-    const user = await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('promotions', 'edit');
     const { id } = await params;
     const parsed = updatePromotionSchema.safeParse(await request.json());
     if (!parsed.success) {
@@ -31,9 +31,9 @@ export async function DELETE(
 ) {
   try {
     await validateCsrf(request);
-    await requireRole('MANAGER', 'ADMIN');
+    const user = await requirePermission('promotions', 'delete');
     const { id } = await params;
-    const result = await deletePromotion(id);
+    const result = await deletePromotion(id, user.storeId);
     return NextResponse.json(result);
   } catch (error) {
     return handleApiError(error, 'Failed to delete promotion');

@@ -1,40 +1,77 @@
 import prisma from '@/lib/prisma';
 import { SettingsClient } from '@/components/settings/SettingsClient';
-import { requirePageRole } from '@/lib/pageAuth';
+import { requirePagePermission } from '@/lib/pageAuth';
+import { deriveLegacyRole, normalizeRolePermissions } from '@/lib/permissions';
 import { serializePrismaData } from '@/lib/number';
 
 export default async function SettingsPage() {
-  await requirePageRole('ADMIN');
+  const session = await requirePagePermission('settings', 'view');
+  const storeId = session.user.storeId;
 
   let settings = await prisma.settings.findUnique({
-    where: { id: 'default' },
+    where: { storeId },
   });
 
   if (!settings) {
     settings = await prisma.settings.create({
       data: {
-        id: 'default',
-        businessName: 'ShwePOS',
-        businessNameMm: 'ရွှေPOS',
+        storeId,
+        businessName: session.user.store.name || 'ShwePOS',
+        businessNameMm: session.user.store.name || 'ရွှေPOS',
         taxRate: 0,
         currencySymbol: 'K',
       },
     });
   }
 
-  const users = await prisma.user.findMany({
+  const members = await prisma.storeMember.findMany({
+    where: { storeId },
     select: {
-      id: true,
-      name: true,
-      email: true,
-      role: true,
-      phone: true,
       isActive: true,
-      createdAt: true,
+      isOwner: true,
+      joinedAt: true,
       updatedAt: true,
+      storeRole: {
+        select: { id: true, name: true, systemKey: true, permissions: true },
+      },
+      user: {
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          phone: true,
+          isActive: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      },
     },
-    orderBy: { createdAt: 'desc' },
+    orderBy: [{ isOwner: 'desc' }, { joinedAt: 'desc' }],
   });
 
-  return <SettingsClient initialSettings={serializePrismaData(settings)} initialUsers={users} />;
+  const users = members.map((m) => ({
+    id: m.user.id,
+    name: m.user.name,
+    email: m.user.email,
+    role: deriveLegacyRole(
+      m.storeRole.systemKey,
+      m.isOwner,
+      normalizeRolePermissions(m.storeRole.permissions)
+    ),
+    storeRoleId: m.storeRole.id,
+    storeRoleName: m.storeRole.name,
+    phone: m.user.phone,
+    isActive: m.isActive && m.user.isActive,
+    createdAt: m.joinedAt,
+    updatedAt: m.updatedAt,
+  }));
+
+  return (
+    <SettingsClient
+      initialSettings={serializePrismaData(settings)}
+      initialUsers={users}
+      canUseDataMigration={session.user.store.planFeatures.dataMigration}
+      currentPlanCode={session.user.store.effectivePlanCode}
+    />
+  );
 }

@@ -7,55 +7,318 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-model User {
-  id             String    @id @default(cuid())
-  name           String
-  email          String    @unique
-  password       String
-  role           String    @default("CASHIER") // ADMIN, MANAGER, CASHIER
-  phone          String?
-  isActive       Boolean   @default(true)
-  sessionVersion Int       @default(0)
-  lastLoginAt    DateTime?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+// ============================================================================
+// SaaS Multi-Tenant Core: Plans, Platform Config, Stores, Roles & Memberships
+// ============================================================================
 
-  sales          Sale[]
-  saleAdjustments SaleAdjustment[]
-  salePayments   SalePayment[]
-  stockMovements StockMovement[]
-  shifts         Shift[]
-  cashDrawerMovements CashDrawerMovement[]
-  expenses       Expense[]
-  dataMigrationAudits DataMigrationAudit[]
-  purchaseOrders PurchaseOrder[]
-  supplierPayments SupplierPayment[]
-  auditLogs      AuditLog[]
-  stocktakeSessions StocktakeSession[] @relation("StocktakeCreatedBy")
-  completedStocktakes StocktakeSession[] @relation("StocktakeCompletedBy")
-  quotations     Quotation[]
+model PlanConfig {
+  code              String   @id // FREE, PRO, BUSINESS
+  nameEn            String
+  nameMm            String
+  descriptionEn     String?
+  descriptionMm     String?
+  badgeTextEn       String?
+  badgeTextMm       String?
+  monthlyPriceMmk   Decimal  @default(0) @db.Decimal(18, 2)
+  yearlyPriceMmk    Decimal  @default(0) @db.Decimal(18, 2)
+  sortOrder         Int      @default(0)
+  isPublic          Boolean  @default(true)
+  isActive          Boolean  @default(true)
+  maxProducts       Int      @default(100)  // -1 = unlimited
+  maxUsers          Int      @default(1)    // -1 = unlimited
+  maxMonthlySales   Int      @default(300)  // -1 = unlimited
+  maxStores         Int      @default(1)    // -1 = unlimited
+  reportHistoryDays Int      @default(30)   // -1 = unlimited
+  features          Json
+  updatedBy         String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  stores Store[]
+}
+
+model PlatformConfig {
+  id                       String   @id @default("platform")
+  defaultTrialPlanCode     String   @default("PRO")
+  defaultTrialDays         Int      @default(14)
+  gracePeriodDays          Int      @default(3)
+  kbzPayName               String?
+  kbzPayPhone              String?
+  kbzPayQrImage            String?
+  wavePayName              String?
+  wavePayPhone             String?
+  wavePayQrImage           String?
+  bankTransferNotes        String?
+  supportPhone             String?
+  supportViber             String?
+  supportEmail             String?
+  allowSelfRegistration    Boolean  @default(true)
+  requireEmailVerification Boolean  @default(true)
+  maintenanceMode          Boolean  @default(false)
+  announcementBannerEn     String?
+  announcementBannerMm     String?
+  updatedAt                DateTime @updatedAt
+}
+
+model Store {
+  id                  String    @id @default(cuid())
+  name                String
+  slug                String    @unique
+  businessType        String    @default("RETAIL")
+  phone               String?
+  address             String?
+  planCode            String    @default("FREE")
+  subscriptionStatus  String    @default("ACTIVE") // TRIALING, ACTIVE, PAST_DUE, EXPIRED, SUSPENDED
+  trialEndsAt         DateTime?
+  currentPeriodStart  DateTime?
+  currentPeriodEnd    DateTime?
+  graceEndsAt         DateTime?
+  onboardingCompleted Boolean   @default(false)
+  hasDemoData         Boolean   @default(false)
+  isActive            Boolean   @default(true)
+  suspendedReason     String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  plan                 PlanConfig            @relation(fields: [planCode], references: [code])
+  members              StoreMember[]
+  roles                StoreRole[]
+  settings             Settings?
+  categories           Category[]
+  products             Product[]
+  productUnits         ProductUnit[]
+  customers            Customer[]
+  sales                Sale[]
+  salePayments         SalePayment[]
+  saleAdjustments      SaleAdjustment[]
+  stockMovements       StockMovement[]
+  expenses             Expense[]
+  shifts               Shift[]
+  cashDrawerMovements  CashDrawerMovement[]
+  invoiceCounters      InvoiceCounter[]
+  dataMigrationAudits  DataMigrationAudit[]
+  suppliers            Supplier[]
+  purchaseOrders       PurchaseOrder[]
+  supplierPayments     SupplierPayment[]
+  auditLogs            AuditLog[]
+  stocktakeSessions    StocktakeSession[]
+  promotions           Promotion[]
+  quotations           Quotation[]
+  subscriptionRequests SubscriptionRequest[]
+  subscriptionInvoices SubscriptionInvoice[]
+  redeemedVouchers     VoucherCode[]
+  platformAuditLogs    PlatformAuditLog[]
+
+  @@index([planCode])
+  @@index([subscriptionStatus])
+  @@index([isActive])
+}
+
+model StoreRole {
+  id          String   @id @default(cuid())
+  storeId     String
+  name        String
+  description String?
+  systemKey   String?  // OWNER (immutable), MANAGER, CASHIER, or null for custom role
+  permissions Json
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  store   Store         @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  members StoreMember[]
+
+  @@unique([storeId, name])
+  @@index([storeId])
+  @@index([storeId, systemKey])
+}
+
+model StoreMember {
+  id          String   @id @default(cuid())
+  storeId     String
+  userId      String
+  storeRoleId String
+  isOwner     Boolean  @default(false)
+  isActive    Boolean  @default(true)
+  joinedAt    DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  store     Store     @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  storeRole StoreRole @relation(fields: [storeRoleId], references: [id])
+
+  @@unique([storeId, userId])
+  @@index([userId, isActive])
+  @@index([storeId, isActive])
+  @@index([storeRoleId])
+}
+
+model SubscriptionRequest {
+  id                String    @id @default(cuid())
+  storeId           String
+  submittedByUserId String
+  targetPlanCode    String
+  billingCycle      String    // MONTHLY, YEARLY
+  amountMmk         Decimal   @db.Decimal(18, 2)
+  paymentProvider   String    // KBZPAY, WAVEPAY, BANK_TRANSFER
+  transactionRef    String
+  payerPhone        String?
+  slipImage         String?
+  notes             String?
+  status            String    @default("PENDING") // PENDING, APPROVED, REJECTED
+  reviewedByUserId  String?
+  reviewedAt        DateTime?
+  reviewNote        String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  store       Store @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  submittedBy User  @relation("SubReqSubmittedBy", fields: [submittedByUserId], references: [id])
+  reviewedBy  User? @relation("SubReqReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([paymentProvider, transactionRef])
+  @@index([storeId, createdAt])
+  @@index([status, createdAt])
+}
+
+model SubscriptionInvoice {
+  id            String   @id @default(cuid())
+  invoiceNumber String   @unique
+  storeId       String
+  planCode      String
+  billingCycle  String   // MONTHLY, YEARLY, VOUCHER, CUSTOM
+  amountMmk     Decimal  @db.Decimal(18, 2)
+  sourceType    String   // SLIP_APPROVAL, VOUCHER, ADMIN_GRANT
+  sourceRefId   String?
+  periodStart   DateTime
+  periodEnd     DateTime
+  issuedAt      DateTime @default(now())
+
+  store Store @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  @@index([storeId, issuedAt])
+}
+
+model VoucherCode {
+  id                String    @id @default(cuid())
+  code              String    @unique
+  planCode          String
+  durationDays      Int       @default(30)
+  maxUses           Int       @default(1)
+  usedCount         Int       @default(0)
+  expiresAt         DateTime?
+  isActive          Boolean   @default(true)
+  batchLabel        String?
+  redeemedByStoreId String?
+  redeemedAt        DateTime?
+  createdByUserId   String?
+  createdAt         DateTime  @default(now())
+
+  redeemedByStore Store? @relation(fields: [redeemedByStoreId], references: [id], onDelete: SetNull)
+  createdBy       User?  @relation("VoucherCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+
+  @@index([isActive, expiresAt])
+  @@index([batchLabel])
+}
+
+model VerificationToken {
+  id          String    @id @default(cuid())
+  email       String
+  purpose     String    // EMAIL_VERIFY, PASSWORD_RESET
+  tokenHash   String
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5)
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([email, purpose, createdAt])
+  @@index([expiresAt])
+}
+
+model PlatformAuditLog {
+  id            String   @id @default(cuid())
+  actorUserId   String
+  action        String
+  targetStoreId String?
+  summary       String
+  metadata      Json?
+  createdAt     DateTime @default(now())
+
+  actor       User   @relation("PlatformAuditActor", fields: [actorUserId], references: [id])
+  targetStore Store? @relation(fields: [targetStoreId], references: [id], onDelete: SetNull)
+
+  @@index([actorUserId, createdAt])
+  @@index([targetStoreId, createdAt])
+  @@index([action])
+}
+
+// ============================================================================
+// User & Tenant-Scoped Retail POS Models
+// ============================================================================
+
+model User {
+  id              String    @id @default(cuid())
+  name            String
+  email           String    @unique
+  password        String
+  role            String    @default("CASHIER") // Legacy compatibility: ADMIN, MANAGER, CASHIER
+  phone           String?
+  isActive        Boolean   @default(true)
+  emailVerifiedAt DateTime?
+  isPlatformAdmin Boolean   @default(false)
+  defaultStoreId  String?
+  sessionVersion  Int       @default(0)
+  lastLoginAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  storeMemberships     StoreMember[]
+  sales                Sale[]
+  saleAdjustments      SaleAdjustment[]
+  salePayments         SalePayment[]
+  stockMovements       StockMovement[]
+  shifts               Shift[]
+  cashDrawerMovements  CashDrawerMovement[]
+  expenses             Expense[]
+  dataMigrationAudits  DataMigrationAudit[]
+  purchaseOrders       PurchaseOrder[]
+  supplierPayments     SupplierPayment[]
+  auditLogs            AuditLog[]
+  stocktakeSessions    StocktakeSession[]    @relation("StocktakeCreatedBy")
+  completedStocktakes  StocktakeSession[]    @relation("StocktakeCompletedBy")
+  quotations           Quotation[]
+  submittedSubRequests SubscriptionRequest[] @relation("SubReqSubmittedBy")
+  reviewedSubRequests  SubscriptionRequest[] @relation("SubReqReviewedBy")
+  createdVouchers      VoucherCode[]         @relation("VoucherCreatedBy")
+  platformAuditLogs    PlatformAuditLog[]    @relation("PlatformAuditActor")
 }
 
 model Category {
   id          String   @id @default(cuid())
+  storeId     String
   name        String
   nameMm      String?
   description String?
-  slug        String   @unique
+  slug        String
   isActive    Boolean  @default(true)
   createdAt   DateTime @default(now())
 
-  products Product[]
-  promotions Promotion[]
+  store             Store              @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  products          Product[]
+  promotions        Promotion[]
   stocktakeSessions StocktakeSession[]
+
+  @@unique([storeId, slug])
+  @@index([storeId, isActive])
 }
 
 model Product {
   id                String    @id @default(cuid())
+  storeId           String
   name              String
   nameMm            String?
-  sku               String    @unique
-  barcode           String?   @unique
+  sku               String
+  barcode           String?
   categoryId        String
   costPrice         Decimal   @default(0) @db.Decimal(18, 2)
   sellingPrice      Decimal   @default(0) @db.Decimal(18, 2)
@@ -69,6 +332,7 @@ model Product {
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
+  store          Store           @relation(fields: [storeId], references: [id], onDelete: Cascade)
   category       Category        @relation(fields: [categoryId], references: [id])
   saleItems      SaleItem[]
   stockMovements StockMovement[]
@@ -78,31 +342,37 @@ model Product {
   promotions     Promotion[]
   quotationItems QuotationItem[]
 
-  @@index([isActive, categoryId])
-  @@index([isActive, expiryDate])
+  @@unique([storeId, sku])
+  @@unique([storeId, barcode])
+  @@index([storeId, isActive, categoryId])
+  @@index([storeId, isActive, expiryDate])
 }
 
 model ProductUnit {
   id               String   @id @default(cuid())
+  storeId          String
   productId        String
   unitName         String   // box, carton, dozen, pack, etc.
   nameMm           String?
   conversionFactor Decimal  @db.Decimal(18, 3) // Base units per 1 of this unit
   sellingPrice     Decimal  @db.Decimal(18, 2)
-  barcode          String?  @unique
+  barcode          String?
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
+  store   Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
   product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
 
+  @@unique([storeId, barcode])
   @@unique([productId, unitName])
-  @@index([productId])
+  @@index([storeId, productId])
 }
 
 model Customer {
   id             String   @id @default(cuid())
+  storeId        String
   name           String
-  phone          String?  @unique
+  phone          String?
   email          String?
   address        String?
   totalPurchases Decimal  @default(0) @db.Decimal(18, 2)
@@ -112,55 +382,65 @@ model Customer {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
+  store        Store         @relation(fields: [storeId], references: [id], onDelete: Cascade)
   sales        Sale[]
   salePayments SalePayment[]
   quotations   Quotation[]
+
+  @@unique([storeId, phone])
+  @@index([storeId, name])
+  @@index([storeId, creditBalance])
 }
 
 model Sale {
-  id            String   @id @default(cuid())
-  invoiceNumber String   @unique
-  clientSaleId  String?  @unique
-  customerId    String?
-  userId        String
-  subtotal      Decimal  @default(0) @db.Decimal(18, 2)
-  discountAmount Decimal @default(0) @db.Decimal(18, 2)
-  taxAmount     Decimal  @default(0) @db.Decimal(18, 2)
-  totalAmount   Decimal  @default(0) @db.Decimal(18, 2)
-  paidAmount    Decimal  @default(0) @db.Decimal(18, 2)
-  dueAmount     Decimal  @default(0) @db.Decimal(18, 2)
-  changeAmount  Decimal  @default(0) @db.Decimal(18, 2)
-  pointsEarned  Int      @default(0)
-  pointsRedeemed Int     @default(0)
-  promotionId   String?
-  promotionCode String?
-  promotionDiscount Decimal @default(0) @db.Decimal(18, 2)
-  paymentMethod String   @default("CASH") // CASH, CARD, MOBILE_BANKING, CREDIT, SPLIT
-  paymentStatus  String   @default("PAID") // PAID, PARTIAL, PENDING, FAILED, REVERSED
-  paymentReference String?
+  id                      String   @id @default(cuid())
+  storeId                 String
+  invoiceNumber           String
+  clientSaleId            String?
+  customerId              String?
+  userId                  String
+  subtotal                Decimal  @default(0) @db.Decimal(18, 2)
+  discountAmount          Decimal  @default(0) @db.Decimal(18, 2)
+  taxAmount               Decimal  @default(0) @db.Decimal(18, 2)
+  totalAmount             Decimal  @default(0) @db.Decimal(18, 2)
+  paidAmount              Decimal  @default(0) @db.Decimal(18, 2)
+  dueAmount               Decimal  @default(0) @db.Decimal(18, 2)
+  changeAmount            Decimal  @default(0) @db.Decimal(18, 2)
+  pointsEarned            Int      @default(0)
+  pointsRedeemed          Int      @default(0)
+  promotionId             String?
+  promotionCode           String?
+  promotionDiscount       Decimal  @default(0) @db.Decimal(18, 2)
+  paymentMethod           String   @default("CASH") // CASH, CARD, MOBILE_BANKING, CREDIT, SPLIT
+  paymentStatus           String   @default("PAID") // PAID, PARTIAL, PENDING, FAILED, REVERSED
+  paymentReference        String?
   paymentProviderResponse String?
-  status        String   @default("COMPLETED") // COMPLETED, PARTIALLY_REFUNDED, REFUNDED, VOIDED
-  notes         String?
-  createdAt     DateTime @default(now())
+  status                  String   @default("COMPLETED") // COMPLETED, PARTIALLY_REFUNDED, REFUNDED, VOIDED
+  notes                   String?
+  createdAt               DateTime @default(now())
 
-  customer       Customer?       @relation(fields: [customerId], references: [id])
-  user           User            @relation(fields: [userId], references: [id])
-  promotion      Promotion?      @relation(fields: [promotionId], references: [id], onDelete: SetNull)
-  items          SaleItem[]
-  payments       SalePayment[]
-  stockMovements StockMovement[]
-  adjustments    SaleAdjustment[]
+  store               Store                @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  customer            Customer?            @relation(fields: [customerId], references: [id])
+  user                User                 @relation(fields: [userId], references: [id])
+  promotion           Promotion?           @relation(fields: [promotionId], references: [id], onDelete: SetNull)
+  items               SaleItem[]
+  payments            SalePayment[]
+  stockMovements      StockMovement[]
+  adjustments         SaleAdjustment[]
   cashDrawerMovements CashDrawerMovement[]
-  convertedQuotations Quotation[] @relation("QuotationConvertedSale")
+  convertedQuotations Quotation[]          @relation("QuotationConvertedSale")
 
-  @@index([status, createdAt])
-  @@index([userId, createdAt])
-  @@index([customerId, dueAmount])
-  @@index([createdAt])
+  @@unique([storeId, invoiceNumber])
+  @@unique([storeId, clientSaleId])
+  @@index([storeId, status, createdAt])
+  @@index([storeId, userId, createdAt])
+  @@index([storeId, customerId, dueAmount])
+  @@index([storeId, createdAt])
 }
 
 model SalePayment {
   id         String   @id @default(cuid())
+  storeId    String
   saleId     String?
   customerId String?
   userId     String
@@ -172,11 +452,13 @@ model SalePayment {
   notes      String?
   createdAt  DateTime @default(now())
 
+  store    Store     @relation(fields: [storeId], references: [id], onDelete: Cascade)
   sale     Sale?     @relation(fields: [saleId], references: [id], onDelete: Cascade)
   customer Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
   user     User      @relation(fields: [userId], references: [id])
   shift    Shift?    @relation(fields: [shiftId], references: [id], onDelete: SetNull)
 
+  @@index([storeId, createdAt])
   @@index([saleId])
   @@index([customerId])
   @@index([userId])
@@ -185,6 +467,7 @@ model SalePayment {
 
 model SaleAdjustment {
   id                    String   @id @default(cuid())
+  storeId               String
   saleId                String
   approverUserId        String
   type                  String   // REFUND, PARTIAL_REFUND, VOID
@@ -194,9 +477,11 @@ model SaleAdjustment {
   paymentReversalStatus String   @default("PENDING") // PENDING, COMPLETED, FAILED, NOT_REQUIRED
   createdAt             DateTime @default(now())
 
-  sale     Sale @relation(fields: [saleId], references: [id], onDelete: Cascade)
-  approver User @relation(fields: [approverUserId], references: [id])
+  store    Store @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  sale     Sale  @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  approver User  @relation(fields: [approverUserId], references: [id])
 
+  @@index([storeId, createdAt])
   @@index([saleId])
   @@index([approverUserId])
 }
@@ -223,6 +508,7 @@ model SaleItem {
 
 model StockMovement {
   id            String   @id @default(cuid())
+  storeId       String
   productId     String
   userId        String
   saleId        String?  // Link to sale for OUT/RETURN movements
@@ -233,17 +519,19 @@ model StockMovement {
   newStock      Decimal  @db.Decimal(18, 3)
   createdAt     DateTime @default(now())
 
+  store   Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
   product Product @relation(fields: [productId], references: [id])
   user    User    @relation(fields: [userId], references: [id])
   sale    Sale?   @relation(fields: [saleId], references: [id])
 
-  @@index([createdAt])
-  @@index([productId, createdAt])
-  @@index([type, createdAt])
+  @@index([storeId, createdAt])
+  @@index([storeId, productId, createdAt])
+  @@index([storeId, type, createdAt])
 }
 
 model Expense {
   id          String   @id @default(cuid())
+  storeId     String
   category    String
   amount      Decimal  @db.Decimal(18, 2)
   description String?
@@ -251,49 +539,56 @@ model Expense {
   date        DateTime @default(now())
   createdAt   DateTime @default(now())
 
-  user User @relation(fields: [userId], references: [id])
+  store               Store                @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  user                User                 @relation(fields: [userId], references: [id])
   cashDrawerMovements CashDrawerMovement[]
 
-  @@index([date])
-  @@index([category, date])
+  @@index([storeId, date])
+  @@index([storeId, category, date])
 }
 
 model Shift {
-  id             String   @id @default(cuid())
-  userId         String
-  openingCash    Decimal  @default(0) @db.Decimal(18, 2)
-  closingCash    Decimal? @db.Decimal(18, 2)
-  expectedCash   Decimal? @db.Decimal(18, 2)
-  actualCash     Decimal? @db.Decimal(18, 2)
-  variance       Decimal? @db.Decimal(18, 2)
-  status         String   @default("OPEN") // OPEN, CLOSED
-  openedAt       DateTime @default(now())
-  closedAt       DateTime?
-  notes          String?
+  id           String    @id @default(cuid())
+  storeId      String
+  userId       String
+  openingCash  Decimal   @default(0) @db.Decimal(18, 2)
+  closingCash  Decimal?  @db.Decimal(18, 2)
+  expectedCash Decimal?  @db.Decimal(18, 2)
+  actualCash   Decimal?  @db.Decimal(18, 2)
+  variance     Decimal?  @db.Decimal(18, 2)
+  status       String    @default("OPEN") // OPEN, CLOSED
+  openedAt     DateTime  @default(now())
+  closedAt     DateTime?
+  notes        String?
 
-  user User @relation(fields: [userId], references: [id])
+  store               Store                @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  user                User                 @relation(fields: [userId], references: [id])
   cashDrawerMovements CashDrawerMovement[]
   salePayments        SalePayment[]
 
-  @@index([userId, status])
+  @@index([storeId, userId, status])
+  @@index([storeId, openedAt])
 }
 
 model CashDrawerMovement {
   id        String   @id @default(cuid())
+  storeId   String
   shiftId   String?
   saleId    String?
   expenseId String?
   userId    String
-  type      String   // OPENING, CASH_SALE, REFUND, VOID, PAID_IN, PAID_OUT, CLOSING
+  type      String   // OPENING, CASH_SALE, REFUND, VOID, PAID_IN, PAID_OUT, DEBT_REPAYMENT, CLOSING
   amount    Decimal  @db.Decimal(18, 2)
   reason    String?
   createdAt DateTime @default(now())
 
+  store   Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
   shift   Shift?   @relation(fields: [shiftId], references: [id], onDelete: SetNull)
   sale    Sale?    @relation(fields: [saleId], references: [id], onDelete: SetNull)
   expense Expense? @relation(fields: [expenseId], references: [id], onDelete: SetNull)
   user    User     @relation(fields: [userId], references: [id])
 
+  @@index([storeId, shiftId])
   @@index([shiftId])
   @@index([saleId])
   @@index([expenseId])
@@ -302,7 +597,8 @@ model CashDrawerMovement {
 }
 
 model Settings {
-  id                 String  @id @default("default")
+  id                 String  @id @default(cuid())
+  storeId            String  @unique
   businessName       String  @default("ShwePOS")
   businessNameMm     String? @default("ရွှေPOS")
   address            String?
@@ -317,14 +613,21 @@ model Settings {
   loyaltyRedeemRate  Decimal @default(10) @db.Decimal(18, 2)
   mobileBankingQrUrl String?
   mobileBankingName  String? @default("KBZPay / WavePay")
+
+  store Store @relation(fields: [storeId], references: [id], onDelete: Cascade)
 }
 
 model InvoiceCounter {
-  date    String @id // YYYYMMDD format
+  storeId String
+  date    String // YYYYMMDD (or prefixed like PO-YYYYMMDD, ST-YYYYMMDD, QT-YYYYMMDD)
   counter Int    @default(0)
+
+  store Store @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  @@id([storeId, date])
 }
 
-// Shared rate-limit state for serverless instances. This keeps login throttles
+// Shared rate-limit state for serverless instances. This keeps login/OTP throttles
 // effective when requests are handled by different Vercel functions.
 model RateLimitBucket {
   key       String   @id
@@ -338,6 +641,7 @@ model RateLimitBucket {
 
 model DataMigrationAudit {
   id        String   @id @default(cuid())
+  storeId   String
   userId    String
   action    String
   fileName  String
@@ -346,13 +650,16 @@ model DataMigrationAudit {
   summary   Json
   createdAt DateTime @default(now())
 
-  user User @relation(fields: [userId], references: [id])
+  store Store @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id])
 
+  @@index([storeId, createdAt])
   @@index([userId, createdAt])
 }
 
 model Supplier {
   id            String   @id @default(cuid())
+  storeId       String
   name          String
   contactPerson String?
   phone         String?
@@ -364,13 +671,18 @@ model Supplier {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
+  store          Store             @relation(fields: [storeId], references: [id], onDelete: Cascade)
   purchaseOrders PurchaseOrder[]
   payments       SupplierPayment[]
+
+  @@index([storeId, isActive])
+  @@index([storeId, creditBalance])
 }
 
 model PurchaseOrder {
   id             String   @id @default(cuid())
-  poNumber       String   @unique
+  storeId        String
+  poNumber       String
   supplierId     String
   userId         String
   subtotal       Decimal  @default(0) @db.Decimal(18, 2)
@@ -383,13 +695,15 @@ model PurchaseOrder {
   notes          String?
   createdAt      DateTime @default(now())
 
+  store    Store          @relation(fields: [storeId], references: [id], onDelete: Cascade)
   supplier Supplier       @relation(fields: [supplierId], references: [id])
   user     User           @relation(fields: [userId], references: [id])
   items    PurchaseItem[]
 
-  @@index([supplierId])
-  @@index([userId])
-  @@index([createdAt])
+  @@unique([storeId, poNumber])
+  @@index([storeId, supplierId])
+  @@index([storeId, userId])
+  @@index([storeId, createdAt])
 }
 
 model PurchaseItem {
@@ -411,6 +725,7 @@ model PurchaseItem {
 
 model SupplierPayment {
   id         String   @id @default(cuid())
+  storeId    String
   supplierId String
   userId     String
   amount     Decimal  @db.Decimal(18, 2)
@@ -419,15 +734,17 @@ model SupplierPayment {
   notes      String?
   createdAt  DateTime @default(now())
 
+  store    Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
   supplier Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
   user     User     @relation(fields: [userId], references: [id])
 
-  @@index([supplierId])
-  @@index([userId])
+  @@index([storeId, supplierId])
+  @@index([storeId, createdAt])
 }
 
 model AuditLog {
   id         String   @id @default(cuid())
+  storeId    String
   userId     String
   action     String
   entityType String
@@ -436,17 +753,19 @@ model AuditLog {
   metadata   Json?
   createdAt  DateTime @default(now())
 
-  user User @relation(fields: [userId], references: [id])
+  store Store @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id])
 
+  @@index([storeId, createdAt])
+  @@index([storeId, action])
+  @@index([storeId, entityType])
   @@index([userId])
-  @@index([action])
-  @@index([entityType])
-  @@index([createdAt])
 }
 
 model StocktakeSession {
   id                 String    @id @default(cuid())
-  sessionNumber      String    @unique
+  storeId            String
+  sessionNumber      String
   status             String    @default("IN_PROGRESS") // IN_PROGRESS, COMPLETED, CANCELLED
   categoryId         String?
   userId             String
@@ -459,13 +778,15 @@ model StocktakeSession {
   completedAt        DateTime?
   updatedAt          DateTime  @updatedAt
 
+  store       Store           @relation(fields: [storeId], references: [id], onDelete: Cascade)
   category    Category?       @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   user        User            @relation("StocktakeCreatedBy", fields: [userId], references: [id])
   completedBy User?           @relation("StocktakeCompletedBy", fields: [completedById], references: [id], onDelete: SetNull)
   items       StocktakeItem[]
 
-  @@index([status])
-  @@index([createdAt])
+  @@unique([storeId, sessionNumber])
+  @@index([storeId, status])
+  @@index([storeId, createdAt])
 }
 
 model StocktakeItem {
@@ -489,9 +810,10 @@ model StocktakeItem {
 
 model Promotion {
   id            String   @id @default(cuid())
+  storeId       String
   name          String
   nameMm        String?
-  code          String?  @unique
+  code          String?
   type          String   // PERCENT_OFF, FIXED_OFF, BUY_X_GET_Y, MIN_SPEND_PERCENT, MIN_SPEND_FIXED
   discountValue Decimal  @default(0) @db.Decimal(18, 2)
   minSpend      Decimal? @db.Decimal(18, 2)
@@ -507,17 +829,20 @@ model Promotion {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
+  store    Store     @relation(fields: [storeId], references: [id], onDelete: Cascade)
   category Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   product  Product?  @relation(fields: [productId], references: [id], onDelete: SetNull)
   sales    Sale[]
 
-  @@index([isActive, startDate, endDate])
-  @@index([code])
+  @@unique([storeId, code])
+  @@index([storeId, isActive, startDate, endDate])
+  @@index([storeId, code])
 }
 
 model Quotation {
   id              String   @id @default(cuid())
-  quoteNumber     String   @unique
+  storeId         String
+  quoteNumber     String
   customerId      String?
   customerName    String?
   customerPhone   String?
@@ -533,14 +858,16 @@ model Quotation {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
+  store         Store           @relation(fields: [storeId], references: [id], onDelete: Cascade)
   customer      Customer?       @relation(fields: [customerId], references: [id], onDelete: SetNull)
   user          User            @relation(fields: [userId], references: [id])
   convertedSale Sale?           @relation("QuotationConvertedSale", fields: [convertedSaleId], references: [id], onDelete: SetNull)
   items         QuotationItem[]
 
-  @@index([status])
-  @@index([customerId])
-  @@index([createdAt])
+  @@unique([storeId, quoteNumber])
+  @@index([storeId, status])
+  @@index([storeId, customerId])
+  @@index([storeId, createdAt])
 }
 
 model QuotationItem {

@@ -50,11 +50,15 @@ interface SettingsData {
 interface SettingsClientProps {
   initialSettings: SettingsData;
   initialUsers: UserRecord[];
+  canUseDataMigration?: boolean;
+  currentPlanCode?: string;
 }
 
 export function SettingsClient({
   initialSettings,
   initialUsers,
+  canUseDataMigration = true,
+  currentPlanCode = 'PRO',
 }: SettingsClientProps) {
   const { language, t } = useI18n();
   const theme = useAppStore((s) => s.theme);
@@ -845,7 +849,10 @@ export function SettingsClient({
         <UserManagementSection users={users} setUsers={setUsers} />
 
         {/* Section 6: Data Migration */}
-        <DataMigrationSection />
+        <DataMigrationSection
+          canUseDataMigration={canUseDataMigration}
+          currentPlanCode={currentPlanCode}
+        />
 
         {/* Section 7: About */}
         <div className="glass-card">

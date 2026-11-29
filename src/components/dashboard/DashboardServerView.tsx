@@ -1,5 +1,3 @@
-export const dynamic = 'force-dynamic';
-
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import {
@@ -10,7 +8,7 @@ import {
   parseMyanmarDateBoundary,
   roundQuantity,
 } from '@/lib/utils';
-import { requirePageAuth } from '@/lib/pageAuth';
+import type { VerifiedPageSession } from '@/lib/pageAuth';
 import DashboardClient from '@/components/dashboard/DashboardClient';
 import { toNumber } from '@/lib/number';
 
@@ -30,16 +28,15 @@ function getMyanmarDaysAheadEnd(daysAhead: number): Date {
   return parseMyanmarDateBoundary(key, true) ?? new Date(Date.now() + daysAhead * 86400_000);
 }
 
-export default async function DashboardPage() {
-  const session = await requirePageAuth();
+export async function DashboardServerView({ session }: { session: VerifiedPageSession }) {
+  const storeId = session.user.storeId;
   const isCashier = session.user.role === 'CASHIER';
-  const saleScope = isCashier ? { userId: session.user.id } : {};
+  const saleScope = isCashier ? { storeId, userId: session.user.id } : { storeId };
   const { start: todayStart, end: todayEnd } = getTodayRange();
   const thirtyDaysFromNow = getMyanmarDaysAheadEnd(30);
   const thirtyDaysAgo = getMyanmarDaysAgoStart(30);
   const sevenDaysAgo = getMyanmarDaysAgoStart(6);
 
-  // Execute all 6 independent Dashboard DB queries in parallel (1 round-trip instead of 6)
   const [
     todaySales,
     totalProducts,
@@ -66,12 +63,14 @@ export default async function DashboardPage() {
       orderBy: { createdAt: 'desc' },
     }),
     prisma.product.count({
-      where: { isActive: true },
+      where: { storeId, isActive: true },
     }),
     prisma.$queryRaw<Array<{ count: number }>>`
       SELECT COUNT(*)::int AS "count"
       FROM "Product"
-      WHERE "isActive" = true AND "stockQuantity" <= "lowStockThreshold"
+      WHERE "storeId" = ${storeId}
+        AND "isActive" = true
+        AND "stockQuantity" <= "lowStockThreshold"
     `,
     prisma.$queryRaw<
       Array<{
@@ -91,7 +90,8 @@ export default async function DashboardPage() {
              "lowStockThreshold"::float8 AS "lowStockThreshold",
              "unit", "expiryDate", "batchNumber"
       FROM "Product"
-      WHERE "isActive" = true
+      WHERE "storeId" = ${storeId}
+        AND "isActive" = true
         AND ("stockQuantity" <= "lowStockThreshold" OR ("expiryDate" IS NOT NULL AND "expiryDate" <= ${thirtyDaysFromNow}))
       ORDER BY "stockQuantity" ASC, "expiryDate" ASC NULLS LAST
       LIMIT 8
@@ -115,7 +115,8 @@ export default async function DashboardPage() {
           END AS item_net_total
         FROM "SaleItem" si
         INNER JOIN "Sale" s ON s."id" = si."saleId"
-        WHERE s."status" IN ('COMPLETED', 'PARTIALLY_REFUNDED')
+        WHERE s."storeId" = ${storeId}
+          AND s."status" IN ('COMPLETED', 'PARTIALLY_REFUNDED')
           AND s."createdAt" >= ${thirtyDaysAgo}
           AND GREATEST(0, si."quantity" - si."refundedQuantity") > 0
           ${isCashier ? Prisma.sql`AND s."userId" = ${session.user.id}` : Prisma.empty}
@@ -186,7 +187,6 @@ export default async function DashboardPage() {
     batchNumber: p.batchNumber,
   }));
 
-  // --- Recent 10 sales ---
   const recentSales = todaySales.slice(0, 10).map((sale) => ({
     id: sale.id,
     invoiceNumber: sale.invoiceNumber,
@@ -204,10 +204,7 @@ export default async function DashboardPage() {
     totalRevenue: Math.round(Number(tp.totalRevenue) || 0),
   }));
 
-  // --- Sales chart data (last 7 days in Myanmar UTC+6:30) ---
   const dayLabels = getLastNDayLabels(7);
-
-  // Group sales by date label
   const salesByDay = new Map<string, number>();
   dayLabels.forEach((label) => salesByDay.set(label, 0));
 

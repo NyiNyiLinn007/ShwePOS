@@ -11,6 +11,7 @@ import {
 import { CheckCircle2, QrCode, ShoppingCart, Sparkles } from '@/components/ui/Icons';
 
 interface CustomerDisplayClientProps {
+  storeId?: string;
   defaultBusinessName: string;
   defaultBusinessNameMm: string | null;
   defaultLogo: string | null;
@@ -18,6 +19,7 @@ interface CustomerDisplayClientProps {
 }
 
 export function CustomerDisplayClient({
+  storeId,
   defaultBusinessName,
   defaultBusinessNameMm,
   defaultLogo,
@@ -27,9 +29,9 @@ export function CustomerDisplayClient({
   const [state, setState] = useState<CustomerDisplayPayload | null>(null);
 
   useEffect(() => {
-    setState(readCustomerDisplaySnapshot());
-    return subscribeCustomerDisplay((next) => setState(next));
-  }, []);
+    setState(readCustomerDisplaySnapshot(storeId));
+    return subscribeCustomerDisplay((next) => setState(next), storeId);
+  }, [storeId]);
 
   const businessName = state?.businessName || defaultBusinessName || 'ShwePOS';
   const businessNameMm = state?.businessNameMm ?? defaultBusinessNameMm;

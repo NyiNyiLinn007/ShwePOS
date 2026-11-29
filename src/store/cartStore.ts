@@ -54,6 +54,7 @@ function getOtherLinesBaseUsage(items: CartItem[], productId: string, excludeLin
 }
 
 interface CartState {
+  storeId: string | null;
   items: CartItem[];
   discount: number;
   discountType: DiscountType;
@@ -62,6 +63,7 @@ interface CartState {
   activeCustomer: ActiveCartCustomer | null;
   heldBills: HeldBill[];
 
+  syncStoreScope: (storeId: string) => void;
   addItem: (product: Product, qty?: number, unitOverride?: ProductUnit | null) => boolean;
   loadQuotationItems: (
     quotationId: string,
@@ -92,6 +94,7 @@ interface CartState {
 export const useCartStore = create<CartState>()(
   persist(
     (set, get) => ({
+      storeId: null,
       items: [],
       discount: 0,
       discountType: 'PERCENT',
@@ -99,6 +102,25 @@ export const useCartStore = create<CartState>()(
       activeQuotationId: null,
       activeCustomer: null,
       heldBills: [],
+
+      syncStoreScope: (storeId: string) => {
+        const currentStoreId = get().storeId;
+        if (currentStoreId === storeId) return;
+        if (currentStoreId && currentStoreId !== storeId) {
+          set({
+            storeId,
+            items: [],
+            discount: 0,
+            discountType: 'PERCENT',
+            promoCode: '',
+            activeQuotationId: null,
+            activeCustomer: null,
+            heldBills: [],
+          });
+        } else {
+          set({ storeId });
+        }
+      },
 
       addItem: (product: Product, qty: number = 1, unitOverride?: ProductUnit | null) => {
         let added = false;
@@ -494,6 +516,7 @@ export const useCartStore = create<CartState>()(
     {
       name: 'shwepos-cart-store',
       partialize: (state) => ({
+        storeId: state.storeId,
         items: state.items,
         discount: state.discount,
         discountType: state.discountType,

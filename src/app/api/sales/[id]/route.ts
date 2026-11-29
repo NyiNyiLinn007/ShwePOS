@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth, requireRole, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import {
+  requirePermission,
+  requireCapability,
+  handleApiError,
+  validateCsrf,
+} from '@/lib/apiAuth';
 import { updateSaleStatusSchema } from '@/lib/validations';
 import { getSaleById, refundOrVoidSale } from '@/services/saleService';
 
@@ -8,7 +13,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const user = await requireAuth();
+    const user = await requirePermission('sales', 'view');
     const { id } = await params;
     const sale = await getSaleById(id, user);
     return NextResponse.json(sale);
@@ -23,7 +28,8 @@ export async function PUT(
 ) {
   try {
     await validateCsrf(request);
-    const user = await requireRole('MANAGER', 'ADMIN');
+    await requirePermission('sales', 'edit');
+    const user = await requireCapability('processRefundVoid');
     const { id } = await params;
     const body = await request.json();
 

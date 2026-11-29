@@ -10,6 +10,13 @@ import { useSettingsStore } from '@/store/settingsStore';
 import { NAV_ITEMS } from '@/lib/constants';
 import type { UserRole } from '@/lib/constants';
 import {
+  getRequiredPlanFeatureForModule,
+  hasModulePermission,
+  type ModuleKey,
+} from '@/lib/permissions';
+import type { ActiveStoreContext, StoreSummary } from '@/lib/tenantContext';
+import { StoreSwitcher } from '@/components/layout/StoreSwitcher';
+import {
   NavIcon,
   Menu,
   ChevronLeft,
@@ -17,15 +24,28 @@ import {
   Sun,
   Moon,
   LogOut,
+  Lock,
+  Shield,
+  CreditCard,
 } from '@/components/ui/Icons';
 
 interface SidebarProps {
   userName: string;
   userRole: UserRole;
   userEmail: string;
+  isPlatformAdmin?: boolean;
+  activeStore: ActiveStoreContext;
+  stores: StoreSummary[];
 }
 
-export default function Sidebar({ userName, userRole, userEmail }: SidebarProps) {
+export default function Sidebar({
+  userName,
+  userRole,
+  userEmail,
+  isPlatformAdmin = false,
+  activeStore,
+  stores,
+}: SidebarProps) {
   const pathname = usePathname();
   const {
     theme,
@@ -42,12 +62,19 @@ export default function Sidebar({ userName, userRole, userEmail }: SidebarProps)
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
 
+  const canViewInventory = hasModulePermission(
+    activeStore.permissions,
+    'inventory',
+    'view',
+    activeStore.isOwner
+  );
+
   useEffect(() => {
     setMobileOpen(false);
   }, [pathname]);
 
   useEffect(() => {
-    if (userRole !== 'ADMIN' && userRole !== 'MANAGER') {
+    if (!canViewInventory) {
       setLowStockCount(0);
       return;
     }
@@ -65,10 +92,15 @@ export default function Sidebar({ userName, userRole, userEmail }: SidebarProps)
     fetchLowStock();
     const interval = setInterval(fetchLowStock, 60000);
     return () => clearInterval(interval);
-  }, [lowStockRefreshKey, userRole]);
+  }, [lowStockRefreshKey, canViewInventory, activeStore.id]);
 
   const filteredItems = NAV_ITEMS.filter((item) =>
-    item.roles.includes(userRole)
+    hasModulePermission(
+      activeStore.permissions,
+      item.key as ModuleKey,
+      'view',
+      activeStore.isOwner
+    )
   );
 
   const sections = ['main', 'management', 'analytics'] as const;
@@ -91,6 +123,8 @@ export default function Sidebar({ userName, userRole, userEmail }: SidebarProps)
     if (sidebarCollapsed) toggleSidebar();
     setMobileOpen(true);
   };
+
+  const displayBrand = businessName || activeStore.name;
 
   return (
     <>
@@ -117,9 +151,9 @@ export default function Sidebar({ userName, userRole, userEmail }: SidebarProps)
       >
         {/* Logo */}
         <div className="sidebar-logo">
-          <div className="sidebar-logo-icon">{businessName.charAt(0).toUpperCase()}</div>
+          <div className="sidebar-logo-icon">{displayBrand.charAt(0).toUpperCase()}</div>
           {!sidebarCollapsed && (
-            <span className="sidebar-logo-text">{businessName}</span>
+            <span className="sidebar-logo-text">{displayBrand}</span>
           )}
           <button
             className="btn btn-ghost btn-icon"
@@ -130,6 +164,13 @@ export default function Sidebar({ userName, userRole, userEmail }: SidebarProps)
             {sidebarCollapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
           </button>
         </div>
+
+        {/* Multi-Store Switcher */}
+        <StoreSwitcher
+          activeStore={activeStore}
+          stores={stores}
+          collapsed={sidebarCollapsed}
+        />
 
         {/* Navigation */}
         <nav className="sidebar-nav">
@@ -152,6 +193,8 @@ export default function Sidebar({ userName, userRole, userEmail }: SidebarProps)
                       ? pathname === '/'
                       : pathname === item.href ||
                         pathname.startsWith(item.href + '/');
+                  const reqFeature = getRequiredPlanFeatureForModule(item.key as ModuleKey);
+                  const isPlanLocked = Boolean(reqFeature && !activeStore.planFeatures[reqFeature]);
 
                   return (
                     <Link
@@ -160,6 +203,7 @@ export default function Sidebar({ userName, userRole, userEmail }: SidebarProps)
                       className={`sidebar-link${isActive ? ' active' : ''}`}
                       title={sidebarCollapsed ? t(item.key) : undefined}
                       onClick={() => setMobileOpen(false)}
+                      style={isPlanLocked && !isActive ? { opacity: 0.72 } : undefined}
                     >
                       <span className="sidebar-link-icon">
                         <NavIcon navKey={item.key} size={17} />
@@ -167,7 +211,21 @@ export default function Sidebar({ userName, userRole, userEmail }: SidebarProps)
                       {!sidebarCollapsed && (
                         <span>{t(item.key)}</span>
                       )}
+                      {!sidebarCollapsed && isPlanLocked && (
+                        <span
+                          title={t('Requires Pro Plan', 'Pro Plan လိုအပ်သည်')}
+                          style={{
+                            marginLeft: 'auto',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            color: 'var(--accent-primary)',
+                          }}
+                        >
+                          <Lock size={13} strokeWidth={1.9} />
+                        </span>
+                      )}
                       {!sidebarCollapsed &&
+                        !isPlanLocked &&
                         item.hasBadge &&
                         lowStockCount > 0 && (
                           <span className="sidebar-link-badge">
@@ -180,6 +238,53 @@ export default function Sidebar({ userName, userRole, userEmail }: SidebarProps)
               </div>
             );
           })}
+
+          {(activeStore.isOwner ||
+            hasModulePermission(activeStore.permissions, 'settings', 'view')) && (
+            <div className="sidebar-section">
+              {!sidebarCollapsed && (
+                <div className="sidebar-section-title">
+                  {t('Subscription', 'စာရင်းသွင်းမှု')}
+                </div>
+              )}
+              <Link
+                href="/billing"
+                className={`sidebar-link${pathname === '/billing' || pathname.startsWith('/billing/') ? ' active' : ''}`}
+                title={sidebarCollapsed ? t('Billing & Plan', 'Plan နှင့် ငွေပေးချေမှု') : undefined}
+                onClick={() => setMobileOpen(false)}
+              >
+                <span className="sidebar-link-icon">
+                  <CreditCard size={17} strokeWidth={1.75} />
+                </span>
+                {!sidebarCollapsed && (
+                  <span>{t('Billing & Plan', 'Plan နှင့် ငွေပေးချေမှု')}</span>
+                )}
+              </Link>
+            </div>
+          )}
+
+          {isPlatformAdmin && (
+            <div className="sidebar-section">
+              {!sidebarCollapsed && (
+                <div className="sidebar-section-title">
+                  {t('Platform', 'ပလက်ဖောင်း')}
+                </div>
+              )}
+              <Link
+                href="/admin"
+                className={`sidebar-link${pathname === '/admin' || pathname.startsWith('/admin/') ? ' active' : ''}`}
+                title={sidebarCollapsed ? t('Super Admin', 'ပလက်ဖောင်း စီမံခန့်ခွဲသူ') : undefined}
+                onClick={() => setMobileOpen(false)}
+              >
+                <span className="sidebar-link-icon">
+                  <Shield size={17} strokeWidth={1.75} />
+                </span>
+                {!sidebarCollapsed && (
+                  <span>{t('Super Admin', 'ပလက်ဖောင်း စီမံခန့်ခွဲသူ')}</span>
+                )}
+              </Link>
+            </div>
+          )}
         </nav>
 
         {/* Theme & Language Bar */}
@@ -248,8 +353,8 @@ export default function Sidebar({ userName, userRole, userEmail }: SidebarProps)
               <div style={{ marginBottom: 'var(--space-md)', paddingBottom: 'var(--space-sm)', borderBottom: '1px solid var(--border-subtle)' }}>
                 <div style={{ fontWeight: 600, fontSize: 'var(--text-sm)' }}>{userName}</div>
                 <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 2 }}>{userEmail}</div>
-                <span className={`badge ${userRole === 'ADMIN' ? 'badge-primary' : userRole === 'MANAGER' ? 'badge-success' : 'badge-neutral'}`} style={{ marginTop: 6 }}>
-                  {t(userRole.toLowerCase())}
+                <span className={`badge ${activeStore.isOwner || userRole === 'ADMIN' ? 'badge-primary' : userRole === 'MANAGER' ? 'badge-success' : 'badge-neutral'}`} style={{ marginTop: 6 }}>
+                  {activeStore.roleName}
                 </span>
               </div>
               {/* Sign Out Button */}
@@ -281,7 +386,7 @@ export default function Sidebar({ userName, userRole, userEmail }: SidebarProps)
             {!sidebarCollapsed && (
               <div className="sidebar-user-info" style={{ flex: 1 }}>
                 <div className="sidebar-user-name">{userName}</div>
-                <div className="sidebar-user-role">{t(userRole.toLowerCase())}</div>
+                <div className="sidebar-user-role">{activeStore.roleName}</div>
               </div>
             )}
           </div>

@@ -1,6 +1,7 @@
 import prisma from '@/lib/prisma';
 import { requirePageAuth } from '@/lib/pageAuth';
 import { CustomerDisplayClient } from '@/components/pos/CustomerDisplayClient';
+import { PlanUpgradeGate } from '@/components/plan/PlanUpgradeGate';
 
 export const dynamic = 'force-dynamic';
 
@@ -9,12 +10,26 @@ export const metadata = {
 };
 
 export default async function CustomerDisplayPage() {
-  await requirePageAuth();
-  const settings = await prisma.settings.findFirst({ where: { id: 'default' } });
+  const session = await requirePageAuth();
+  const storeId = session.user.storeId;
+
+  if (!session.user.store.planFeatures.customerDisplay) {
+    return (
+      <div style={{ padding: 'var(--space-lg)' }}>
+        <PlanUpgradeGate
+          feature="customerDisplay"
+          currentPlanCode={session.user.store.effectivePlanCode}
+        />
+      </div>
+    );
+  }
+
+  const settings = await prisma.settings.findUnique({ where: { storeId } });
 
   return (
     <CustomerDisplayClient
-      defaultBusinessName={settings?.businessName || 'ShwePOS'}
+      storeId={storeId}
+      defaultBusinessName={settings?.businessName || session.user.store.name || 'ShwePOS'}
       defaultBusinessNameMm={settings?.businessNameMm || null}
       defaultLogo={settings?.logo || null}
       defaultReceiptFooter={settings?.receiptFooter || null}

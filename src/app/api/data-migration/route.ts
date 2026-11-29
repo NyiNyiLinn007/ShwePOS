@@ -10,7 +10,13 @@ import {
   workbookBuffer,
   type MigrationRows,
 } from '@/lib/dataMigration';
-import { handleApiError, requireRole, validateCsrf } from '@/lib/apiAuth';
+import {
+  handleApiError,
+  requireCapability,
+  requirePermission,
+  validateCsrf,
+} from '@/lib/apiAuth';
+import { assertPlanFeature } from '@/lib/plans';
 import { consumeRateLimit } from '@/lib/rateLimit';
 import { getMyanmarDateCompact } from '@/lib/utils';
 import { logAudit } from '@/services/auditService';
@@ -20,9 +26,9 @@ export const maxDuration = 60;
 
 const MAX_FILE_SIZE = 15 * 1024 * 1024;
 
-async function allData(): Promise<MigrationRows> {
+async function allDataForStore(storeId: string): Promise<MigrationRows> {
   const [
-    users,
+    members,
     categories,
     products,
     productUnits,
@@ -47,31 +53,38 @@ async function allData(): Promise<MigrationRows> {
     settings,
     invoiceCounters,
   ] = await Promise.all([
-    // Never export password hashes or session internals. Existing users can be
-    // matched by id/email on import and keep their current password.
-    prisma.user.findMany({
+    prisma.storeMember.findMany({
+      where: { storeId },
       select: {
-        id: true,
-        name: true,
-        email: true,
-        role: true,
-        phone: true,
         isActive: true,
-        createdAt: true,
-        updatedAt: true,
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            role: true,
+            phone: true,
+            isActive: true,
+            createdAt: true,
+            updatedAt: true,
+          },
+        },
       },
-      orderBy: { createdAt: 'asc' },
+      orderBy: { joinedAt: 'asc' },
     }),
-    prisma.category.findMany({ orderBy: { name: 'asc' } }),
-    prisma.product.findMany({ orderBy: { createdAt: 'asc' } }),
-    prisma.productUnit.findMany({ orderBy: [{ productId: 'asc' }, { conversionFactor: 'asc' }] }),
-    prisma.customer.findMany({ orderBy: { createdAt: 'asc' } }),
-    prisma.supplier.findMany({ orderBy: { name: 'asc' } }),
-    prisma.purchaseOrder.findMany({ orderBy: { createdAt: 'asc' } }),
-    prisma.purchaseItem.findMany(),
-    prisma.supplierPayment.findMany({ orderBy: { createdAt: 'asc' } }),
-    prisma.shift.findMany({ orderBy: { openedAt: 'asc' } }),
-    prisma.sale.findMany({ orderBy: { createdAt: 'asc' } }).then((rows) =>
+    prisma.category.findMany({ where: { storeId }, orderBy: { name: 'asc' } }),
+    prisma.product.findMany({ where: { storeId }, orderBy: { createdAt: 'asc' } }),
+    prisma.productUnit.findMany({
+      where: { storeId },
+      orderBy: [{ productId: 'asc' }, { conversionFactor: 'asc' }],
+    }),
+    prisma.customer.findMany({ where: { storeId }, orderBy: { createdAt: 'asc' } }),
+    prisma.supplier.findMany({ where: { storeId }, orderBy: { name: 'asc' } }),
+    prisma.purchaseOrder.findMany({ where: { storeId }, orderBy: { createdAt: 'asc' } }),
+    prisma.purchaseItem.findMany({ where: { purchaseOrder: { storeId } } }),
+    prisma.supplierPayment.findMany({ where: { storeId }, orderBy: { createdAt: 'asc' } }),
+    prisma.shift.findMany({ where: { storeId }, orderBy: { openedAt: 'asc' } }),
+    prisma.sale.findMany({ where: { storeId }, orderBy: { createdAt: 'asc' } }).then((rows) =>
       rows.map(
         ({
           paymentReference: _paymentReference,
@@ -79,27 +92,30 @@ async function allData(): Promise<MigrationRows> {
           ...sale
         }) => ({
           ...sale,
-          // Payment references/provider responses may contain tokens or private
-          // gateway payloads. They are intentionally not copied into exports.
           paymentReference: null,
           paymentProviderResponse: null,
         })
       )
     ),
-    prisma.saleItem.findMany(),
-    prisma.salePayment.findMany({ orderBy: { createdAt: 'asc' } }),
-    prisma.saleAdjustment.findMany({ orderBy: { createdAt: 'asc' } }),
-    prisma.stockMovement.findMany({ orderBy: { createdAt: 'asc' } }),
-    prisma.expense.findMany({ orderBy: { date: 'asc' } }),
-    prisma.cashDrawerMovement.findMany({ orderBy: { createdAt: 'asc' } }),
-    prisma.promotion.findMany({ orderBy: { createdAt: 'asc' } }),
-    prisma.quotation.findMany({ orderBy: { createdAt: 'asc' } }),
-    prisma.quotationItem.findMany(),
-    prisma.stocktakeSession.findMany({ orderBy: { createdAt: 'asc' } }),
-    prisma.stocktakeItem.findMany(),
-    prisma.settings.findMany(),
-    prisma.invoiceCounter.findMany({ orderBy: { date: 'asc' } }),
+    prisma.saleItem.findMany({ where: { sale: { storeId } } }),
+    prisma.salePayment.findMany({ where: { storeId }, orderBy: { createdAt: 'asc' } }),
+    prisma.saleAdjustment.findMany({ where: { storeId }, orderBy: { createdAt: 'asc' } }),
+    prisma.stockMovement.findMany({ where: { storeId }, orderBy: { createdAt: 'asc' } }),
+    prisma.expense.findMany({ where: { storeId }, orderBy: { date: 'asc' } }),
+    prisma.cashDrawerMovement.findMany({ where: { storeId }, orderBy: { createdAt: 'asc' } }),
+    prisma.promotion.findMany({ where: { storeId }, orderBy: { createdAt: 'asc' } }),
+    prisma.quotation.findMany({ where: { storeId }, orderBy: { createdAt: 'asc' } }),
+    prisma.quotationItem.findMany({ where: { quotation: { storeId } } }),
+    prisma.stocktakeSession.findMany({ where: { storeId }, orderBy: { createdAt: 'asc' } }),
+    prisma.stocktakeItem.findMany({ where: { session: { storeId } } }),
+    prisma.settings.findMany({ where: { storeId } }),
+    prisma.invoiceCounter.findMany({ where: { storeId }, orderBy: { date: 'asc' } }),
   ]);
+
+  const users = members.map((m) => ({
+    ...m.user,
+    isActive: m.isActive && m.user.isActive,
+  }));
 
   return {
     Users: users,
@@ -142,7 +158,9 @@ function excelResponse(buffer: Buffer, filename: string): NextResponse {
 
 export async function GET(request: NextRequest) {
   try {
-    const operator = await requireRole('ADMIN');
+    await requirePermission('settings', 'view');
+    const operator = await requireCapability('exportData');
+    assertPlanFeature(operator.store.planFeatures, 'dataMigration');
     const downloadLimit = await consumeRateLimit(`data-migration:download:${operator.id}`, {
       limit: 20,
       windowMs: 60 * 60 * 1000,
@@ -158,7 +176,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid download mode' }, { status: 400 });
     }
 
-    const data = mode === 'export' ? await allData() : {};
+    const data = mode === 'export' ? await allDataForStore(operator.storeId) : {};
     const workbook = createDataMigrationWorkbook(data);
     const dateStamp = getMyanmarDateCompact();
     const filename =
@@ -172,6 +190,7 @@ export async function GET(request: NextRequest) {
       );
       const totalRows = Object.values(counts).reduce((sum, count) => sum + count, 0);
       await logAudit({
+        storeId: operator.storeId,
         userId: operator.id,
         action: 'DATA_MIGRATION_EXPORT',
         entityType: 'DATA_MIGRATION',
@@ -189,7 +208,9 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     await validateCsrf(request);
-    const operator = await requireRole('ADMIN');
+    await requirePermission('settings', 'edit');
+    const operator = await requireCapability('exportData');
+    assertPlanFeature(operator.store.planFeatures, 'dataMigration');
     const importLimit = await consumeRateLimit(`data-migration:import:${operator.id}`, {
       limit: 3,
       windowMs: 60 * 60 * 1000,
@@ -231,7 +252,7 @@ export async function POST(request: NextRequest) {
     validateXlsxContainer(buffer);
 
     const rows = await parseDataMigrationWorkbook(buffer);
-    const summary = await importDataMigration(prisma, rows);
+    const summary = await importDataMigration(prisma, rows, operator.storeId);
     const total = Object.values(summary).reduce((sum, count) => sum + count, 0);
     const safeFileName = (upload.name || 'upload.xlsx')
       .replace(/[^a-zA-Z0-9._ -]/g, '_')
@@ -239,6 +260,7 @@ export async function POST(request: NextRequest) {
 
     await prisma.dataMigrationAudit.create({
       data: {
+        storeId: operator.storeId,
         userId: operator.id,
         action: 'IMPORT',
         fileName: safeFileName,
@@ -249,6 +271,7 @@ export async function POST(request: NextRequest) {
     });
 
     await logAudit({
+      storeId: operator.storeId,
       userId: operator.id,
       action: 'DATA_MIGRATION_IMPORT',
       entityType: 'DATA_MIGRATION',

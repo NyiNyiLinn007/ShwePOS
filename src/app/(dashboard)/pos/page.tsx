@@ -1,6 +1,7 @@
 import prisma from '@/lib/prisma';
 import POSClient from '@/components/pos/POSClient';
-import { requirePageAuth } from '@/lib/pageAuth';
+import { requirePagePermission } from '@/lib/pageAuth';
+import { hasCapability } from '@/lib/permissions';
 import { toNumber } from '@/lib/number';
 import { listActivePromotions } from '@/services/promotionService';
 
@@ -11,12 +12,17 @@ export const metadata = {
 };
 
 export default async function POSPage() {
-  const session = await requirePageAuth();
-  const canViewCost = session.user.role === 'ADMIN' || session.user.role === 'MANAGER';
+  const session = await requirePagePermission('pos', 'view');
+  const storeId = session.user.storeId;
+  const canViewCost = hasCapability(
+    session.user.store.permissions,
+    'viewCostAndProfit',
+    session.user.store.isOwner
+  );
 
   const [products, categories, settings, activePromotions] = await Promise.all([
     prisma.product.findMany({
-      where: { isActive: true },
+      where: { storeId, isActive: true },
       include: {
         category: {
           select: {
@@ -35,18 +41,19 @@ export default async function POSPage() {
       ],
     }),
     prisma.category.findMany({
-      where: { isActive: true },
+      where: { storeId, isActive: true },
       orderBy: { name: 'asc' },
     }),
-    prisma.settings.findFirst({
-      where: { id: 'default' },
+    prisma.settings.findUnique({
+      where: { storeId },
     }),
-    listActivePromotions(),
+    session.user.store.planFeatures.promotions
+      ? listActivePromotions(storeId)
+      : Promise.resolve([]),
   ]);
 
   const taxRate = settings?.taxRate ?? 0;
 
-  // Serialize for client component (costPrice exposed only to ADMIN/MANAGER for cost-floor warnings)
   const serializedProducts = products.map((p) => ({
     id: p.id,
     name: p.name,
@@ -83,6 +90,7 @@ export default async function POSPage() {
       initialCategories={serializedCategories}
       initialPromotions={activePromotions}
       taxRate={taxRate}
+      canUseOfflineQueue={session.user.store.planFeatures.offlineQueue}
     />
   );
 }

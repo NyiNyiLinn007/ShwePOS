@@ -1,12 +1,13 @@
 import prisma from '@/lib/prisma';
 import { CustomersClient } from '@/components/customers/CustomersClient';
-import { requirePageRole } from '@/lib/pageAuth';
+import { requirePagePermission } from '@/lib/pageAuth';
 import { toNumber } from '@/lib/number';
 
 export const dynamic = 'force-dynamic';
 
 export default async function CustomersPage() {
-  const session = await requirePageRole('MANAGER', 'ADMIN');
+  const session = await requirePagePermission('customers', 'view');
+  const storeId = session.user.storeId;
 
   const saleSelect = {
     id: true,
@@ -20,17 +21,18 @@ export default async function CustomersPage() {
     invoiceNumber: true,
   } as const;
 
-  // Bounded parallel queries: latest 20 sales per customer + uncapped purchase counts + all unpaid invoices
   const [customers, purchaseCounts, unpaidSalesList] = await Promise.all([
     prisma.customer.findMany({
+      where: { storeId },
       include: {
         sales: {
+          where: { storeId },
           select: saleSelect,
           orderBy: { createdAt: 'desc' },
           take: 20,
         },
         salePayments: {
-          where: { type: 'DEBT_REPAYMENT' },
+          where: { storeId, type: 'DEBT_REPAYMENT' },
           select: {
             id: true,
             amount: true,
@@ -48,6 +50,7 @@ export default async function CustomersPage() {
     prisma.sale.groupBy({
       by: ['customerId'],
       where: {
+        storeId,
         customerId: { not: null },
         status: { in: ['COMPLETED', 'PARTIALLY_REFUNDED'] },
       },
@@ -56,6 +59,7 @@ export default async function CustomersPage() {
     }),
     prisma.sale.findMany({
       where: {
+        storeId,
         customerId: { not: null },
         status: { in: ['COMPLETED', 'PARTIALLY_REFUNDED'] },
         dueAmount: { gt: 0 },
@@ -88,7 +92,6 @@ export default async function CustomersPage() {
     const lastPurchaseDate = lastPurchaseByCustomer.get(customer.id) ?? null;
     const unpaidSales = unpaidByCustomer.get(customer.id) ?? [];
 
-    // Merge latest 20 sales + ALL unpaid credit sales so Credit Statements never truncate debt
     const mergedMap = new Map<string, (typeof customer.sales)[number]>();
     for (const s of customer.sales) mergedMap.set(s.id, s);
     for (const s of unpaidSales) mergedMap.set(s.id, s);

@@ -68,6 +68,7 @@ interface POSClientProps {
   initialCategories: Category[];
   initialPromotions?: EvaluablePromotion[];
   taxRate: number;
+  canUseOfflineQueue?: boolean;
 }
 
 export default function POSClient({
@@ -75,6 +76,7 @@ export default function POSClient({
   initialCategories,
   initialPromotions = [],
   taxRate,
+  canUseOfflineQueue = true,
 }: POSClientProps) {
   const router = useRouter();
   const { addToast } = useToast();
@@ -1078,6 +1080,7 @@ export default function POSClient({
           activePromotions={activePromotions}
           hasOpenShift={hasOpenShift}
           autoFocusCustomer={focusPaymentCustomer}
+          canUseOfflineQueue={canUseOfflineQueue}
         />
       )}
 

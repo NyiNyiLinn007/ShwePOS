@@ -1,11 +1,12 @@
 import prisma from '@/lib/prisma';
 import { CategoriesClient } from '@/components/categories/CategoriesClient';
-import { requirePageRole } from '@/lib/pageAuth';
+import { requirePagePermission } from '@/lib/pageAuth';
 
 export default async function CategoriesPage() {
-  const session = await requirePageRole('MANAGER', 'ADMIN');
+  const session = await requirePagePermission('categories', 'view');
 
   const categories = await prisma.category.findMany({
+    where: { storeId: session.user.storeId },
     include: {
       _count: {
         select: { products: true },

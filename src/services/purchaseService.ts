@@ -11,14 +11,17 @@ import {
 import { logAudit } from '@/services/auditService';
 
 export interface ListPurchaseOrdersFilters {
+  storeId: string;
   supplierId?: string | null;
   status?: string | null;
   startDate?: string | null;
   endDate?: string | null;
 }
 
-export async function listPurchaseOrders(filters: ListPurchaseOrdersFilters = {}) {
-  const where: Record<string, unknown> = {};
+export async function listPurchaseOrders(filters: ListPurchaseOrdersFilters) {
+  const where: Record<string, unknown> = {
+    storeId: filters.storeId,
+  };
 
   if (filters.supplierId) {
     where.supplierId = filters.supplierId;
@@ -67,8 +70,8 @@ export async function createPurchaseOrder(
 ) {
   const order = await prisma.$transaction(
     async (tx) => {
-      const supplier = await tx.supplier.findUnique({
-        where: { id: input.supplierId },
+      const supplier = await tx.supplier.findFirst({
+        where: { id: input.supplierId, storeId: user.storeId },
         select: { id: true, name: true, isActive: true },
       });
 
@@ -78,7 +81,7 @@ export async function createPurchaseOrder(
 
       const productIds = input.items.map((i) => i.productId);
       const products = await tx.product.findMany({
-        where: { id: { in: productIds } },
+        where: { storeId: user.storeId, id: { in: productIds } },
         select: {
           id: true,
           name: true,
@@ -137,18 +140,18 @@ export async function createPurchaseOrder(
             : totalAmount;
       const dueAmount = roundMoney(Math.max(0, totalAmount - paidAmount));
 
-      // Atomic PO sequence in Myanmar timezone (PO-YYYYMMDD-XXXX)
       const dateStr = getMyanmarDateCompact();
       const counterKey = `PO-${dateStr}`;
       const counter = await tx.invoiceCounter.upsert({
-        where: { date: counterKey },
-        create: { date: counterKey, counter: 1 },
+        where: { storeId_date: { storeId: user.storeId, date: counterKey } },
+        create: { storeId: user.storeId, date: counterKey, counter: 1 },
         update: { counter: { increment: 1 } },
       });
       const poNumber = `PO-${dateStr}-${counter.counter.toString().padStart(4, '0')}`;
 
       const createdPo = await tx.purchaseOrder.create({
         data: {
+          storeId: user.storeId,
           poNumber,
           supplierId: supplier.id,
           userId: user.id,
@@ -177,13 +180,12 @@ export async function createPurchaseOrder(
         },
       });
 
-      // Apply atomic stock increase + Latest Purchase Cost update + StockMovement IN
       for (const item of preparedItems) {
         const updatedProduct = await tx.product.update({
           where: { id: item.productId },
           data: {
             stockQuantity: { increment: item.quantity },
-            costPrice: item.unitCost, // Latest Purchase Cost policy
+            costPrice: item.unitCost,
             ...(item.batchNumber ? { batchNumber: item.batchNumber } : {}),
             ...(item.expiryDate ? { expiryDate: item.expiryDate } : {}),
           },
@@ -194,6 +196,7 @@ export async function createPurchaseOrder(
 
         await tx.stockMovement.create({
           data: {
+            storeId: user.storeId,
             productId: item.productId,
             userId: user.id,
             quantity: item.quantity,
@@ -216,6 +219,7 @@ export async function createPurchaseOrder(
 
       await logAudit(
         {
+          storeId: user.storeId,
           userId: user.id,
           action: 'PURCHASE_ORDER_CREATED',
           entityType: 'PURCHASE_ORDER',
@@ -246,20 +250,19 @@ export async function createPurchaseOrder(
 export async function cancelPurchaseOrder(id: string, user: AuthUser) {
   const cancelled = await prisma.$transaction(
     async (tx) => {
-      const poMeta = await tx.purchaseOrder.findUnique({
-        where: { id },
+      const poMeta = await tx.purchaseOrder.findFirst({
+        where: { id, storeId: user.storeId },
         select: { id: true, supplierId: true },
       });
       if (!poMeta) {
         throw new ApiError('Purchase order not found', 404);
       }
 
-      // Lock Supplier -> PurchaseOrder in deterministic order to serialize against concurrent repayments
-      await tx.$executeRaw`SELECT 1 FROM "Supplier" WHERE "id" = ${poMeta.supplierId} FOR UPDATE`;
-      await tx.$executeRaw`SELECT 1 FROM "PurchaseOrder" WHERE "id" = ${id} FOR UPDATE`;
+      await tx.$executeRaw`SELECT 1 FROM "Supplier" WHERE "id" = ${poMeta.supplierId} AND "storeId" = ${user.storeId} FOR UPDATE`;
+      await tx.$executeRaw`SELECT 1 FROM "PurchaseOrder" WHERE "id" = ${id} AND "storeId" = ${user.storeId} FOR UPDATE`;
 
-      const po = await tx.purchaseOrder.findUnique({
-        where: { id },
+      const po = await tx.purchaseOrder.findFirst({
+        where: { id, storeId: user.storeId },
         include: {
           supplier: { select: { id: true, name: true, creditBalance: true } },
           items: true,
@@ -273,9 +276,8 @@ export async function cancelPurchaseOrder(id: string, user: AuthUser) {
         throw new ApiError('Purchase order is already cancelled', 409);
       }
 
-      // Atomically claim RECEIVED -> CANCELLED FIRST to prevent concurrent double-decrement race
       const claimed = await tx.purchaseOrder.updateMany({
-        where: { id, status: 'RECEIVED' },
+        where: { id, storeId: user.storeId, status: 'RECEIVED' },
         data: { status: 'CANCELLED', dueAmount: 0 },
       });
       if (claimed.count === 0) {
@@ -285,7 +287,7 @@ export async function cancelPurchaseOrder(id: string, user: AuthUser) {
       for (const item of po.items) {
         const qty = roundQuantity(toNumber(item.quantity));
         const res = await tx.product.updateMany({
-          where: { id: item.productId, stockQuantity: { gte: qty } },
+          where: { id: item.productId, storeId: user.storeId, stockQuantity: { gte: qty } },
           data: { stockQuantity: { decrement: qty } },
         });
         if (res.count === 0) {
@@ -295,13 +297,12 @@ export async function cancelPurchaseOrder(id: string, user: AuthUser) {
           );
         }
 
-        // Only revert Product.costPrice if this cancelled PO was the latest RECEIVED PO for this product
-        // AND the product's current costPrice has not been manually modified since receiving this PO.
         const [newerPoItem, currentProdCost] = await Promise.all([
           tx.purchaseItem.findFirst({
             where: {
               productId: item.productId,
               purchaseOrder: {
+                storeId: user.storeId,
                 status: 'RECEIVED',
                 id: { not: po.id },
                 createdAt: { gt: po.createdAt },
@@ -309,8 +310,8 @@ export async function cancelPurchaseOrder(id: string, user: AuthUser) {
             },
             select: { id: true },
           }),
-          tx.product.findUnique({
-            where: { id: item.productId },
+          tx.product.findFirst({
+            where: { id: item.productId, storeId: user.storeId },
             select: { costPrice: true },
           }),
         ]);
@@ -324,6 +325,7 @@ export async function cancelPurchaseOrder(id: string, user: AuthUser) {
             where: {
               productId: item.productId,
               purchaseOrder: {
+                storeId: user.storeId,
                 status: 'RECEIVED',
                 id: { not: po.id },
                 createdAt: { lte: po.createdAt },
@@ -340,14 +342,15 @@ export async function cancelPurchaseOrder(id: string, user: AuthUser) {
           }
         }
 
-        const updatedProduct = await tx.product.findUnique({
-          where: { id: item.productId },
+        const updatedProduct = await tx.product.findFirst({
+          where: { id: item.productId, storeId: user.storeId },
           select: { stockQuantity: true },
         });
         const newStock = roundQuantity(toNumber(updatedProduct?.stockQuantity));
 
         await tx.stockMovement.create({
           data: {
+            storeId: user.storeId,
             productId: item.productId,
             userId: user.id,
             quantity: qty,
@@ -364,7 +367,7 @@ export async function cancelPurchaseOrder(id: string, user: AuthUser) {
       );
       if (dueToReverse > 0) {
         const reversed = await tx.supplier.updateMany({
-          where: { id: po.supplierId, creditBalance: { gte: dueToReverse } },
+          where: { id: po.supplierId, storeId: user.storeId, creditBalance: { gte: dueToReverse } },
           data: { creditBalance: { decrement: dueToReverse } },
         });
         if (reversed.count === 0) {
@@ -376,7 +379,7 @@ export async function cancelPurchaseOrder(id: string, user: AuthUser) {
       }
 
       const updatedPo = await tx.purchaseOrder.findUniqueOrThrow({
-        where: { id },
+        where: { id: po.id },
         include: {
           supplier: { select: { id: true, name: true, phone: true } },
           user: { select: { id: true, name: true } },
@@ -392,6 +395,7 @@ export async function cancelPurchaseOrder(id: string, user: AuthUser) {
 
       await logAudit(
         {
+          storeId: user.storeId,
           userId: user.id,
           action: 'PURCHASE_ORDER_CANCELLED',
           entityType: 'PURCHASE_ORDER',

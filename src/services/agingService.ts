@@ -104,10 +104,13 @@ function buildAgingRow(
   return row.totalDue > 0 ? row : null;
 }
 
-export async function generateArApAgingReport(now: Date = new Date()): Promise<AgingReport> {
+export async function generateArApAgingReport(
+  storeId: string,
+  now: Date = new Date()
+): Promise<AgingReport> {
   const [customers, suppliers] = await Promise.all([
     prisma.customer.findMany({
-      where: { creditBalance: { gt: 0 } },
+      where: { storeId, creditBalance: { gt: 0 } },
       select: {
         id: true,
         name: true,
@@ -115,6 +118,7 @@ export async function generateArApAgingReport(now: Date = new Date()): Promise<A
         creditBalance: true,
         sales: {
           where: {
+            storeId,
             status: { in: ['COMPLETED', 'PARTIALLY_REFUNDED'] },
             dueAmount: { gt: 0 },
           },
@@ -124,7 +128,7 @@ export async function generateArApAgingReport(now: Date = new Date()): Promise<A
       },
     }),
     prisma.supplier.findMany({
-      where: { creditBalance: { gt: 0 } },
+      where: { storeId, creditBalance: { gt: 0 } },
       select: {
         id: true,
         name: true,
@@ -132,6 +136,7 @@ export async function generateArApAgingReport(now: Date = new Date()): Promise<A
         creditBalance: true,
         purchaseOrders: {
           where: {
+            storeId,
             status: 'RECEIVED',
             dueAmount: { gt: 0 },
           },

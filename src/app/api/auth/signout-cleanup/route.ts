@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { ACTIVE_STORE_COOKIE } from '@/lib/tenantContext';
 
 /**
  * POST /api/auth/signout-cleanup
@@ -36,8 +37,12 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    return NextResponse.json({ ok: true });
+    const response = NextResponse.json({ ok: true });
+    response.cookies.delete(ACTIVE_STORE_COOKIE);
+    return response;
   } catch {
-    return NextResponse.json({ ok: true }); // Don't block logout on error
+    const response = NextResponse.json({ ok: true }); // Don't block logout on error
+    response.cookies.delete(ACTIVE_STORE_COOKIE);
+    return response;
   }
 }
