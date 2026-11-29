@@ -28,11 +28,20 @@ export function InventoryAnalyticsTab() {
       const res = await fetch(
         `/api/reports/inventory-analytics?deadDays=${deadDays}&velocityDays=30&leadDays=${leadDays}`
       );
-      if (res.ok) {
-        const json: InventoryAnalyticsReport = await res.json();
-        setData(json);
-        setSelectedIds(new Set(json.reorderSuggestions.slice(0, 15).map((r) => r.productId)));
+      if (!res.ok) {
+        let msg = tRef.current('Failed to load inventory analytics', 'ကုန်ပစ္စည်းခွဲခြမ်းစိတ်ဖြာမှု ဖတ်မရပါ');
+        try {
+          const errJson = await res.json();
+          if (errJson?.error) msg = String(errJson.error);
+        } catch {
+          // keep fallback
+        }
+        addToast(msg, 'error');
+        return;
       }
+      const json: InventoryAnalyticsReport = await res.json();
+      setData(json);
+      setSelectedIds(new Set(json.reorderSuggestions.slice(0, 15).map((r) => r.productId)));
     } catch {
       addToast(tRef.current('Failed to load inventory analytics', 'ကုန်ပစ္စည်းခွဲခြမ်းစိတ်ဖြာမှု ဖတ်မရပါ'), 'error');
     } finally {

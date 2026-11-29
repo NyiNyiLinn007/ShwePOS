@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/contexts/ToastContext';
 import { formatCurrency } from '@/lib/utils';
@@ -30,6 +31,7 @@ export function SuppliersClient({
   initialSuppliers,
   userRole,
 }: SuppliersClientProps) {
+  const router = useRouter();
   const { t } = useI18n();
   const { addToast } = useToast();
 
@@ -47,7 +49,16 @@ export function SuppliersClient({
   const [repayMethod, setRepayMethod] = useState<'CASH' | 'BANK_TRANSFER' | 'MOBILE_BANKING'>('CASH');
   const [repayRef, setRepayRef] = useState('');
   const [repayNotes, setRepayNotes] = useState('');
+  const [repayUseDrawer, setRepayUseDrawer] = useState(false);
   const [repaying, setRepaying] = useState(false);
+
+  // Keep client state & open Detail modal synced after server router.refresh()
+  useEffect(() => {
+    setSuppliers(initialSuppliers);
+    setDetailTarget((prev) =>
+      prev ? (initialSuppliers.find((s) => s.id === prev.id) ?? null) : null
+    );
+  }, [initialSuppliers]);
 
   const filtered = useMemo(() => {
     const base = showInactive ? suppliers : suppliers.filter((s) => s.isActive !== false);
@@ -96,6 +107,7 @@ export function SuppliersClient({
     setRepayMethod('CASH');
     setRepayRef('');
     setRepayNotes('');
+    setRepayUseDrawer(false);
   }
 
   async function handleSave() {
@@ -135,6 +147,7 @@ export function SuppliersClient({
         addToast(t('Supplier added', 'ပေးသွင်းသူအသစ် ထည့်ပြီးပါပြီ'), 'success');
       }
       setShowForm(false);
+      router.refresh();
     } catch {
       addToast(t('Network error', 'ကွန်ရက်ချို့ယွင်းချက်'), 'error');
     } finally {
@@ -159,6 +172,7 @@ export function SuppliersClient({
           method: repayMethod,
           reference: repayRef.trim() || null,
           notes: repayNotes.trim() || null,
+          useCashDrawer: repayMethod === 'CASH' ? repayUseDrawer : false,
         }),
       });
       const data = await res.json();
@@ -179,6 +193,7 @@ export function SuppliersClient({
       );
       addToast(t('Supplier payment recorded', 'ပေးသွင်းသူသို့ ငွေပေးချေမှု မှတ်တမ်းတင်ပြီးပါပြီ'), 'success');
       setRepayTarget(null);
+      router.refresh();
     } catch {
       addToast(t('Network error', 'ကွန်ရက်ချို့ယွင်းချက်'), 'error');
     } finally {
@@ -458,11 +473,16 @@ export function SuppliersClient({
         method={repayMethod}
         reference={repayRef}
         notes={repayNotes}
+        useCashDrawer={repayUseDrawer}
         submitting={repaying}
         onChangeAmount={setRepayAmount}
-        onChangeMethod={setRepayMethod}
+        onChangeMethod={(m) => {
+          setRepayMethod(m);
+          if (m !== 'CASH') setRepayUseDrawer(false);
+        }}
         onChangeReference={setRepayRef}
         onChangeNotes={setRepayNotes}
+        onChangeUseCashDrawer={setRepayUseDrawer}
         onSubmit={handleRepay}
         onClose={() => setRepayTarget(null)}
       />

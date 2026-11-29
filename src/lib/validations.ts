@@ -43,15 +43,19 @@ export const ProductUnitEnum = z.enum(['pcs', 'kg', 'g', 'liter', 'ml', 'pack', 
 
 // ---- Category Schemas ----
 
-export const createCategorySchema = z.object({
+const baseCategorySchema = z.object({
   name: z.string().trim().min(1, 'Category name is required').max(100),
   nameMm: z.string().trim().max(100).optional().nullable(),
   description: z.string().trim().max(500).optional().nullable(),
   slug: z.string().trim().min(1, 'Slug is required').max(100),
+  isActive: z.boolean().optional(),
+});
+
+export const createCategorySchema = baseCategorySchema.extend({
   isActive: z.boolean().optional().default(true),
 });
 
-export const updateCategorySchema = createCategorySchema.partial();
+export const updateCategorySchema = baseCategorySchema.partial();
 
 export type CreateCategoryInput = z.infer<typeof createCategorySchema>;
 export type UpdateCategoryInput = z.infer<typeof updateCategorySchema>;
@@ -67,25 +71,34 @@ export const productUnitInputSchema = z.object({
   barcode: z.string().trim().max(50).optional().nullable(),
 });
 
-export const createProductSchema = z.object({
+const baseProductSchema = z.object({
   name: z.string().trim().min(1, 'Product name is required').max(200),
   nameMm: z.string().trim().max(200).optional().nullable(),
   sku: z.string().trim().min(1, 'SKU is required').max(50),
   barcode: z.string().trim().max(50).optional().nullable(),
   categoryId: z.string().trim().min(1, 'Category is required'),
+  costPrice: moneySchema,
+  sellingPrice: moneySchema,
+  stockQuantity: quantitySchema,
+  lowStockThreshold: quantitySchema,
+  unit: ProductUnitEnum,
+  imageUrl: safeImageUrlSchema.optional().nullable(),
+  batchNumber: z.string().trim().max(100).optional().nullable(),
+  expiryDate: dateStringSchema.optional().nullable(),
+  isActive: z.boolean().optional(),
+  productUnits: z.array(productUnitInputSchema).max(10).optional(),
+});
+
+export const createProductSchema = baseProductSchema.extend({
   costPrice: moneySchema.default(0),
   sellingPrice: moneySchema.default(0),
   stockQuantity: quantitySchema.default(0),
   lowStockThreshold: quantitySchema.default(10),
   unit: ProductUnitEnum.default('pcs'),
-  imageUrl: safeImageUrlSchema.optional().nullable(),
-  batchNumber: z.string().trim().max(100).optional().nullable(),
-  expiryDate: dateStringSchema.optional().nullable(),
   isActive: z.boolean().optional().default(true),
-  productUnits: z.array(productUnitInputSchema).max(10).optional(),
 });
 
-export const updateProductSchema = createProductSchema.partial().omit({ stockQuantity: true });
+export const updateProductSchema = baseProductSchema.omit({ stockQuantity: true }).partial();
 
 export type ProductUnitInput = z.infer<typeof productUnitInputSchema>;
 export type CreateProductInput = z.infer<typeof createProductSchema>;
@@ -116,6 +129,7 @@ export const createSaleSchema = z.object({
   pointsRedeemed: z.number().int().min(0).max(10_000_000).default(0),
   cartDiscount: moneySchema.default(0),
   promotionCode: z.string().max(50).optional().nullable(),
+  skipAutoPromotions: z.boolean().optional().default(false),
   quotationId: z.string().max(100).optional().nullable(),
   clientSaleId: z.string().uuid('Invalid idempotency key').optional(),
   paymentReference: z.string().max(100).optional().nullable(),
@@ -272,23 +286,28 @@ export type UpdateSettingsInput = z.infer<typeof updateSettingsSchema>;
 export const SupplierPaymentMethodEnum = z.enum(['CASH', 'BANK_TRANSFER', 'MOBILE_BANKING', 'CREDIT']);
 export const SupplierRepaymentMethodEnum = z.enum(['CASH', 'BANK_TRANSFER', 'MOBILE_BANKING']);
 
-export const createSupplierSchema = z.object({
+const baseSupplierSchema = z.object({
   name: z.string().trim().min(1, 'Supplier name is required').max(200),
   contactPerson: z.string().trim().max(120).optional().nullable(),
   phone: z.string().trim().max(30).optional().nullable(),
   email: z.string().trim().email('Invalid email').max(200).optional().nullable(),
   address: z.string().trim().max(500).optional().nullable(),
   notes: z.string().trim().max(500).optional().nullable(),
+  isActive: z.boolean().optional(),
+});
+
+export const createSupplierSchema = baseSupplierSchema.extend({
   isActive: z.boolean().optional().default(true),
 });
 
-export const updateSupplierSchema = createSupplierSchema.partial();
+export const updateSupplierSchema = baseSupplierSchema.partial();
 
 export const repaySupplierDebtSchema = z.object({
   amount: moneySchema.positive('Repayment amount must be positive'),
   method: SupplierRepaymentMethodEnum,
   reference: z.string().max(100).optional().nullable(),
   notes: z.string().max(500).optional().nullable(),
+  useCashDrawer: z.boolean().optional().default(false),
 });
 
 export const purchaseItemInputSchema = z.object({
@@ -303,7 +322,7 @@ export const createPurchaseOrderSchema = z.object({
   supplierId: z.string().min(1, 'Supplier is required'),
   items: z.array(purchaseItemInputSchema).min(1, 'At least one item is required'),
   discountAmount: moneySchema.default(0),
-  paidAmount: moneySchema.default(0),
+  paidAmount: moneySchema.optional(),
   paymentMethod: SupplierPaymentMethodEnum.default('CASH'),
   notes: z.string().max(500).optional().nullable(),
 });
@@ -353,12 +372,12 @@ export const PromotionTypeEnum = z.enum([
   'MIN_SPEND_FIXED',
 ]);
 
-export const createPromotionSchema = z.object({
+const basePromotionSchema = z.object({
   name: z.string().trim().min(1, 'Promotion name is required').max(150),
   nameMm: z.string().trim().max(150).optional().nullable(),
   code: z.string().trim().max(50).optional().nullable(),
   type: PromotionTypeEnum,
-  discountValue: moneySchema.default(0),
+  discountValue: moneySchema,
   minSpend: moneySchema.optional().nullable(),
   buyQty: z.number().int().min(1).max(1000).optional().nullable(),
   getQty: z.number().int().min(1).max(1000).optional().nullable(),
@@ -367,10 +386,15 @@ export const createPromotionSchema = z.object({
   startDate: dateStringSchema,
   endDate: dateStringSchema,
   usageLimit: z.number().int().min(1).max(1_000_000).optional().nullable(),
+  isActive: z.boolean().optional(),
+});
+
+export const createPromotionSchema = basePromotionSchema.extend({
+  discountValue: moneySchema.default(0),
   isActive: z.boolean().optional().default(true),
 });
 
-export const updatePromotionSchema = createPromotionSchema.partial();
+export const updatePromotionSchema = basePromotionSchema.partial();
 
 export type CreatePromotionInput = z.infer<typeof createPromotionSchema>;
 export type UpdatePromotionInput = z.infer<typeof updatePromotionSchema>;

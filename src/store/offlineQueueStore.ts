@@ -6,6 +6,7 @@ import { persist } from 'zustand/middleware';
 export interface QueuedSalePayload {
   clientSaleId: string;
   queuedAt: string;
+  lastError?: string | null;
   payload: Record<string, unknown>;
   previewReceipt: {
     invoiceNumber: string;
@@ -124,6 +125,14 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(item.payload),
               });
+              const contentType = res.headers.get('content-type') || '';
+              if (res.redirected || (res.ok && !contentType.includes('application/json'))) {
+                // Redirected to /login HTML or non-JSON response — NEVER delete queued sales
+                authRequired = true;
+                lastError = 'Session expired. Please sign in again.';
+                failed += 1;
+                break;
+              }
               if (res.ok) {
                 get().removeQueuedSale(item.clientSaleId);
                 synced += 1;
@@ -137,17 +146,32 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
                 }
                 lastError = errMsg;
 
+                const isPermanentConflict =
+                  res.status === 409 &&
+                  (/quotation/i.test(errMsg) ||
+                    /order total changed/i.test(errMsg) ||
+                    /usage limit/i.test(errMsg));
+
                 if (res.status === 401 || res.status === 403) {
                   // Session expired — KEEP in queue and pause sync until user re-authenticates
                   authRequired = true;
                   failed += 1;
                   break;
-                } else if (res.status === 409 || res.status === 429 || res.status >= 500) {
+                } else if (
+                  (res.status === 409 && !isPermanentConflict) ||
+                  res.status === 429 ||
+                  res.status >= 500
+                ) {
                   // Recoverable conflict (e.g., open shift required / stock restock / rate limit / transient 5xx)
-                  // KEEP in queuedSales so user can resolve and retry without losing sales
+                  // KEEP in queuedSales and record lastError so user can inspect, resolve, retry, or discard
+                  set((prev) => ({
+                    queuedSales: prev.queuedSales.map((q) =>
+                      q.clientSaleId === item.clientSaleId ? { ...q, lastError: errMsg } : q
+                    ),
+                  }));
                   failed += 1;
                 } else {
-                  // 400/422 validation failure — move to persistent failedSales review list (NEVER silently delete)
+                  // 400/422 validation or permanent 409 conflict — move to persistent failedSales review list
                   set((prev) => ({
                     queuedSales: prev.queuedSales.filter(
                       (q) => q.clientSaleId !== item.clientSaleId
@@ -155,6 +179,7 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
                     failedSales: [
                       {
                         ...item,
+                        lastError: errMsg,
                         errorMessage: errMsg,
                         failedAt: new Date().toISOString(),
                       },

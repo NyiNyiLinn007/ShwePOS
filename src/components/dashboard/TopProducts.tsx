@@ -17,7 +17,7 @@ interface TopProductsProps {
 
 export default function TopProducts({ products }: TopProductsProps) {
   const { t } = useI18n();
-  const maxRevenue = products.length > 0 ? Math.max(...products.map((p) => p.totalRevenue)) : 1;
+  const maxRevenue = Math.max(1, ...products.map((p) => p.totalRevenue));
 
   return (
     <div className="glass-card" style={{ padding: 0, overflow: 'hidden' }}>

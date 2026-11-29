@@ -12,6 +12,7 @@ import { Printer, X, FileText } from '@/components/ui/Icons';
 export interface PrintableReportData {
   summary: {
     totalRevenue: number;
+    totalTax?: number;
     totalProfit: number;
     totalCost: number;
     totalExpenses?: number;
@@ -51,6 +52,7 @@ export function downloadReportCsv(
   endDate: string
 ): void {
   const lines: string[] = [];
+  const totalTax = data.summary.totalTax ?? 0;
   const totalExpenses = data.summary.totalExpenses ?? 0;
   const netProfit = data.summary.netProfit ?? data.summary.totalProfit - totalExpenses;
 
@@ -59,6 +61,10 @@ export function downloadReportCsv(
   lines.push(['Metric', 'Value'].map(escapeCsvCell).join(','));
   lines.push(['Total Sales Count', data.summary.totalSalesCount].map(escapeCsvCell).join(','));
   lines.push(['Total Revenue (MMK)', data.summary.totalRevenue].map(escapeCsvCell).join(','));
+  if (totalTax > 0) {
+    lines.push(['Sales Tax (MMK)', totalTax].map(escapeCsvCell).join(','));
+    lines.push(['Net Sales Ex-Tax (MMK)', data.summary.totalRevenue - totalTax].map(escapeCsvCell).join(','));
+  }
   lines.push(['Cost of Goods Sold (MMK)', data.summary.totalCost].map(escapeCsvCell).join(','));
   lines.push(['Gross Profit (MMK)', data.summary.totalProfit].map(escapeCsvCell).join(','));
   lines.push(['Total Expenses (MMK)', totalExpenses].map(escapeCsvCell).join(','));
@@ -243,6 +249,12 @@ export function ReportSummaryPrintModal({
                 <span>Total Revenue (စုစုပေါင်းဝင်ငွေ):</span>
                 <strong>{formatCurrency(data.summary.totalRevenue)}</strong>
               </div>
+              {(data.summary.totalTax ?? 0) > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                  <span>Sales Tax (အရောင်းအခွန်):</span>
+                  <span>-{formatCurrency(data.summary.totalTax ?? 0)}</span>
+                </div>
+              )}
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
                 <span>Cost of Goods Sold (COGS):</span>
                 <span>-{formatCurrency(data.summary.totalCost)}</span>

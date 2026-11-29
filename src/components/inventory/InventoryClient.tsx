@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useRouter } from 'next/navigation';
 import { useAppStore } from '@/lib/store';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/contexts/ToastContext';
@@ -109,15 +110,20 @@ export function InventoryClient({
   initialProducts,
   initialMovements,
 }: InventoryClientProps) {
+  const router = useRouter();
   const { addToast } = useToast();
   const { language, t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
 
   // State
   const [products, setProducts] = useState<InventoryProduct[]>(initialProducts);
+  const [baseMovements, setBaseMovements] = useState<StockMovementData[]>(initialMovements);
   const [movements, setMovements] = useState<StockMovementData[]>(initialMovements);
+  const [serverTotalMovements, setServerTotalMovements] = useState<number | null>(null);
   // Sync when server re-renders with fresh data
   useEffect(() => { setProducts(initialProducts); }, [initialProducts]);
-  useEffect(() => { setMovements(initialMovements); }, [initialMovements]);
+  useEffect(() => { setBaseMovements(initialMovements); }, [initialMovements]);
   const [activeTab, setActiveTab] = useState<'levels' | 'movements'>('levels');
   const [stockFilter, setStockFilter] = useState<'all' | 'low' | 'out'>('all');
   const [movementTypeFilter, setMovementTypeFilter] = useState('');
@@ -134,7 +140,8 @@ export function InventoryClient({
   useEffect(() => {
     const hasFilter = Boolean(movementTypeFilter || movementDateFrom || movementDateTo);
     if (!hasFilter) {
-      setMovements(initialMovements);
+      setMovements(baseMovements);
+      setServerTotalMovements(null);
       setLoadingMovements(false);
       return;
     }
@@ -152,11 +159,17 @@ export function InventoryClient({
       .then((data) => {
         if (Array.isArray(data?.movements)) {
           setMovements(data.movements);
+          setServerTotalMovements(
+            typeof data?.pagination?.total === 'number' ? data.pagination.total : null
+          );
         }
       })
       .catch((err) => {
         if (err?.name !== 'AbortError') {
-          addToast(t('Failed to fetch stock movements', 'ကုန်ပစ္စည်းအဝင်အထွက် ဖတ်မရပါ'), 'error');
+          addToast(
+            tRef.current('Failed to fetch stock movements', 'ကုန်ပစ္စည်းအဝင်အထွက် ဖတ်မရပါ'),
+            'error'
+          );
         }
       })
       .finally(() => {
@@ -166,7 +179,7 @@ export function InventoryClient({
       });
 
     return () => controller.abort();
-  }, [movementTypeFilter, movementDateFrom, movementDateTo, initialMovements, addToast, t]);
+  }, [movementTypeFilter, movementDateFrom, movementDateTo, baseMovements, addToast]);
 
   // Reset page when tab changes
   const handleTabChange = useCallback((tab: 'levels' | 'movements') => {
@@ -329,11 +342,13 @@ export function InventoryClient({
         )
       );
 
-      // Add movement to list
+      // Add movement to both local baseMovements and active view so clearing filters preserves it
+      setBaseMovements((prev) => [data, ...prev]);
       setMovements((prev) => [data, ...prev]);
 
       addToast(t('Stock adjusted successfully', 'ကုန်လက်ကျန်ချိန်ညှိပြီးပါပြီ'), 'success');
       useAppStore.getState().triggerLowStockRefresh();
+      router.refresh();
       closeAdjustModal();
     } catch {
       addToast(t('Network error. Please try again.', 'ကွန်ရက်ချို့ယွင်းချက်။ ထပ်ကြိုးစားပါ။'), 'error');
@@ -792,7 +807,9 @@ export function InventoryClient({
               <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
                 {loadingMovements
                   ? t('Loading...', 'ရှာနေသည်...')
-                  : `${filteredMovements.length} ${t('movement', 'အဝင်အထွက်')}${language !== 'mm' && filteredMovements.length !== 1 ? 's' : ''}`}
+                  : serverTotalMovements !== null && serverTotalMovements > filteredMovements.length
+                    ? `${filteredMovements.length} / ${serverTotalMovements} ${t('movement', 'အဝင်အထွက်')}${language !== 'mm' ? 's' : ''}`
+                    : `${filteredMovements.length} ${t('movement', 'အဝင်အထွက်')}${language !== 'mm' && filteredMovements.length !== 1 ? 's' : ''}`}
               </div>
             </div>
 

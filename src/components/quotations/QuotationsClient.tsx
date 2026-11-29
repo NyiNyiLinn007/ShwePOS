@@ -6,7 +6,14 @@ import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/contexts/ToastContext';
 import { useCartStore } from '@/store/cartStore';
 import { useSettingsStore } from '@/store/settingsStore';
-import { formatCurrency, formatDate, formatQuantity, getMyanmarDateKey } from '@/lib/utils';
+import {
+  formatCurrency,
+  formatDate,
+  formatQuantity,
+  getMyanmarDateKey,
+  isFractionalUnit,
+} from '@/lib/utils';
+import { calculateLineAmounts } from '@/lib/saleCalculator';
 import { printElementById } from '@/lib/print';
 import {
   FileText,
@@ -92,9 +99,14 @@ export function QuotationsClient({
   const [saving, setSaving] = useState(false);
 
   const subtotal = rows.reduce((sum, r) => {
-    const gross = Math.round((parseFloat(r.quantity) || 0) * (parseFloat(r.unitPrice) || 0));
-    const disc = Math.min(gross, Math.max(0, parseFloat(r.discount) || 0));
-    return sum + Math.max(0, gross - disc);
+    const qty = parseFloat(r.quantity) || 0;
+    if (!r.productId || qty <= 0) return sum;
+    const { total } = calculateLineAmounts(
+      parseFloat(r.unitPrice) || 0,
+      qty,
+      parseFloat(r.discount) || 0
+    );
+    return sum + total;
   }, 0);
   const discountAmount = Math.min(subtotal, Math.max(0, Math.round(parseFloat(discountStr) || 0)));
   const taxable = Math.max(0, subtotal - discountAmount);
@@ -592,8 +604,24 @@ export function QuotationsClient({
                         </select>
                         <input
                           type="number"
-                          min="0.01"
-                          step="any"
+                          min={
+                            isFractionalUnit(
+                              (row.productUnitId
+                                ? product?.productUnits.find((u) => u.id === row.productUnitId)?.unitName
+                                : product?.unit) || 'pcs'
+                            )
+                              ? '0.01'
+                              : '1'
+                          }
+                          step={
+                            isFractionalUnit(
+                              (row.productUnitId
+                                ? product?.productUnits.find((u) => u.id === row.productUnitId)?.unitName
+                                : product?.unit) || 'pcs'
+                            )
+                              ? 'any'
+                              : '1'
+                          }
                           className="input"
                           value={row.quantity}
                           onChange={(e) =>

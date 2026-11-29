@@ -17,6 +17,10 @@ export async function POST(request: NextRequest) {
 
     const result = await prisma.$transaction(
       async (tx) => {
+        // Lock all customer rows in deterministic ID order so concurrent credit sales,
+        // refunds, or debt repayments serialize cleanly instead of being overwritten.
+        await tx.$executeRaw`SELECT "id" FROM "Customer" ORDER BY "id" FOR UPDATE`;
+
         const customers = await tx.customer.findMany({
           select: {
             id: true,
@@ -90,7 +94,13 @@ export async function POST(request: NextRequest) {
             }
             origCreditBySale.set(sale.id, origCredit);
 
-            if (origCredit > 0) {
+            // Skip legacy/imported VOIDED or REFUNDED sales that have no SaleAdjustment rows;
+            // otherwise they stay open in replay and steal DEBT_REPAYMENTs from active credit sales.
+            const isLegacyReversedWithoutAdj =
+              (sale.status === 'VOIDED' || sale.status === 'REFUNDED') &&
+              sale.adjustments.length === 0;
+
+            if (origCredit > 0 && !isLegacyReversedWithoutAdj) {
               events.push({
                 at: sale.createdAt.getTime(),
                 order: 0,
@@ -185,6 +195,19 @@ export async function POST(request: NextRequest) {
                   data: {
                     dueAmount: expectedDue,
                     paymentStatus: expectedPaymentStatus,
+                  },
+                });
+                updatedSales += 1;
+              }
+            } else {
+              const origCredit = origCreditBySale.get(sale.id) ?? 0;
+              const currentDue = roundMoney(toNumber(sale.dueAmount));
+              if (currentDue > 0.009 || (origCredit > 0 && sale.paymentStatus !== 'REVERSED')) {
+                await tx.sale.update({
+                  where: { id: sale.id },
+                  data: {
+                    dueAmount: 0,
+                    paymentStatus: 'REVERSED',
                   },
                 });
                 updatedSales += 1;

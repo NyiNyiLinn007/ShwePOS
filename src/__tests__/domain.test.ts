@@ -22,7 +22,7 @@ import {
   validateXlsxContainer,
   workbookBuffer,
 } from '@/lib/dataMigration';
-import { MEDIA_OMITTED_MARKER } from '@/lib/dataMigrationWorkbook';
+import { MEDIA_OMITTED_MARKER, sanitizeFormulaText } from '@/lib/dataMigrationWorkbook';
 import {
   evaluateBestPromotion,
   type EvaluablePromotion,
@@ -32,7 +32,16 @@ import { calculateMyanmarAgeDays, getAgingBucketKey } from '@/services/agingServ
 import { calculateLineAmounts, calculateOrderTotals, roundMmk } from '@/lib/saleCalculator';
 import { escapePrintHtml } from '@/lib/print';
 import { escapeCsvCell } from '@/lib/csv';
-import { isSafeImageUrl } from '@/lib/validations';
+import {
+  createPurchaseOrderSchema,
+  isSafeImageUrl,
+  updateCategorySchema,
+  updateProductSchema,
+  updatePromotionSchema,
+  updateSupplierSchema,
+} from '@/lib/validations';
+import { computeNetSalePaymentLegs } from '@/services/reportService';
+import { isValidCsrfHeaders } from '@/lib/apiAuth';
 import { classifyApiRequest, isInternalNavigationUrl } from '@/lib/loadingTracker';
 import writeXlsxFile from 'write-excel-file/node';
 
@@ -704,5 +713,255 @@ describe('Medium/Low Audit Hardening Regressions', () => {
     assert.equal(isInternalNavigationUrl('/sales', 'https://shwepos.vercel.app/sales'), false);
     assert.equal(isInternalNavigationUrl('#section', 'https://shwepos.vercel.app/sales'), false);
     assert.equal(isInternalNavigationUrl('https://google.com', 'https://shwepos.vercel.app/sales'), false);
+  });
+});
+
+describe('Audit v2 Critical & High Regressions', () => {
+  it('keeps omitted fields undefined on Zod 4 partial update schemas (no default zero/reactivation overwrite)', () => {
+    const prod = updateProductSchema.parse({ name: 'Renamed Rice' });
+    assert.deepEqual(prod, { name: 'Renamed Rice' });
+    assert.equal('costPrice' in prod, false);
+    assert.equal('sellingPrice' in prod, false);
+    assert.equal('unit' in prod, false);
+    assert.equal('lowStockThreshold' in prod, false);
+    assert.equal('isActive' in prod, false);
+
+    const cat = updateCategorySchema.parse({ name: 'Beverages' });
+    assert.deepEqual(cat, { name: 'Beverages' });
+    assert.equal('isActive' in cat, false);
+
+    const sup = updateSupplierSchema.parse({ name: 'Shwe Wholesale' });
+    assert.deepEqual(sup, { name: 'Shwe Wholesale' });
+    assert.equal('isActive' in sup, false);
+
+    const promo = updatePromotionSchema.parse({ isActive: false });
+    assert.deepEqual(promo, { isActive: false });
+    assert.equal('discountValue' in promo, false);
+
+    const po = createPurchaseOrderSchema.parse({
+      supplierId: 'sup-1',
+      items: [{ productId: 'prod-1', quantity: 2, unitCost: 1500 }],
+      paymentMethod: 'CASH',
+    });
+    assert.equal(po.paidAmount, undefined);
+  });
+
+  it('reconciles per-sale payment breakdown across SPLIT, CREDIT+CASH, and cash-refunded non-cash partial refunds', () => {
+    // 1. SPLIT non-cash (CARD 6,000 + MOBILE_BANKING 4,000), partial refund 3,000 (SPLIT) => net 7,000
+    const splitNonCash = computeNetSalePaymentLegs(
+      'SPLIT',
+      7000,
+      [
+        { method: 'CARD', amount: 6000 },
+        { method: 'MOBILE_BANKING', amount: 4000 },
+      ],
+      [{ amount: 3000, paymentMethod: 'SPLIT' }]
+    );
+    assert.equal(Math.round(splitNonCash.get('CARD') ?? 0), 4200);
+    assert.equal(Math.round(splitNonCash.get('MOBILE_BANKING') ?? 0), 2800);
+
+    // 2. CREDIT with upfront CASH (3,000 CASH + 7,000 CREDIT), partial refund 8,000 => CREDIT 0, CASH 2,000
+    const creditWithCash = computeNetSalePaymentLegs(
+      'CREDIT',
+      2000,
+      [
+        { method: 'CASH', amount: 3000 },
+        { method: 'CREDIT', amount: 7000 },
+      ],
+      [{ amount: 8000, paymentMethod: 'CASH' }]
+    );
+    assert.equal(Math.round(creditWithCash.get('CREDIT') ?? 0), 0);
+    assert.equal(Math.round(creditWithCash.get('CASH') ?? 0), 2000);
+
+    // 3. MOBILE_BANKING 10,000 partially refunded 3,000 in CASH => MOBILE_BANKING 7,000 (order-independent)
+    const nonCashRefundedInCash = computeNetSalePaymentLegs(
+      'MOBILE_BANKING',
+      7000,
+      [{ method: 'MOBILE_BANKING', amount: 10000 }],
+      [{ amount: 3000, paymentMethod: 'CASH' }]
+    );
+    assert.equal(Math.round(nonCashRefundedInCash.get('MOBILE_BANKING') ?? 0), 7000);
+    assert.equal(nonCashRefundedInCash.has('CASH'), false);
+  });
+
+  it('clears activeQuotationId, activeCustomer, discount, and promoCode when removing last item from cart', () => {
+    useCartStore.getState().clearCart();
+    useCartStore.getState().loadQuotationItems(
+      'quote-99',
+      [
+        {
+          productId: 'p-1',
+          name: 'Coffee',
+          nameMm: null,
+          sku: 'CF-1',
+          unitPrice: 5000,
+          quantity: 1,
+          discount: 0,
+          maxStock: 10,
+          unit: 'pcs',
+          baseUnit: 'pcs',
+          unitFactor: 1,
+          imageUrl: null,
+        },
+      ],
+      1000,
+      { id: 'c-1', name: 'U Mya', phone: '09111' }
+    );
+    useCartStore.getState().setPromoCode('SAVE10');
+    useCartStore.getState().removeItem('p-1');
+    assert.equal(useCartStore.getState().items.length, 0);
+    assert.equal(useCartStore.getState().activeQuotationId, null);
+    assert.equal(useCartStore.getState().activeCustomer, null);
+    assert.equal(useCartStore.getState().discount, 0);
+    assert.equal(useCartStore.getState().promoCode, '');
+
+    // Same invariant when decrementing last item to 0 via updateQuantity
+    useCartStore.getState().loadQuotationItems(
+      'quote-100',
+      [
+        {
+          productId: 'p-2',
+          name: 'Tea',
+          nameMm: null,
+          sku: 'TE-1',
+          unitPrice: 3000,
+          quantity: 1,
+          discount: 0,
+          maxStock: 10,
+          unit: 'pcs',
+          baseUnit: 'pcs',
+          unitFactor: 1,
+          imageUrl: null,
+        },
+      ],
+      500,
+      { id: 'c-2', name: 'Daw Aye', phone: '09222' }
+    );
+    useCartStore.getState().updateQuantity('p-2', 0);
+    assert.equal(useCartStore.getState().items.length, 0);
+    assert.equal(useCartStore.getState().activeQuotationId, null);
+    assert.equal(useCartStore.getState().activeCustomer, null);
+    assert.equal(useCartStore.getState().discount, 0);
+    assert.equal(useCartStore.getState().promoCode, '');
+  });
+
+  it('prevents 0 K free samples from triggering BUY_X_GET_Y free slots on expensive items', () => {
+    const b1g1: EvaluablePromotion = {
+      id: 'b1g1',
+      name: 'Buy 1 Get 1',
+      code: null,
+      type: 'BUY_X_GET_Y',
+      discountValue: 0,
+      buyQty: 1,
+      getQty: 1,
+      startDate: new Date('2026-11-01T00:00:00Z'),
+      endDate: new Date('2026-11-30T23:59:59Z'),
+      isActive: true,
+    };
+    const lines: PromoCartLine[] = [
+      { productId: 'free-bag', categoryId: 'c1', quantity: 1, unitPrice: 0, lineTotal: 0 },
+      { productId: 'expensive', categoryId: 'c1', quantity: 1, unitPrice: 50000, lineTotal: 50000 },
+    ];
+    const res = evaluateBestPromotion(lines, [b1g1], '', new Date('2026-11-24T06:00:00Z'));
+    assert.equal(res.best, null);
+  });
+
+  it('normalizes integer alt-unit qty in setItemUnit and removes zombie zero-qty items in updateQuantity', () => {
+    useCartStore.getState().clearCart();
+    const oilUnit = {
+      id: 'unit-jerrycan',
+      productId: 'p-oil',
+      unitName: 'jerrycan',
+      nameMm: null,
+      conversionFactor: 10,
+      sellingPrice: 45000,
+      barcode: null,
+    };
+    useCartStore.getState().addItem(
+      {
+        id: 'p-oil',
+        name: 'Cooking Oil',
+        nameMm: null,
+        sku: 'OIL-1',
+        barcode: null,
+        categoryId: 'cat-1',
+        costPrice: 3000,
+        sellingPrice: 5000,
+        stockQuantity: 50,
+        lowStockThreshold: 5,
+        unit: 'liter',
+        imageUrl: null,
+        isActive: true,
+        createdAt: '',
+        updatedAt: '',
+        productUnits: [oilUnit],
+      },
+      1.5,
+      null
+    );
+    useCartStore.getState().setItemUnit('p-oil:base', 'unit-jerrycan');
+    assert.equal(Number.isInteger(useCartStore.getState().items[0].quantity), true);
+    assert.equal(useCartStore.getState().items[0].quantity, 2);
+
+    // Out-of-stock quotation line must be removed cleanly instead of staying as zombie quantity: 0
+    useCartStore.getState().loadQuotationItems('qt-zero', [
+      {
+        productId: 'p-oos',
+        name: 'OOS Item',
+        nameMm: null,
+        sku: 'OOS-1',
+        unitPrice: 1000,
+        quantity: 1,
+        discount: 0,
+        maxStock: 0,
+        unit: 'pcs',
+        baseUnit: 'pcs',
+        unitFactor: 1,
+        imageUrl: null,
+      },
+    ]);
+    useCartStore.getState().updateQuantity('p-oos', 1);
+    assert.equal(useCartStore.getState().items.length, 0);
+    assert.equal(useCartStore.getState().activeQuotationId, null);
+  });
+
+  it('sanitizes leading whitespace/tab/CR Excel formula injections and enforces strict CSRF Origin/scheme', () => {
+    assert.equal(sanitizeFormulaText(' =HYPERLINK("http://evil")'), `' =HYPERLINK("http://evil")`);
+    assert.equal(sanitizeFormulaText('\t=CMD("calc")'), `'\t=CMD("calc")`);
+    assert.equal(sanitizeFormulaText('Normal text'), 'Normal text');
+
+    // Origin: null must NEVER fall back to Referer
+    assert.equal(
+      isValidCsrfHeaders({
+        origin: 'null',
+        referer: 'https://shwepos.vercel.app/settings',
+        requestHost: 'shwepos.vercel.app',
+        configuredUrls: ['https://shwepos.vercel.app'],
+        isProduction: true,
+      }),
+      false
+    );
+    // HTTP downgrade origin must be rejected against HTTPS configured URL in production
+    assert.equal(
+      isValidCsrfHeaders({
+        origin: 'http://shwepos.vercel.app',
+        referer: null,
+        requestHost: 'shwepos.vercel.app',
+        configuredUrls: ['https://shwepos.vercel.app'],
+        isProduction: true,
+      }),
+      false
+    );
+    // Exact HTTPS origin passes
+    assert.equal(
+      isValidCsrfHeaders({
+        origin: 'https://shwepos.vercel.app',
+        referer: null,
+        requestHost: 'shwepos.vercel.app',
+        configuredUrls: ['https://shwepos.vercel.app'],
+        isProduction: true,
+      }),
+      true
+    );
   });
 });

@@ -182,6 +182,7 @@ export async function createSale(
     pointsRedeemed,
     cartDiscount,
     promotionCode,
+    skipAutoPromotions,
     quotationId,
     clientSaleId,
     paymentReference,
@@ -401,13 +402,15 @@ export async function createSale(
 
           // Server-side Best Single Promotion evaluation (integer MMK rounding)
           const nowTs = new Date();
-          const activePromosRaw = await tx.promotion.findMany({
-            where: {
-              isActive: true,
-              startDate: { lte: nowTs },
-              endDate: { gte: nowTs },
-            },
-          });
+          const activePromosRaw = skipAutoPromotions
+            ? []
+            : await tx.promotion.findMany({
+                where: {
+                  isActive: true,
+                  startDate: { lte: nowTs },
+                  endDate: { gte: nowTs },
+                },
+              });
           const evaluablePromos: EvaluablePromotion[] = activePromosRaw.map((p) => ({
             id: p.id,
             name: p.name,
@@ -433,17 +436,20 @@ export async function createSale(
             unitPrice: si.unitPrice,
             lineTotal: si.total,
           }));
-          const promoEval = evaluateBestPromotion(
-            promoLines,
-            evaluablePromos,
-            promotionCode,
-            nowTs,
-            cartDiscountAmount
-          );
-          const appliedPromo = promoEval.best?.promotion ?? null;
-          const promotionDiscount = appliedPromo
+          const promoEval = skipAutoPromotions
+            ? { best: null, codeError: null }
+            : evaluateBestPromotion(
+                promoLines,
+                evaluablePromos,
+                promotionCode,
+                nowTs,
+                cartDiscountAmount
+              );
+          const appliedPromoCandidate = promoEval.best?.promotion ?? null;
+          const promotionDiscount = appliedPromoCandidate
             ? roundMmk(Math.min(promoEval.best!.discountAmount, maxRemainingAfterCart))
             : 0;
+          const appliedPromo = promotionDiscount > 0 ? appliedPromoCandidate : null;
 
           const maxRemainingAfterPromo = Math.max(0, maxRemainingAfterCart - promotionDiscount);
           // Clamp redeemed points to what can actually produce discount so excess points are never burned
@@ -550,7 +556,7 @@ export async function createSale(
               throw new ApiError('Payment reference is required for non-cash payments', 400);
             }
             // Reject stale checkout totals (e.g., if a limited promotion expired mid-checkout)
-            if (paidAmount > 0 && Math.abs(roundMmk(paidAmount) - totalAmount) > 0) {
+            if (Math.abs(roundMmk(paidAmount) - totalAmount) > 0) {
               throw new ApiError(
                 `Order total changed to ${totalAmount} K (submitted ${roundMmk(paidAmount)} K). Please verify total and retry.`,
                 409
@@ -599,8 +605,16 @@ export async function createSale(
                 })
               : null;
 
-          if (netCashCollected > 0 && !openShift) {
-            throw new ApiError('Open a cashier shift before recording a cash sale', 409);
+          if (netCashCollected > 0) {
+            if (!openShift) {
+              throw new ApiError('Open a cashier shift before recording a cash sale', 409);
+            }
+            const lockedShift = await tx.$queryRaw<Array<{ status: string }>>`
+              SELECT "status" FROM "Shift" WHERE "id" = ${openShift.id} FOR UPDATE
+            `;
+            if (!lockedShift[0] || lockedShift[0].status !== 'OPEN') {
+              throw new ApiError('Open a cashier shift before recording a cash sale', 409);
+            }
           }
 
           const stockMovementsData: Array<{
@@ -610,7 +624,11 @@ export async function createSale(
             newStock: number;
           }> = [];
 
-          for (const [productId, quantity] of stockDeductions) {
+          // Update Products in deterministic sorted productId order to prevent AB-BA lock deadlocks
+          const sortedDeductions = Array.from(stockDeductions.entries()).sort(([a], [b]) =>
+            a.localeCompare(b)
+          );
+          for (const [productId, quantity] of sortedDeductions) {
             const result = await tx.product.updateMany({
               where: {
                 id: productId,
@@ -860,6 +878,18 @@ export async function refundOrVoidSale(
 
   const updatedSale = await prisma.$transaction(
     async (tx) => {
+      // Acquire Customer row lock BEFORE Sale/Product locks to match createSale & repayCustomerDebt
+      // lock order (Customer -> Sale -> sorted Product IDs) and eliminate AB-BA deadlock hazards.
+      const saleMeta = await tx.sale.findUnique({
+        where: { id },
+        select: { id: true, customerId: true },
+      });
+      if (!saleMeta) {
+        throw new ApiError('Sale not found', 404);
+      }
+      if (saleMeta.customerId) {
+        await tx.$executeRaw`SELECT 1 FROM "Customer" WHERE "id" = ${saleMeta.customerId} FOR UPDATE`;
+      }
       // Lock the Sale row to serialize concurrent partial refunds / voids
       await tx.$executeRaw`SELECT 1 FROM "Sale" WHERE "id" = ${id} FOR UPDATE`;
 
@@ -1038,6 +1068,15 @@ export async function refundOrVoidSale(
             409
           );
         }
+        const lockedShift = await tx.$queryRaw<Array<{ status: string }>>`
+          SELECT "status" FROM "Shift" WHERE "id" = ${openShift.id} FOR UPDATE
+        `;
+        if (!lockedShift[0] || lockedShift[0].status !== 'OPEN') {
+          throw new ApiError(
+            'Open a cashier or manager shift before processing a cash refund/void',
+            409
+          );
+        }
         targetShiftId = openShift.id;
       }
 
@@ -1045,10 +1084,18 @@ export async function refundOrVoidSale(
         ? `${existingSale.notes} | [${finalStatus} by ${user.name}] ${reason}`
         : `[${finalStatus} by ${user.name}] ${reason}`;
 
+      const originalSaleTotal = roundMmk(
+        Math.max(
+          0,
+          toNumber(existingSale.subtotal) -
+            toNumber(existingSale.discountAmount) +
+            toNumber(existingSale.taxAmount)
+        )
+      );
       const newTotalAmount =
         finalStatus === 'PARTIALLY_REFUNDED'
           ? roundMmk(Math.max(0, saleTotalNumber - refundAmount))
-          : existingSale.totalAmount;
+          : originalSaleTotal;
       const nextDue = roundMmk(Math.max(0, currentDue - debtReduction));
 
       // Compute proportional loyalty point reversals and decrement remaining reversible points on Sale
@@ -1057,7 +1104,9 @@ export async function refundOrVoidSale(
           ? Math.min(1, refundAmount / saleTotalNumber)
           : allItemsFullyRefunded
             ? 1
-            : 0;
+            : currentSaleSubtotal > 0
+              ? Math.min(1, rawLinesRefund / currentSaleSubtotal)
+              : 0;
       const pointsEarnedToReverse =
         existingSale.customerId && existingSale.pointsEarned > 0
           ? allItemsFullyRefunded || finalStatus === 'VOIDED'
@@ -1111,16 +1160,22 @@ export async function refundOrVoidSale(
           reason,
           amount: refundAmount,
           paymentMethod:
-            refundMethod === 'CASH'
-              ? 'CASH'
-              : cashRefundOut > 0 && existingSale.paymentMethod !== 'CASH'
+            debtReduction === refundAmount && refundAmount > 0
+              ? 'CREDIT'
+              : cashRefundOut === refundAmount && refundAmount > 0
                 ? 'CASH'
-                : existingSale.paymentMethod,
+                : refundMethod === 'CASH' && cashRefundOut > 0 && debtReduction === 0
+                  ? 'CASH'
+                  : existingSale.paymentMethod,
           paymentReversalStatus: 'COMPLETED',
         },
       });
 
-      for (const { saleItem, refundQty } of refundLines) {
+      // Update Products in deterministic sorted productId order to avoid AB-BA deadlocks
+      const sortedRefundLines = [...refundLines].sort((a, b) =>
+        a.saleItem.productId.localeCompare(b.saleItem.productId)
+      );
+      for (const { saleItem, refundQty } of sortedRefundLines) {
         const unitFactor = roundQuantity(toNumber(saleItem.unitFactor ?? 1)) || 1;
         const baseStockRestore = roundQuantity(refundQty * unitFactor);
 
@@ -1159,7 +1214,7 @@ export async function refundOrVoidSale(
       }
 
       if (existingSale.customerId) {
-        await tx.$executeRaw`SELECT 1 FROM "Customer" WHERE "id" = ${existingSale.customerId} FOR UPDATE`;
+        // Customer row is already locked FOR UPDATE at transaction start
         const cust = await tx.customer.findUnique({
           where: { id: existingSale.customerId },
           select: { creditBalance: true, totalPurchases: true, loyaltyPoints: true },

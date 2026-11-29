@@ -103,10 +103,27 @@ export async function createSupplier(input: CreateSupplierInput) {
   });
 }
 
-export async function updateSupplier(id: string, input: UpdateSupplierInput) {
+export async function updateSupplier(id: string, input: UpdateSupplierInput, user?: AuthUser) {
   const existing = await prisma.supplier.findUnique({ where: { id } });
   if (!existing) {
     throw new ApiError('Supplier not found', 404);
+  }
+
+  const isTogglingActive =
+    input.isActive !== undefined && input.isActive !== existing.isActive;
+  if (isTogglingActive) {
+    if (user && user.role !== 'ADMIN') {
+      throw new ApiError('Only administrators can change supplier active status', 403);
+    }
+    if (input.isActive === false) {
+      const outstanding = roundMoney(toNumber(existing.creditBalance));
+      if (outstanding > 0) {
+        throw new ApiError(
+          `Cannot deactivate supplier with outstanding payable balance (${outstanding} K). Settle debt first.`,
+          409
+        );
+      }
+    }
   }
 
   const updated = await prisma.supplier.update({
@@ -123,6 +140,17 @@ export async function updateSupplier(id: string, input: UpdateSupplierInput) {
       ...(input.isActive !== undefined && { isActive: input.isActive }),
     },
   });
+
+  if (isTogglingActive && user) {
+    await logAudit({
+      userId: user.id,
+      action: 'SETTINGS_UPDATED',
+      entityType: 'SUPPLIER',
+      entityId: existing.id,
+      summary: `${input.isActive ? 'Restored' : 'Deactivated'} supplier ${updated.name}`,
+      metadata: { supplierName: updated.name, isActive: input.isActive },
+    });
+  }
 
   return serializePrismaData(updated);
 }
@@ -172,6 +200,9 @@ export async function repaySupplierDebt(
   }
 
   const result = await prisma.$transaction(async (tx) => {
+    // Lock Supplier row FOR UPDATE BEFORE reading creditBalance so previousBalance & receipt are exact
+    await tx.$executeRaw`SELECT 1 FROM "Supplier" WHERE "id" = ${id} FOR UPDATE`;
+
     const supplier = await tx.supplier.findUnique({
       where: { id },
       select: { id: true, name: true, creditBalance: true },
@@ -204,31 +235,55 @@ export async function repaySupplierDebt(
       );
     }
 
-    // Only deduct cash PAID_OUT from the acting user's OWN open register and only if drawer has enough cash
-    if (input.method === 'CASH') {
-      const openShift = await tx.shift.findFirst({
+    // Explicit opt-in Cash Drawer PAID_OUT (prevents silent drawer mismatch when paying from back-office safe)
+    let deductedShiftId: string | null = null;
+    if (input.method === 'CASH' && input.useCashDrawer) {
+      const candidateShift = await tx.shift.findFirst({
         where: { userId: user.id, status: 'OPEN' },
-        include: { cashDrawerMovements: { select: { type: true, amount: true } } },
+        select: { id: true },
         orderBy: { openedAt: 'desc' },
       });
 
-      if (openShift) {
-        const drawerSummary = summarizeShiftCash(
-          openShift.openingCash,
-          openShift.cashDrawerMovements
+      if (!candidateShift) {
+        throw new ApiError(
+          'You must have an open shift to pay a supplier from the cash drawer',
+          409
         );
-        if (amount <= drawerSummary.expectedCash) {
-          await tx.cashDrawerMovement.create({
-            data: {
-              shiftId: openShift.id,
-              userId: user.id,
-              type: 'PAID_OUT',
-              amount,
-              reason: `Supplier payment to ${supplier.name}${input.notes ? `: ${input.notes}` : ''}`,
-            },
-          });
-        }
       }
+
+      await tx.$executeRaw`SELECT 1 FROM "Shift" WHERE "id" = ${candidateShift.id} FOR UPDATE`;
+      const openShift = await tx.shift.findUnique({
+        where: { id: candidateShift.id },
+        include: { cashDrawerMovements: { select: { type: true, amount: true } } },
+      });
+      if (!openShift || openShift.status !== 'OPEN') {
+        throw new ApiError(
+          'You must have an open shift to pay a supplier from the cash drawer',
+          409
+        );
+      }
+
+      const drawerSummary = summarizeShiftCash(
+        openShift.openingCash,
+        openShift.cashDrawerMovements
+      );
+      if (amount > drawerSummary.expectedCash) {
+        throw new ApiError(
+          `Supplier payment amount (${amount}) exceeds available cash drawer balance (${drawerSummary.expectedCash})`,
+          400
+        );
+      }
+
+      await tx.cashDrawerMovement.create({
+        data: {
+          shiftId: openShift.id,
+          userId: user.id,
+          type: 'PAID_OUT',
+          amount,
+          reason: `Supplier payment to ${supplier.name}${input.notes ? `: ${input.notes}` : ''}`,
+        },
+      });
+      deductedShiftId = openShift.id;
     }
 
     const payment = await tx.supplierPayment.create({
@@ -285,7 +340,7 @@ export async function repaySupplierDebt(
         action: 'SUPPLIER_DEBT_REPAYMENT',
         entityType: 'SUPPLIER',
         entityId: supplier.id,
-        summary: `Paid ${amount} K (${input.method}) to supplier ${supplier.name} (Remaining payable: ${newCreditBalance} K)`,
+        summary: `Paid ${amount} K (${input.method}) to supplier ${supplier.name} (Remaining payable: ${newCreditBalance} K)${deductedShiftId ? ' [Cash Drawer]' : ''}`,
         metadata: {
           supplierName: supplier.name,
           previousBalance: currentPayable,
@@ -293,6 +348,8 @@ export async function repaySupplierDebt(
           newCreditBalance,
           method: input.method,
           reference: cleanRef,
+          useCashDrawer: Boolean(deductedShiftId),
+          shiftId: deductedShiftId,
         },
       },
       tx
@@ -304,6 +361,7 @@ export async function repaySupplierDebt(
       previousBalance: currentPayable,
       paidAmount: amount,
       newCreditBalance,
+      deductedFromDrawer: Boolean(deductedShiftId),
     };
   });
 

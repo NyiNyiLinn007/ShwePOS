@@ -177,24 +177,20 @@ export async function createPurchaseOrder(
         },
       });
 
-      // Apply stock increase + Latest Purchase Cost update + StockMovement IN
+      // Apply atomic stock increase + Latest Purchase Cost update + StockMovement IN
       for (const item of preparedItems) {
-        const currentProduct = await tx.product.findUnique({
-          where: { id: item.productId },
-          select: { stockQuantity: true },
-        });
-        const previousStock = roundQuantity(toNumber(currentProduct?.stockQuantity));
-        const newStock = roundQuantity(previousStock + item.quantity);
-
-        await tx.product.update({
+        const updatedProduct = await tx.product.update({
           where: { id: item.productId },
           data: {
-            stockQuantity: newStock,
+            stockQuantity: { increment: item.quantity },
             costPrice: item.unitCost, // Latest Purchase Cost policy
             ...(item.batchNumber ? { batchNumber: item.batchNumber } : {}),
             ...(item.expiryDate ? { expiryDate: item.expiryDate } : {}),
           },
+          select: { stockQuantity: true },
         });
+        const newStock = roundQuantity(toNumber(updatedProduct.stockQuantity));
+        const previousStock = roundQuantity(newStock - item.quantity);
 
         await tx.stockMovement.create({
           data: {
@@ -250,6 +246,18 @@ export async function createPurchaseOrder(
 export async function cancelPurchaseOrder(id: string, user: AuthUser) {
   const cancelled = await prisma.$transaction(
     async (tx) => {
+      const poMeta = await tx.purchaseOrder.findUnique({
+        where: { id },
+        select: { id: true, supplierId: true },
+      });
+      if (!poMeta) {
+        throw new ApiError('Purchase order not found', 404);
+      }
+
+      // Lock Supplier -> PurchaseOrder in deterministic order to serialize against concurrent repayments
+      await tx.$executeRaw`SELECT 1 FROM "Supplier" WHERE "id" = ${poMeta.supplierId} FOR UPDATE`;
+      await tx.$executeRaw`SELECT 1 FROM "PurchaseOrder" WHERE "id" = ${id} FOR UPDATE`;
+
       const po = await tx.purchaseOrder.findUnique({
         where: { id },
         include: {
@@ -287,20 +295,49 @@ export async function cancelPurchaseOrder(id: string, user: AuthUser) {
           );
         }
 
-        // Revert Product.costPrice to the most recent remaining RECEIVED PO item cost (if any)
-        const prevPoItem = await tx.purchaseItem.findFirst({
-          where: {
-            productId: item.productId,
-            purchaseOrder: { status: 'RECEIVED', id: { not: po.id } },
-          },
-          orderBy: { purchaseOrder: { createdAt: 'desc' } },
-          select: { unitCost: true },
-        });
-        if (prevPoItem) {
-          await tx.product.update({
+        // Only revert Product.costPrice if this cancelled PO was the latest RECEIVED PO for this product
+        // AND the product's current costPrice has not been manually modified since receiving this PO.
+        const [newerPoItem, currentProdCost] = await Promise.all([
+          tx.purchaseItem.findFirst({
+            where: {
+              productId: item.productId,
+              purchaseOrder: {
+                status: 'RECEIVED',
+                id: { not: po.id },
+                createdAt: { gt: po.createdAt },
+              },
+            },
+            select: { id: true },
+          }),
+          tx.product.findUnique({
             where: { id: item.productId },
-            data: { costPrice: prevPoItem.unitCost },
+            select: { costPrice: true },
+          }),
+        ]);
+
+        if (
+          !newerPoItem &&
+          currentProdCost &&
+          Math.abs(toNumber(currentProdCost.costPrice) - toNumber(item.unitCost)) < 0.005
+        ) {
+          const prevPoItem = await tx.purchaseItem.findFirst({
+            where: {
+              productId: item.productId,
+              purchaseOrder: {
+                status: 'RECEIVED',
+                id: { not: po.id },
+                createdAt: { lte: po.createdAt },
+              },
+            },
+            orderBy: { purchaseOrder: { createdAt: 'desc' } },
+            select: { unitCost: true },
           });
+          if (prevPoItem) {
+            await tx.product.update({
+              where: { id: item.productId },
+              data: { costPrice: prevPoItem.unitCost },
+            });
+          }
         }
 
         const updatedProduct = await tx.product.findUnique({
@@ -326,10 +363,16 @@ export async function cancelPurchaseOrder(id: string, user: AuthUser) {
         Math.min(toNumber(po.supplier.creditBalance), toNumber(po.dueAmount))
       );
       if (dueToReverse > 0) {
-        await tx.supplier.updateMany({
+        const reversed = await tx.supplier.updateMany({
           where: { id: po.supplierId, creditBalance: { gte: dueToReverse } },
           data: { creditBalance: { decrement: dueToReverse } },
         });
+        if (reversed.count === 0) {
+          throw new ApiError(
+            'Supplier payable balance changed concurrently. Please retry.',
+            409
+          );
+        }
       }
 
       const updatedPo = await tx.purchaseOrder.findUniqueOrThrow({

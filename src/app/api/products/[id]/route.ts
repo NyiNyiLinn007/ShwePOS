@@ -3,7 +3,7 @@ import prisma from '@/lib/prisma';
 import { updateProductSchema } from '@/lib/validations';
 import { requireRole, handleApiError, validateCsrf } from '@/lib/apiAuth';
 import { serializePrismaData, toNumber } from '@/lib/number';
-import { parseMyanmarDateBoundary } from '@/lib/utils';
+import { isFractionalUnit, parseMyanmarDateBoundary } from '@/lib/utils';
 import { logAudit } from '@/services/auditService';
 
 interface RouteParams {
@@ -62,10 +62,49 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
 
     const existing = await prisma.product.findUnique({
       where: { id },
-      select: { id: true, name: true, barcode: true, costPrice: true, sellingPrice: true },
+      select: {
+        id: true,
+        name: true,
+        barcode: true,
+        unit: true,
+        stockQuantity: true,
+        isActive: true,
+        costPrice: true,
+        sellingPrice: true,
+      },
     });
     if (!existing) {
       return NextResponse.json({ error: 'Product not found' }, { status: 404 });
+    }
+
+    // Align product deactivation RBAC with DELETE /api/products/[id] (ADMIN only)
+    if (parsed.data.isActive === false && existing.isActive === true && user.role !== 'ADMIN') {
+      return NextResponse.json(
+        { error: 'Only administrators can deactivate products' },
+        { status: 403 }
+      );
+    }
+
+    const effectiveUnit = parsed.data.unit ?? existing.unit;
+    if (!isFractionalUnit(effectiveUnit)) {
+      const currentStock = toNumber(existing.stockQuantity);
+      if (!Number.isInteger(currentStock)) {
+        return NextResponse.json(
+          {
+            error: `Cannot change unit to '${effectiveUnit}' while current stock (${currentStock}) is fractional. Adjust stock to a whole number first.`,
+          },
+          { status: 400 }
+        );
+      }
+      if (
+        parsed.data.lowStockThreshold !== undefined &&
+        !Number.isInteger(parsed.data.lowStockThreshold)
+      ) {
+        return NextResponse.json(
+          { error: `Fractional low-stock threshold is not allowed for unit '${effectiveUnit}'` },
+          { status: 400 }
+        );
+      }
     }
 
     // Check SKU uniqueness if being updated
@@ -104,6 +143,18 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
             }))
         : undefined;
 
+    if (cleanUnits && !isFractionalUnit(effectiveUnit)) {
+      const fractionalUnit = cleanUnits.find((u) => !Number.isInteger(u.conversionFactor));
+      if (fractionalUnit) {
+        return NextResponse.json(
+          {
+            error: `Fractional conversion factor (${fractionalUnit.conversionFactor}) on unit '${fractionalUnit.unitName}' is not allowed for non-fractional base unit '${effectiveUnit}'`,
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     // Validate duplicate unit names and cross-table barcodes (Product.barcode + ProductUnit.barcode)
     const payloadBarcodes = new Set<string>();
     if (effectiveMainBarcode) payloadBarcodes.add(effectiveMainBarcode);
@@ -132,7 +183,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
 
     if (payloadBarcodes.size > 0) {
       const barcodeList = Array.from(payloadBarcodes);
-      const [dupProd, dupUnit] = await Promise.all([
+      const [dupProd, dupUnit, dupOwnUnit] = await Promise.all([
         prisma.product.findFirst({
           where: { barcode: { in: barcodeList }, id: { not: id } },
           select: { barcode: true },
@@ -141,7 +192,21 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
           where: { barcode: { in: barcodeList }, productId: { not: id } },
           select: { barcode: true },
         }),
+        cleanUnits === undefined && effectiveMainBarcode
+          ? prisma.productUnit.findFirst({
+              where: { productId: id, barcode: effectiveMainBarcode },
+              select: { barcode: true },
+            })
+          : Promise.resolve(null),
       ]);
+      if (dupOwnUnit) {
+        return NextResponse.json(
+          {
+            error: `Duplicate barcode '${dupOwnUnit.barcode}' within product and packaging units`,
+          },
+          { status: 409 }
+        );
+      }
       if (dupProd || dupUnit) {
         return NextResponse.json(
           {
@@ -188,12 +253,21 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         const existingByName = new Map(existingUnits.map((u) => [u.unitName.toLowerCase(), u]));
         const keptIds = new Set<string>();
 
-        // First clear barcodes on removed units to avoid transient unique collisions when reassigning barcodes
-        const incomingResolved = cleanUnits.map((u) => {
-          const matched =
-            (u.id && existingById.get(u.id)) || existingByName.get(u.unitName.toLowerCase()) || null;
-          if (matched) keptIds.add(matched.id);
-          return { ...u, existingId: matched?.id ?? null };
+        // Two-pass resolution: claim explicit ID matches first, then unclaimed unitName matches
+        // so renaming an existing unit while adding a new unit with the old name never overwrites it.
+        const pass1 = cleanUnits.map((u) => {
+          const byId = u.id ? (existingById.get(u.id) ?? null) : null;
+          if (byId) keptIds.add(byId.id);
+          return { ...u, existingId: byId?.id ?? null };
+        });
+        const incomingResolved = pass1.map((u) => {
+          if (u.existingId) return u;
+          const byName = existingByName.get(u.unitName.toLowerCase()) ?? null;
+          if (byName && !keptIds.has(byName.id)) {
+            keptIds.add(byName.id);
+            return { ...u, existingId: byName.id };
+          }
+          return u;
         });
 
         const idsToDelete = existingUnits.map((u) => u.id).filter((uid) => !keptIds.has(uid));
@@ -201,12 +275,23 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
           await tx.productUnit.deleteMany({ where: { id: { in: idsToDelete } } });
         }
 
-        // Clear existing barcodes temporarily if swapping barcodes between two units of the same product
-        if (keptIds.size > 1) {
+        // Clear existing barcodes and temporarily rename changing unitNames on kept rows
+        // so swapping unitNames or barcodes between units never triggers transient P2002 errors.
+        if (keptIds.size > 0) {
           await tx.productUnit.updateMany({
             where: { id: { in: Array.from(keptIds) } },
             data: { barcode: null },
           });
+          for (const u of incomingResolved) {
+            if (!u.existingId) continue;
+            const prev = existingById.get(u.existingId);
+            if (prev && prev.unitName !== u.unitName) {
+              await tx.productUnit.update({
+                where: { id: u.existingId },
+                data: { unitName: `__tmp_${u.existingId}` },
+              });
+            }
+          }
         }
 
         for (const u of incomingResolved) {

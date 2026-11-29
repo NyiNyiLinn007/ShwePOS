@@ -78,7 +78,7 @@ export default function ShiftClient({ userRole, userName }: ShiftClientProps) {
 
   async function submitOverrideClose() {
     if (!overrideShiftTarget) return;
-    const amount = Number(overrideActualCash);
+    const amount = overrideActualCash.trim() === '' ? Number.NaN : Number(overrideActualCash);
     if (!Number.isFinite(amount) || amount < 0) {
       addToast(
         t('Actual cash must be zero or more', 'တကယ်ရေတွက်ရရှိငွေသည် သုည သို့မဟုတ် ထိုထက်ပိုရပါမည်'),
@@ -165,7 +165,7 @@ export default function ShiftClient({ userRole, userName }: ShiftClientProps) {
   }, [actualCash, current]);
 
   async function openShift() {
-    const amount = Number(openingCash);
+    const amount = openingCash.trim() === '' ? Number.NaN : Number(openingCash);
     if (!Number.isFinite(amount) || amount < 0) {
       addToast(t('Opening cash must be zero or more', 'အဖွင့်ငွေသည် သုည သို့မဟုတ် ထိုထက်ပိုရပါမည်'), 'error');
       return;
@@ -241,7 +241,7 @@ export default function ShiftClient({ userRole, userName }: ShiftClientProps) {
 
   async function closeShift() {
     if (!current) return;
-    const amount = Number(actualCash);
+    const amount = actualCash.trim() === '' ? Number.NaN : Number(actualCash);
     if (!Number.isFinite(amount) || amount < 0) {
       addToast(t('Actual cash must be zero or more', 'အမှန်တကယ်ငွေသည် သုည သို့မဟုတ် ထိုထက်ပိုရပါမည်'), 'error');
       return;

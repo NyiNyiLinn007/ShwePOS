@@ -171,22 +171,42 @@ export const useCartStore = create<CartState>()(
       },
 
       removeItem: (keyOrProductId: string) => {
-        set((state) => ({
-          items: state.items.filter((item) => !matchesLine(item, keyOrProductId)),
-        }));
+        set((state) => {
+          const nextItems = state.items.filter((item) => !matchesLine(item, keyOrProductId));
+          if (nextItems.length === 0) {
+            return {
+              items: [],
+              discount: 0,
+              discountType: 'PERCENT',
+              promoCode: '',
+              activeQuotationId: null,
+              activeCustomer: null,
+            };
+          }
+          return { items: nextItems };
+        });
       },
 
       updateQuantity: (keyOrProductId: string, qty: number) => {
         set((state) => {
           const rounded = roundQuantity(qty);
           if (rounded <= 0) {
-            return {
-              items: state.items.filter((item) => !matchesLine(item, keyOrProductId)),
-            };
+            const nextItems = state.items.filter((item) => !matchesLine(item, keyOrProductId));
+            if (nextItems.length === 0) {
+              return {
+                items: [],
+                discount: 0,
+                discountType: 'PERCENT',
+                promoCode: '',
+                activeQuotationId: null,
+                activeCustomer: null,
+              };
+            }
+            return { items: nextItems };
           }
 
-          return {
-            items: state.items.map((item) => {
+          const updatedItems = state.items
+            .map((item) => {
               if (!matchesLine(item, keyOrProductId)) return item;
               const currentKey = getCartLineKey(item);
               const otherBase = getOtherLinesBaseUsage(state.items, item.productId, currentKey);
@@ -202,8 +222,20 @@ export const useCartStore = create<CartState>()(
                 quantity: clampedQty,
                 discount: Math.min(item.discount || 0, maxLineTotal),
               };
-            }),
-          };
+            })
+            .filter((item) => item.quantity > 0);
+
+          if (updatedItems.length === 0) {
+            return {
+              items: [],
+              discount: 0,
+              discountType: 'PERCENT',
+              promoCode: '',
+              activeQuotationId: null,
+              activeCustomer: null,
+            };
+          }
+          return { items: updatedItems };
         });
       },
 
@@ -269,7 +301,10 @@ export const useCartStore = create<CartState>()(
 
           const existingDupQty = duplicateIdx >= 0 ? state.items[duplicateIdx].quantity : 0;
           const minQty = isFractionalUnit(nextUnitName) ? Math.min(0.5, maxForUnit) : 1;
-          const desiredQty = existingDupQty + item.quantity;
+          const rawDesiredQty = existingDupQty + item.quantity;
+          const desiredQty = isFractionalUnit(nextUnitName)
+            ? rawDesiredQty
+            : Math.max(1, Math.round(rawDesiredQty));
           const clampedQty = roundQuantity(Math.min(maxForUnit, Math.max(minQty, desiredQty)));
 
           const nextItem: CartItem = {

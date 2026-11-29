@@ -8,6 +8,83 @@ import {
   parseMyanmarDateBoundary,
 } from '@/lib/utils';
 
+/**
+ * Compute order-independent net payment legs for a single sale so partial refunds
+ * across SPLIT, CREDIT+upfront CASH, and cash-refunded non-cash sales reconcile
+ * cleanly to sale.totalAmount without chronological order drift.
+ */
+export function computeNetSalePaymentLegs(
+  salePaymentMethod: string,
+  netSaleTotal: number,
+  checkoutPayments: Array<{ method: string; amount: number }>,
+  adjustments: Array<{ amount: number; paymentMethod: string | null }>
+): Map<string, number> {
+  const result = new Map<string, number>();
+  const targetTotal = Math.max(0, netSaleTotal);
+
+  if (!checkoutPayments || checkoutPayments.length === 0) {
+    if (targetTotal > 0) {
+      result.set(salePaymentMethod, targetTotal);
+    }
+    return result;
+  }
+
+  for (const leg of checkoutPayments) {
+    const amt = Math.max(0, leg.amount);
+    if (amt <= 0) continue;
+    result.set(leg.method, (result.get(leg.method) ?? 0) + amt);
+  }
+
+  const origSum = Array.from(result.values()).reduce((s, v) => s + v, 0);
+  if (origSum <= 0 || targetTotal <= 0) {
+    for (const key of result.keys()) result.set(key, 0);
+    return result;
+  }
+
+  let refundToAllocate = origSum - targetTotal;
+  if (refundToAllocate <= 0.005) {
+    return result;
+  }
+
+  // 1. Debt reduction reduces CREDIT leg first (matching refundOrVoidSale invariant)
+  const creditAmt = result.get('CREDIT') ?? 0;
+  if (creditAmt > 0 && refundToAllocate > 0) {
+    const creditSub = Math.min(creditAmt, refundToAllocate);
+    result.set('CREDIT', creditAmt - creditSub);
+    refundToAllocate -= creditSub;
+  }
+
+  // 2. Apply explicit single-leg adjustments matching a tender leg on this sale
+  if (refundToAllocate > 0.005) {
+    for (const adj of adjustments || []) {
+      if (refundToAllocate <= 0.005) break;
+      const m = adj.paymentMethod;
+      if (!m || m === 'SPLIT' || m === 'CREDIT') continue;
+      const legBal = result.get(m) ?? 0;
+      if (legBal <= 0) continue;
+      const sub = Math.min(legBal, Math.max(0, adj.amount), refundToAllocate);
+      if (sub > 0) {
+        result.set(m, legBal - sub);
+        refundToAllocate -= sub;
+      }
+    }
+  }
+
+  // 3. Pro-rate any remaining refund (e.g., SPLIT or non-cash refunded in CASH)
+  //    across this sale's remaining positive checkout legs so sum(legs) === targetTotal
+  if (refundToAllocate > 0.005) {
+    const remainingSum = Array.from(result.values()).reduce((s, v) => s + v, 0);
+    if (remainingSum > 0) {
+      const scale = Math.max(0, (remainingSum - refundToAllocate) / remainingSum);
+      for (const [m, val] of result.entries()) {
+        result.set(m, val * scale);
+      }
+    }
+  }
+
+  return result;
+}
+
 export async function generateSalesAndProfitReport(
   startDate?: string | null,
   endDate?: string | null
@@ -202,34 +279,29 @@ export async function generateSalesAndProfitReport(
     cursor.setUTCDate(cursor.getUTCDate() + 1);
   }
 
-  // Aggregate payment breakdown from actual SalePayment legs net of partial refund methods
+  // Aggregate payment breakdown per sale so partial refunds never depend on sale order
+  // and paymentBreakdown always reconciles with summary.totalRevenue.
   const paymentMap = new Map<string, { count: number; amount: number }>();
   for (const sale of sales) {
-    if (sale.payments && sale.payments.length > 0) {
-      const seenMethods = new Set<string>();
-      for (const leg of sale.payments) {
-        const existing = paymentMap.get(leg.method) || { count: 0, amount: 0 };
-        if (!seenMethods.has(leg.method)) {
-          existing.count += 1;
-          seenMethods.add(leg.method);
-        }
-        existing.amount += toNumber(leg.amount);
-        paymentMap.set(leg.method, existing);
-      }
-      for (const adj of sale.adjustments || []) {
-        const adjAmt = toNumber(adj.amount);
-        if (adjAmt <= 0) continue;
-        const m = adj.paymentMethod || sale.paymentMethod;
-        const existing = paymentMap.get(m);
-        if (existing) {
-          existing.amount = Math.max(0, existing.amount - adjAmt);
-        }
-      }
-    } else {
-      const method = sale.paymentMethod;
+    const netLegs = computeNetSalePaymentLegs(
+      sale.paymentMethod,
+      toNumber(sale.totalAmount),
+      (sale.payments || []).map((leg) => ({
+        method: leg.method,
+        amount: toNumber(leg.amount),
+      })),
+      (sale.adjustments || []).map((adj) => ({
+        amount: toNumber(adj.amount),
+        paymentMethod: adj.paymentMethod,
+      }))
+    );
+
+    for (const [method, amount] of netLegs.entries()) {
       const existing = paymentMap.get(method) || { count: 0, amount: 0 };
-      existing.count += 1;
-      existing.amount += toNumber(sale.totalAmount);
+      if (amount > 0) {
+        existing.count += 1;
+        existing.amount += amount;
+      }
       paymentMap.set(method, existing);
     }
   }

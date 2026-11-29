@@ -187,7 +187,15 @@ export function printElementById(
   doc.write(html);
   doc.close();
 
+  let printed = false;
+  let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
   const triggerPrint = () => {
+    if (printed) return;
+    printed = true;
+    if (fallbackTimer) {
+      clearTimeout(fallbackTimer);
+      fallbackTimer = null;
+    }
     try {
       iframe.contentWindow?.focus();
       iframe.contentWindow?.print();
@@ -196,11 +204,13 @@ export function printElementById(
     }
   };
 
-  // Wait for any images (e.g., business logo) inside the iframe to load before printing
+  // Wait for any images (e.g., business logo) inside the iframe to load before printing,
+  // with a 2.5s timeout fallback so a hanging external URL never stalls the print dialog.
   const images = Array.from(doc.images || []);
   if (images.length === 0) {
     setTimeout(triggerPrint, 120);
   } else {
+    fallbackTimer = setTimeout(triggerPrint, 2500);
     let loaded = 0;
     const onImgDone = () => {
       loaded += 1;

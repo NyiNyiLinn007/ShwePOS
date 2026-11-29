@@ -85,12 +85,20 @@ export async function POST(request: NextRequest) {
 
     const normalizedBarcode = parsed.data.barcode?.trim() || null;
 
-    // Validate integer stock for non-fractional units
-    if (!isFractionalUnit(parsed.data.unit) && !Number.isInteger(parsed.data.stockQuantity)) {
-      return NextResponse.json(
-        { error: `Fractional stock quantity is not allowed for unit '${parsed.data.unit}'` },
-        { status: 400 }
-      );
+    // Validate integer stock, lowStockThreshold, and packaging conversionFactor for non-fractional base units
+    if (!isFractionalUnit(parsed.data.unit)) {
+      if (!Number.isInteger(parsed.data.stockQuantity)) {
+        return NextResponse.json(
+          { error: `Fractional stock quantity is not allowed for unit '${parsed.data.unit}'` },
+          { status: 400 }
+        );
+      }
+      if (!Number.isInteger(parsed.data.lowStockThreshold)) {
+        return NextResponse.json(
+          { error: `Fractional low-stock threshold is not allowed for unit '${parsed.data.unit}'` },
+          { status: 400 }
+        );
+      }
     }
 
     const cleanUnits = (parsed.data.productUnits ?? [])
@@ -102,6 +110,18 @@ export async function POST(request: NextRequest) {
         sellingPrice: u.sellingPrice,
         barcode: u.barcode?.trim() || null,
       }));
+
+    if (!isFractionalUnit(parsed.data.unit)) {
+      const fractionalUnit = cleanUnits.find((u) => !Number.isInteger(u.conversionFactor));
+      if (fractionalUnit) {
+        return NextResponse.json(
+          {
+            error: `Fractional conversion factor (${fractionalUnit.conversionFactor}) on unit '${fractionalUnit.unitName}' is not allowed for non-fractional base unit '${parsed.data.unit}'`,
+          },
+          { status: 400 }
+        );
+      }
+    }
 
     // Check duplicate unitName or barcode inside payload
     const unitNamesSeen = new Set<string>();

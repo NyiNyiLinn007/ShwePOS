@@ -1,11 +1,14 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/contexts/ToastContext';
+import { useSettingsStore } from '@/store/settingsStore';
 import { Package, FileSpreadsheet, Download, Upload } from '@/components/ui/Icons';
 
 export function DataMigrationSection() {
+  const router = useRouter();
   const { t } = useI18n();
   const { addToast } = useToast();
 
@@ -49,6 +52,18 @@ export function DataMigrationSection() {
       );
       setMigrationFile(null);
       if (migrationFileInput.current) migrationFileInput.current.value = '';
+      // Refresh client settings store & RSC caches so imported Settings/catalog take effect immediately
+      try {
+        const settingsRes = await fetch('/api/settings', { cache: 'no-store' });
+        if (settingsRes.ok) {
+          const freshSettings = await settingsRes.json();
+          useSettingsStore.getState().updateSettings(freshSettings);
+          useSettingsStore.getState().setLoaded();
+        }
+      } catch {
+        // non-blocking settings refresh
+      }
+      router.refresh();
     } catch {
       addToast(t('importNetworkError'), 'error');
     } finally {

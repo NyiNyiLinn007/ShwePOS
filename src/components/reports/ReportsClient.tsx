@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import {
   AreaChart,
@@ -55,6 +55,7 @@ type ReportTab = 'pnl' | 'inventory' | 'aging' | 'cashier';
 
 interface ReportSummary {
   totalRevenue: number;
+  totalTax?: number;
   totalProfit: number;
   totalCost: number;
   totalExpenses?: number;
@@ -256,6 +257,8 @@ function PieTooltip({
 export function ReportsClient() {
   const { language, t } = useI18n();
   const { addToast } = useToast();
+  const tRef = useRef(t);
+  tRef.current = t;
 
   const [activeTab, setActiveTab] = useState<ReportTab>('pnl');
   const [preset, setPreset] = useState<DatePreset>('month');
@@ -268,27 +271,31 @@ export function ReportsClient() {
   const [loading, setLoading] = useState(true);
   const [showPrintModal, setShowPrintModal] = useState(false);
 
+  // Derive selected range directly from preset/custom inputs so Cashier Performance never stalls on /api/reports
+  const selectedRange = useMemo<{ start: string; end: string } | null>(() => {
+    if (preset === 'custom') {
+      return customStart && customEnd ? { start: customStart, end: customEnd } : null;
+    }
+    return getDateRange(preset);
+  }, [preset, customStart, customEnd]);
+
+  useEffect(() => {
+    if (selectedRange) {
+      setActiveRange(selectedRange);
+    }
+  }, [selectedRange]);
+
   const fetchReports = useCallback(async () => {
+    if (!selectedRange) {
+      setLoading(false);
+      return;
+    }
+    const { start, end } = selectedRange;
     setLoading(true);
     try {
-      let start: string;
-      let end: string;
-
-      if (preset === 'custom' && customStart && customEnd) {
-        start = customStart;
-        end = customEnd;
-      } else if (preset !== 'custom') {
-        const range = getDateRange(preset);
-        start = range.start;
-        end = range.end;
-      } else {
-        setLoading(false);
-        return;
-      }
-
       const res = await fetch(`/api/reports?startDate=${start}&endDate=${end}`);
       if (!res.ok) {
-        let message = t('Failed to load reports', 'အစီရင်ခံစာများ ဖတ်မရပါ');
+        let message = tRef.current('Failed to load reports', 'အစီရင်ခံစာများ ဖတ်မရပါ');
         try {
           const errJson = await res.json();
           if (errJson?.error) message = errJson.error;
@@ -300,29 +307,31 @@ export function ReportsClient() {
       }
       const json = await res.json();
       setData(json);
-      setActiveRange({ start, end });
     } catch (err) {
       console.error('Failed to fetch reports:', err);
-      addToast(t('Failed to load reports', 'အစီရင်ခံစာများ ဖတ်မရပါ'), 'error');
+      addToast(tRef.current('Failed to load reports', 'အစီရင်ခံစာများ ဖတ်မရပါ'), 'error');
     } finally {
       setLoading(false);
     }
-  }, [preset, customStart, customEnd, addToast, t]);
+  }, [selectedRange, addToast]);
 
   useEffect(() => {
-    fetchReports();
-  }, [fetchReports]);
+    if (activeTab === 'pnl') {
+      void fetchReports();
+    }
+  }, [activeTab, fetchReports]);
 
-  // Auto-refresh when tab regains focus
+  // Auto-refresh P&L only when on the P&L tab and the window regains focus
   useEffect(() => {
+    if (activeTab !== 'pnl') return;
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        fetchReports();
+        void fetchReports();
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
     return () => document.removeEventListener('visibilitychange', handleVisibility);
-  }, [fetchReports]);
+  }, [activeTab, fetchReports]);
 
   const presetButtons: Array<{ key: DatePreset; en: string; mm: string }> = [
     { key: 'today', en: 'Today', mm: 'ယနေ့' },
@@ -513,6 +522,11 @@ export function ReportsClient() {
                 <div className="stat-content">
                   <div className="stat-label">{t('Total Revenue', 'စုစုပေါင်းဝင်ငွေ')}</div>
                   <div className="stat-value">{formatCurrency(data.summary.totalRevenue)}</div>
+                  {(data.summary.totalTax ?? 0) > 0 && (
+                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 2 }}>
+                      {t('Incl. Tax', 'အခွန်ပါဝင်')}: {formatCurrency(data.summary.totalTax ?? 0)}
+                    </div>
+                  )}
                 </div>
               </div>
               <div className="stat-card">

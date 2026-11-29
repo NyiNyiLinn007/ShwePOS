@@ -7,7 +7,8 @@ import { QuotationsClient } from '@/components/quotations/QuotationsClient';
 export const dynamic = 'force-dynamic';
 
 export default async function QuotationsPage() {
-  await requirePageAuth();
+  const session = await requirePageAuth();
+  const canViewCost = session.user.role === 'ADMIN' || session.user.role === 'MANAGER';
 
   const [quotations, customers, products, settings] = await Promise.all([
     listQuotations(),
@@ -49,7 +50,7 @@ export default async function QuotationsPage() {
     unit: p.unit,
     categoryId: p.categoryId,
     imageUrl: p.imageUrl,
-    costPrice: toNumber(p.costPrice),
+    ...(canViewCost ? { costPrice: toNumber(p.costPrice) } : {}),
     sellingPrice: toNumber(p.sellingPrice),
     stockQuantity: toNumber(p.stockQuantity),
     productUnits: p.productUnits.map((u) => ({

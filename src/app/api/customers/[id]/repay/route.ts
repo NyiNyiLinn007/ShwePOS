@@ -34,6 +34,9 @@ export async function POST(
     }
 
     const result = await prisma.$transaction(async (tx) => {
+      // Lock Customer row FOR UPDATE BEFORE reading creditBalance so previousBalance & receipt are exact
+      await tx.$executeRaw`SELECT 1 FROM "Customer" WHERE "id" = ${id} FOR UPDATE`;
+
       const customer = await tx.customer.findUnique({
         where: { id },
         select: { id: true, name: true, creditBalance: true },
@@ -69,23 +72,30 @@ export async function POST(
       // Only record cash PAID_IN into the acting user's OWN open register (never hijack another cashier's drawer)
       let activeShiftId: string | null = null;
       if (method === 'CASH') {
-        const openShift = await tx.shift.findFirst({
+        const candidateShift = await tx.shift.findFirst({
           where: { userId: user.id, status: 'OPEN' },
           select: { id: true },
           orderBy: { openedAt: 'desc' },
         });
 
-        if (openShift) {
-          activeShiftId = openShift.id;
-          await tx.cashDrawerMovement.create({
-            data: {
-              shiftId: openShift.id,
-              userId: user.id,
-              type: 'PAID_IN',
-              amount,
-              reason: `Credit repayment from ${customer.name}${notes ? `: ${notes}` : ''}`,
-            },
+        if (candidateShift) {
+          await tx.$executeRaw`SELECT 1 FROM "Shift" WHERE "id" = ${candidateShift.id} FOR UPDATE`;
+          const lockedShift = await tx.shift.findUnique({
+            where: { id: candidateShift.id },
+            select: { id: true, status: true },
           });
+          if (lockedShift && lockedShift.status === 'OPEN') {
+            activeShiftId = lockedShift.id;
+            await tx.cashDrawerMovement.create({
+              data: {
+                shiftId: lockedShift.id,
+                userId: user.id,
+                type: 'PAID_IN',
+                amount,
+                reason: `Credit repayment from ${customer.name}${notes ? `: ${notes}` : ''}`,
+              },
+            });
+          }
         }
       }
 

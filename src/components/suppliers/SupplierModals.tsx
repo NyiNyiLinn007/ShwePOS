@@ -172,11 +172,13 @@ interface SupplierRepayModalProps {
   method: 'CASH' | 'BANK_TRANSFER' | 'MOBILE_BANKING';
   reference: string;
   notes: string;
+  useCashDrawer: boolean;
   submitting: boolean;
   onChangeAmount: (v: string) => void;
   onChangeMethod: (v: 'CASH' | 'BANK_TRANSFER' | 'MOBILE_BANKING') => void;
   onChangeReference: (v: string) => void;
   onChangeNotes: (v: string) => void;
+  onChangeUseCashDrawer: (v: boolean) => void;
   onSubmit: () => void;
   onClose: () => void;
 }
@@ -187,11 +189,13 @@ export function SupplierRepayModal({
   method,
   reference,
   notes,
+  useCashDrawer,
   submitting,
   onChangeAmount,
   onChangeMethod,
   onChangeReference,
   onChangeNotes,
+  onChangeUseCashDrawer,
   onSubmit,
   onClose,
 }: SupplierRepayModalProps) {
@@ -253,6 +257,34 @@ export function SupplierRepayModal({
               <option value="MOBILE_BANKING">{t('Mobile Banking', 'မိုဘိုင်းဘဏ်')}</option>
             </select>
           </div>
+
+          {method === 'CASH' && (
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 'var(--text-sm)',
+                cursor: 'pointer',
+                padding: 'var(--space-sm) var(--space-md)',
+                borderRadius: 'var(--radius-md)',
+                background: 'var(--bg-secondary)',
+                border: '1px solid var(--border-color)',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={useCashDrawer}
+                onChange={(e) => onChangeUseCashDrawer(e.target.checked)}
+              />
+              <span>
+                {t(
+                  'Deduct from my open POS Cash Drawer (Paid-Out)',
+                  'ဖွင့်ထားသော POS ငွေသေတ္တာ (Cash Drawer) မှ နှုတ်ယူပေးချေမည်'
+                )}
+              </span>
+            </label>
+          )}
 
           {method !== 'CASH' && (
             <div className="input-group">

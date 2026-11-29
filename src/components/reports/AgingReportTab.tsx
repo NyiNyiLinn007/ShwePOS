@@ -45,7 +45,18 @@ export function AgingReportTab() {
     setLoading(true);
     try {
       const res = await fetch('/api/reports/aging');
-      if (res.ok) setData(await res.json());
+      if (!res.ok) {
+        let msg = tRef.current('Failed to load aging report', 'အကြွေးသက်တမ်းစစ်တမ်း ဖတ်မရပါ');
+        try {
+          const errJson = await res.json();
+          if (errJson?.error) msg = String(errJson.error);
+        } catch {
+          // keep fallback
+        }
+        addToast(msg, 'error');
+        return;
+      }
+      setData(await res.json());
     } catch {
       addToast(tRef.current('Failed to load aging report', 'အကြွေးသက်တမ်းစစ်တမ်း ဖတ်မရပါ'), 'error');
     } finally {

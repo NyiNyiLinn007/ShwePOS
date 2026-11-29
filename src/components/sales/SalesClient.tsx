@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/contexts/ToastContext';
@@ -41,13 +42,17 @@ interface SalesClientProps {
 }
 
 export function SalesClient({ initialSales }: SalesClientProps) {
+  const router = useRouter();
   const { addToast } = useToast();
   const { language, t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
 
+  const [baseSales, setBaseSales] = useState<SaleRecord[]>(initialSales);
   const [sales, setSales] = useState<SaleRecord[]>(initialSales);
   const [loadingRemote, setLoadingRemote] = useState(false);
   useEffect(() => {
-    setSales(initialSales);
+    setBaseSales(initialSales);
   }, [initialSales]);
 
   const [currentPage, setCurrentPage] = useState(1);
@@ -64,7 +69,7 @@ export function SalesClient({ initialSales }: SalesClientProps) {
   useEffect(() => {
     const hasFilter = Boolean(dateFrom || dateTo || paymentFilter || statusFilter);
     if (!hasFilter) {
-      setSales(initialSales);
+      setSales(baseSales);
       setLoadingRemote(false);
       return;
     }
@@ -87,7 +92,10 @@ export function SalesClient({ initialSales }: SalesClientProps) {
       })
       .catch((err) => {
         if (err?.name !== 'AbortError') {
-          addToast(t('Failed to fetch filtered sales', 'အရောင်းမှတ်တမ်း စစ်ထုတ်မရပါ'), 'error');
+          addToast(
+            tRef.current('Failed to fetch filtered sales', 'အရောင်းမှတ်တမ်း စစ်ထုတ်မရပါ'),
+            'error'
+          );
         }
       })
       .finally(() => {
@@ -97,7 +105,7 @@ export function SalesClient({ initialSales }: SalesClientProps) {
       });
 
     return () => controller.abort();
-  }, [dateFrom, dateTo, paymentFilter, statusFilter, initialSales, addToast, t]);
+  }, [dateFrom, dateTo, paymentFilter, statusFilter, baseSales, addToast]);
 
   const filteredSales = useMemo(() => {
     let result = sales;
@@ -545,9 +553,11 @@ export function SalesClient({ initialSales }: SalesClientProps) {
         actionType={voidAction}
         onClose={() => setVoidTarget(null)}
         onSuccess={(updatedSale) => {
+          setBaseSales((prev) => prev.map((s) => (s.id === updatedSale.id ? updatedSale : s)));
           setSales((prev) => prev.map((s) => (s.id === updatedSale.id ? updatedSale : s)));
           setVoidTarget(null);
           setSelectedSale(null);
+          router.refresh();
         }}
       />
 

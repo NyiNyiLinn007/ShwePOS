@@ -23,12 +23,19 @@ function getMyanmarDaysAgoStart(daysAgo: number): Date {
   return parseMyanmarDateBoundary(key, false) ?? new Date(Date.now() - daysAgo * 86400_000);
 }
 
+function getMyanmarDaysAheadEnd(daysAhead: number): Date {
+  const { year, month, day } = getMyanmarDateParts();
+  const target = new Date(Date.UTC(year, month, day + daysAhead));
+  const key = `${target.getUTCFullYear()}-${String(target.getUTCMonth() + 1).padStart(2, '0')}-${String(target.getUTCDate()).padStart(2, '0')}`;
+  return parseMyanmarDateBoundary(key, true) ?? new Date(Date.now() + daysAhead * 86400_000);
+}
+
 export default async function DashboardPage() {
   const session = await requirePageAuth();
   const isCashier = session.user.role === 'CASHIER';
   const saleScope = isCashier ? { userId: session.user.id } : {};
   const { start: todayStart, end: todayEnd } = getTodayRange();
-  const thirtyDaysFromNow = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+  const thirtyDaysFromNow = getMyanmarDaysAheadEnd(30);
   const thirtyDaysAgo = getMyanmarDaysAgoStart(30);
   const sevenDaysAgo = getMyanmarDaysAgoStart(6);
 
@@ -97,23 +104,56 @@ export default async function DashboardPage() {
         totalRevenue: number;
       }>
     >`
-      SELECT si."productId",
-             COALESCE(p."name", 'Unknown Product') AS "productName",
-             ROUND(SUM(GREATEST(0, si."quantity" - si."refundedQuantity") * COALESCE(NULLIF(si."unitFactor", 0), 1))::numeric, 3)::float8 AS "totalQuantity",
-             ROUND(SUM(
-               CASE
-                 WHEN si."quantity" > 0 THEN si."total" * (GREATEST(0, si."quantity" - si."refundedQuantity") / si."quantity")
-                 ELSE 0
-               END
-             )::numeric, 0)::float8 AS "totalRevenue"
-      FROM "SaleItem" si
-      INNER JOIN "Sale" s ON s."id" = si."saleId"
-      LEFT JOIN "Product" p ON p."id" = si."productId"
-      WHERE s."status" IN ('COMPLETED', 'PARTIALLY_REFUNDED')
-        AND s."createdAt" >= ${thirtyDaysAgo}
-        AND GREATEST(0, si."quantity" - si."refundedQuantity") > 0
-        ${isCashier ? Prisma.sql`AND s."userId" = ${session.user.id}` : Prisma.empty}
-      GROUP BY si."productId", p."name"
+      WITH line_net AS (
+        SELECT
+          si."saleId",
+          si."productId",
+          GREATEST(0, si."quantity" - si."refundedQuantity") * COALESCE(NULLIF(si."unitFactor", 0), 1) AS net_qty,
+          CASE
+            WHEN si."quantity" > 0 THEN si."total" * (GREATEST(0, si."quantity" - si."refundedQuantity") / si."quantity")
+            ELSE 0
+          END AS item_net_total
+        FROM "SaleItem" si
+        INNER JOIN "Sale" s ON s."id" = si."saleId"
+        WHERE s."status" IN ('COMPLETED', 'PARTIALLY_REFUNDED')
+          AND s."createdAt" >= ${thirtyDaysAgo}
+          AND GREATEST(0, si."quantity" - si."refundedQuantity") > 0
+          ${isCashier ? Prisma.sql`AND s."userId" = ${session.user.id}` : Prisma.empty}
+      ),
+      sale_totals AS (
+        SELECT
+          ln."saleId",
+          SUM(ln.item_net_total) AS sum_item_net,
+          CASE
+            WHEN s."taxAmount" > 0 AND s."totalAmount" > 0 THEN
+              GREATEST(
+                0,
+                s."totalAmount" - (
+                  s."taxAmount" * (
+                    s."totalAmount" / GREATEST(s."totalAmount", s."subtotal" - s."discountAmount" + s."taxAmount")
+                  )
+                )
+              )
+            ELSE GREATEST(0, s."totalAmount")
+          END AS sale_net_ex_tax
+        FROM line_net ln
+        INNER JOIN "Sale" s ON s."id" = ln."saleId"
+        GROUP BY ln."saleId", s."totalAmount", s."taxAmount", s."subtotal", s."discountAmount"
+      )
+      SELECT
+        ln."productId",
+        COALESCE(p."name", 'Unknown Product') AS "productName",
+        ROUND(SUM(ln.net_qty)::numeric, 3)::float8 AS "totalQuantity",
+        ROUND(SUM(
+          CASE
+            WHEN st.sum_item_net > 0 THEN ln.item_net_total * (st.sale_net_ex_tax / st.sum_item_net)
+            ELSE 0
+          END
+        )::numeric, 0)::float8 AS "totalRevenue"
+      FROM line_net ln
+      INNER JOIN sale_totals st ON st."saleId" = ln."saleId"
+      LEFT JOIN "Product" p ON p."id" = ln."productId"
+      GROUP BY ln."productId", p."name"
       ORDER BY "totalRevenue" DESC
       LIMIT 5
     `,

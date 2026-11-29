@@ -2,7 +2,12 @@ import prisma from '@/lib/prisma';
 import { ApiError, type AuthUser } from '@/lib/apiAuth';
 import { serializePrismaData } from '@/lib/number';
 import { calculateLineAmounts, calculateOrderTotals } from '@/lib/saleCalculator';
-import { getMyanmarDateCompact, parseMyanmarDateBoundary, roundQuantity } from '@/lib/utils';
+import {
+  getMyanmarDateCompact,
+  isFractionalUnit,
+  parseMyanmarDateBoundary,
+  roundQuantity,
+} from '@/lib/utils';
 import type { CreateQuotationInput, UpdateQuotationInput } from '@/lib/validations';
 import type { QuotationDTO, QuotationStatus } from '@/types';
 import { logAudit } from '@/services/auditService';
@@ -72,9 +77,28 @@ export async function createQuotation(input: CreateQuotationInput, user: AuthUse
         customerPhone = cust.phone;
       }
 
+      // Verify all referenced products exist & are active and enforce integer quantities on non-fractional units
+      const uniqueProductIds = [...new Set(input.items.map((i) => i.productId))];
+      const dbProducts = await tx.product.findMany({
+        where: { id: { in: uniqueProductIds } },
+        select: { id: true, name: true, unit: true, isActive: true },
+      });
+      const productMap = new Map(dbProducts.map((p) => [p.id, p]));
+
       let subtotal = 0;
       const preparedItems = input.items.map((item) => {
+        const product = productMap.get(item.productId);
+        if (!product || !product.isActive) {
+          throw new ApiError(`Product not found or inactive: ${item.productId}`, 400);
+        }
         const qty = roundQuantity(item.quantity);
+        const activeUnitLabel = item.unitName?.trim() || product.unit;
+        if (!isFractionalUnit(activeUnitLabel) && !Number.isInteger(qty)) {
+          throw new ApiError(
+            `Fractional quantity (${qty}) is not allowed for unit '${activeUnitLabel}' on ${product.name}`,
+            400
+          );
+        }
         const { gross, discount, total } = calculateLineAmounts(
           item.unitPrice,
           qty,

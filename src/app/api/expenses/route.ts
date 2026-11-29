@@ -93,12 +93,23 @@ export async function POST(request: NextRequest) {
     const expense = await prisma.$transaction(async (tx) => {
       let openShiftId: string | null = null;
       if (useCashDrawer) {
-        const openShift = await tx.shift.findFirst({
+        const candidateShift = await tx.shift.findFirst({
           where: { userId: user.id, status: 'OPEN' },
-          include: { cashDrawerMovements: { select: { type: true, amount: true } } },
+          select: { id: true },
           orderBy: { openedAt: 'desc' },
         });
-        if (!openShift) {
+        if (!candidateShift) {
+          throw new ApiError(
+            'You must have an open shift to pay an expense from the cash drawer',
+            409
+          );
+        }
+        await tx.$executeRaw`SELECT 1 FROM "Shift" WHERE "id" = ${candidateShift.id} FOR UPDATE`;
+        const openShift = await tx.shift.findUnique({
+          where: { id: candidateShift.id },
+          include: { cashDrawerMovements: { select: { type: true, amount: true } } },
+        });
+        if (!openShift || openShift.status !== 'OPEN') {
           throw new ApiError(
             'You must have an open shift to pay an expense from the cash drawer',
             409

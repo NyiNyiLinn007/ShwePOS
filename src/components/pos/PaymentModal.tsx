@@ -25,6 +25,7 @@ import { ImageLightboxModal } from '@/components/ui/ImageLightboxModal';
 interface PaymentModalProps {
   onClose: () => void;
   onSuccess: (saleData: SaleResponse) => void;
+  onProcessingChange?: (processing: boolean) => void;
   taxRate: number;
   activePromotions?: EvaluablePromotion[];
   hasOpenShift?: boolean | null;
@@ -49,6 +50,7 @@ export interface SaleResponse {
   isOfflineQueued?: boolean;
   items: Array<{
     id: string;
+    productId?: string;
     quantity: number;
     unitName?: string | null;
     unitFactor?: number;
@@ -124,6 +126,7 @@ const PAYMENT_METHODS: Array<{
 export default function PaymentModal({
   onClose,
   onSuccess,
+  onProcessingChange,
   taxRate,
   activePromotions = [],
   hasOpenShift,
@@ -166,6 +169,12 @@ export default function PaymentModal({
     { method: 'MOBILE_BANKING', amountStr: '', reference: '' },
   ]);
   const [isProcessing, setIsProcessing] = useState(false);
+  useEffect(() => {
+    onProcessingChange?.(isProcessing);
+    return () => {
+      onProcessingChange?.(false);
+    };
+  }, [isProcessing, onProcessingChange]);
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
 
@@ -492,7 +501,7 @@ export default function PaymentModal({
       payments:
         paymentMethod === 'SPLIT'
           ? splitLegs
-              .filter((l) => (parseFloat(l.amountStr) || 0) > 0)
+              .filter((l) => Math.round(parseFloat(l.amountStr) || 0) > 0)
               .map((l) => ({
                 method: l.method,
                 amount: Math.round(parseFloat(l.amountStr) || 0),
@@ -531,6 +540,7 @@ export default function PaymentModal({
         const nowIso = new Date().toISOString();
         const offlineItems = items.map((i, idx) => ({
           id: `offline-item-${idx}`,
+          productId: i.productId,
           quantity: i.quantity,
           unitName: i.unit,
           unitFactor: i.unitFactor ?? 1,
@@ -545,9 +555,13 @@ export default function PaymentModal({
           },
         }));
 
-        // Lock unitPrice on every queued item so catalog price changes before reconnect do not cause 400 mismatch
+        // Lock unitPrice and promotion discount on every queued offline sale so catalog or promo
+        // expiry before reconnect never drifts the agreed total or cash drawer balance.
         const offlineLockedPayload = {
           ...payload,
+          cartDiscount: cartDiscountAmount + promoDiscountAmount,
+          promotionCode: null,
+          skipAutoPromotions: true,
           items: items.map((item) => ({
             productId: item.productId,
             quantity: item.quantity,
@@ -623,7 +637,12 @@ export default function PaymentModal({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div
+      className="modal-backdrop"
+      onClick={() => {
+        if (!isProcessing) onClose();
+      }}
+    >
       <div
         className="modal modal-lg"
         role="dialog"
@@ -640,7 +659,10 @@ export default function PaymentModal({
           </span>
           <button
             className="btn btn-ghost btn-icon"
-            onClick={onClose}
+            onClick={() => {
+              if (!isProcessing) onClose();
+            }}
+            disabled={isProcessing}
             type="button"
             aria-label={t('close')}
           >

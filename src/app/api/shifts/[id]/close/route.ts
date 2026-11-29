@@ -30,6 +30,9 @@ export async function POST(
     }
 
     const closed = await prisma.$transaction(async (tx) => {
+      // Serialize shift closing against concurrent cash drawer movements / sales / expenses
+      await tx.$executeRaw`SELECT 1 FROM "Shift" WHERE "id" = ${id} FOR UPDATE`;
+
       const current = await tx.shift.findUnique({
         where: { id },
         include: { cashDrawerMovements: { select: { type: true, amount: true } } },

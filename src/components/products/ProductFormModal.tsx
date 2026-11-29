@@ -85,6 +85,7 @@ export function generateRandomSKU(): string {
 interface ProductFormModalProps {
   isOpen: boolean;
   isEditing: boolean;
+  canDeactivate?: boolean;
   formData: ProductFormInput;
   formErrors: Record<string, string>;
   categories: ProductCategoryOption[];
@@ -100,6 +101,7 @@ interface ProductFormModalProps {
 export function ProductFormModal({
   isOpen,
   isEditing,
+  canDeactivate = true,
   formData,
   formErrors,
   categories,
@@ -477,7 +479,7 @@ export function ProductFormModal({
                       ...formData.productUnits,
                       {
                         unitName: 'box',
-                        nameMm: 'ဖာ',
+                        nameMm: '',
                         conversionFactor: '12',
                         sellingPrice: String(
                           Math.round((Number(formData.sellingPrice) || 0) * 12)
@@ -506,7 +508,7 @@ export function ProductFormModal({
                       key={idx}
                       style={{
                         display: 'grid',
-                        gridTemplateColumns: '1fr 90px 110px 1fr auto',
+                        gridTemplateColumns: '1fr 1fr 82px 104px 1fr auto',
                         gap: 6,
                         alignItems: 'center',
                       }}
@@ -519,6 +521,18 @@ export function ProductFormModal({
                         onChange={(e) => {
                           const next = [...formData.productUnits];
                           next[idx] = { ...row, unitName: e.target.value };
+                          onChange('productUnits', next);
+                        }}
+                        style={{ fontSize: 12 }}
+                      />
+                      <input
+                        type="text"
+                        className="input"
+                        placeholder={t('MM label (opt.)', 'မြန်မာအမည်')}
+                        value={row.nameMm}
+                        onChange={(e) => {
+                          const next = [...formData.productUnits];
+                          next[idx] = { ...row, nameMm: e.target.value };
                           onChange('productUnits', next);
                         }}
                         style={{ fontSize: 12 }}
@@ -596,6 +610,7 @@ export function ProductFormModal({
                 <input
                   type="checkbox"
                   checked={formData.isActive}
+                  disabled={isEditing && !canDeactivate && formData.isActive}
                   onChange={(e) => onChange('isActive', e.target.checked)}
                   style={{
                     width: 18,
@@ -604,6 +619,11 @@ export function ProductFormModal({
                   }}
                 />
                 {t('Active Product', 'အသုံးပြုနေသောကုန်ပစ္စည်း')}
+                {isEditing && !canDeactivate && formData.isActive && (
+                  <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
+                    ({t('Admin only to deactivate', 'Admin သာ ရပ်ဆိုင်းနိုင်ပါသည်')})
+                  </span>
+                )}
               </label>
             </div>
 

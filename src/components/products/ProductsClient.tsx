@@ -728,6 +728,7 @@ export function ProductsClient({ initialProducts, categories, userRole = 'ADMIN'
       <ProductFormModal
         isOpen={showModal}
         isEditing={!!editingProduct}
+        canDeactivate={isAdmin}
         formData={formData}
         formErrors={formErrors}
         categories={categories}

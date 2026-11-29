@@ -19,20 +19,21 @@ export async function consumeRateLimit(
   key: string,
   { limit, windowMs }: RateLimitOptions
 ): Promise<{ allowed: boolean; retryAfterSeconds: number }> {
-  const resetAt = new Date(Date.now() + windowMs);
+  const now = new Date();
+  const resetAt = new Date(now.getTime() + windowMs);
   const rows = await prisma.$queryRaw<Array<{ count: number; resetAt: Date }>>`
     INSERT INTO "RateLimitBucket" ("key", "count", "resetAt", "createdAt", "updatedAt")
-    VALUES (${key}, 1, ${resetAt}, NOW(), NOW())
+    VALUES (${key}, 1, ${resetAt}, ${now}, ${now})
     ON CONFLICT ("key") DO UPDATE SET
       "count" = CASE
-        WHEN "RateLimitBucket"."resetAt" <= NOW() THEN 1
+        WHEN "RateLimitBucket"."resetAt" <= ${now} THEN 1
         ELSE "RateLimitBucket"."count" + 1
       END,
       "resetAt" = CASE
-        WHEN "RateLimitBucket"."resetAt" <= NOW() THEN ${resetAt}
+        WHEN "RateLimitBucket"."resetAt" <= ${now} THEN ${resetAt}
         ELSE "RateLimitBucket"."resetAt"
       END,
-      "updatedAt" = NOW()
+      "updatedAt" = ${now}
     RETURNING "count", "resetAt"
   `;
 

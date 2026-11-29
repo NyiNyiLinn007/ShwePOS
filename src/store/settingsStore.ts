@@ -90,8 +90,6 @@ export const useSettingsStore = create<SettingsState>()(
         loyaltyRedeemRate: state.loyaltyRedeemRate,
         mobileBankingQrUrl: state.mobileBankingQrUrl,
         mobileBankingName: state.mobileBankingName,
-        loaded: state.loaded,
-        lastSyncedAt: state.lastSyncedAt,
       }),
     }
   )

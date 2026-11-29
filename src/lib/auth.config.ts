@@ -67,6 +67,12 @@ export const authConfig: NextAuthConfig = {
         return true;
       }
 
+      // Return JSON 401 for unauthenticated /api/* requests instead of 302 -> /login HTML
+      // so fetch() callers (especially Offline POS queue sync) never mistake /login HTML for 200 OK.
+      if (!isLoggedIn && request.nextUrl.pathname.startsWith('/api/')) {
+        return Response.json({ error: 'Authentication required' }, { status: 401 });
+      }
+
       return isLoggedIn;
     },
   },

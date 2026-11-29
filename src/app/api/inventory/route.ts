@@ -32,11 +32,23 @@ export async function GET(request: NextRequest) {
       where.createdAt = {};
       if (startDate) {
         const start = parseMyanmarDateBoundary(startDate, false);
-        if (start) (where.createdAt as Record<string, unknown>).gte = start;
+        if (!start) {
+          return NextResponse.json(
+            { error: 'Invalid startDate parameter (expected YYYY-MM-DD)' },
+            { status: 400 }
+          );
+        }
+        (where.createdAt as Record<string, unknown>).gte = start;
       }
       if (endDate) {
         const end = parseMyanmarDateBoundary(endDate, true);
-        if (end) (where.createdAt as Record<string, unknown>).lte = end;
+        if (!end) {
+          return NextResponse.json(
+            { error: 'Invalid endDate parameter (expected YYYY-MM-DD)' },
+            { status: 400 }
+          );
+        }
+        (where.createdAt as Record<string, unknown>).lte = end;
       }
     }
 
@@ -87,6 +99,11 @@ export async function POST(request: NextRequest) {
     }
 
     const movement = await prisma.$transaction(async (tx) => {
+      if (type === 'ADJUSTMENT') {
+        // Lock Product row FOR UPDATE before reading previousStock and writing absolute adjustment
+        await tx.$executeRaw`SELECT 1 FROM "Product" WHERE "id" = ${productId} FOR UPDATE`;
+      }
+
       const product = await tx.product.findUnique({
         where: { id: productId },
       });

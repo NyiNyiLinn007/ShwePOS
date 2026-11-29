@@ -10,7 +10,7 @@ interface RouteParams {
 export async function PUT(request: NextRequest, { params }: RouteParams) {
   try {
     await validateCsrf(request);
-    await requireRole('MANAGER', 'ADMIN');
+    const user = await requireRole('MANAGER', 'ADMIN');
     const { id } = await params;
 
     const parsed = updateSupplierSchema.safeParse(await request.json());
@@ -21,7 +21,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       );
     }
 
-    const updated = await updateSupplier(id, parsed.data);
+    const updated = await updateSupplier(id, parsed.data, user);
     return NextResponse.json(updated);
   } catch (error) {
     return handleApiError(error, 'Failed to update supplier');

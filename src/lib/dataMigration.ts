@@ -32,6 +32,8 @@ import {
   workbookBuffer,
   type MigrationWorkbook,
 } from '@/lib/dataMigrationWorkbook';
+import { calculateLineAmounts } from '@/lib/saleCalculator';
+import { isSafeImageUrl } from '@/lib/validations';
 
 export {
   DATA_MIGRATION_SHEETS,
@@ -116,9 +118,29 @@ function isBlank(value: unknown): boolean {
 
 function stringValue(value: unknown): string | null {
   if (isBlank(value)) return null;
-  const text = String(value).trim();
-  // Remove only the leading apostrophe protection marker we add on export.
-  return /^'[=+\-@]/.test(text) ? text.slice(1) : text;
+  const raw = String(value);
+  // Remove only the leading apostrophe protection marker added on export (including whitespace/tab/CR).
+  const unescaped = /^'(?:[\s]*[=+\-@]|[\t\r])/.test(raw) ? raw.slice(1) : raw;
+  const trimmed = unescaped.trim();
+  return trimmed ? trimmed : null;
+}
+
+function assertSafeMediaUrl(
+  url: string | null,
+  field: string,
+  sheet: string,
+  rowNumber: number
+): string | null {
+  if (!url || url === MEDIA_OMITTED_MARKER) return url;
+  if (!isSafeImageUrl(url)) {
+    migrationError(
+      field,
+      'must be an http(s) URL, relative path, or safe PNG/JPEG/WebP/GIF data URL',
+      sheet,
+      rowNumber
+    );
+  }
+  return url;
 }
 
 function requiredString(
@@ -756,6 +778,7 @@ async function importUsers(
       existing.isActive !== isActive ||
       existing.password !== hashedPassword;
 
+    const parsedCreatedAt = dateValue(row, 'createdAt', 'Users', rowNumber);
     const data = {
       name,
       email,
@@ -764,7 +787,7 @@ async function importUsers(
       phone: boundedString(row, 'phone', 'Users', rowNumber, 20),
       isActive,
       ...(authChanged ? { lastLoginAt: null } : {}),
-      createdAt: dateValue(row, 'createdAt', 'Users', rowNumber) ?? new Date(),
+      ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
       updatedAt: dateValue(row, 'updatedAt', 'Users', rowNumber) ?? new Date(),
     };
     const user = existing
@@ -772,7 +795,9 @@ async function importUsers(
           where: { id: existing.id },
           data: authChanged ? { ...data, sessionVersion: { increment: 1 } } : data,
         })
-      : await tx.user.create({ data: id ? { id, ...data } : data });
+      : await tx.user.create({
+          data: { ...(id ? { id } : {}), ...data, createdAt: parsedCreatedAt ?? new Date() },
+        });
     track(maps.usersById, id, user.id);
     maps.usersByEmail.set(email, user.id);
   }
@@ -802,17 +827,20 @@ async function importCategories(
     const existing =
       (id ? await tx.category.findUnique({ where: { id }, select: { id: true } }) : null) ??
       (await tx.category.findUnique({ where: { slug }, select: { id: true } }));
+    const parsedCreatedAt = dateValue(row, 'createdAt', 'Categories', rowNumber);
     const data = {
       name,
       nameMm: boundedString(row, 'nameMm', 'Categories', rowNumber, 100),
       description: boundedString(row, 'description', 'Categories', rowNumber, 500),
       slug,
       isActive: booleanValue(row, 'isActive', 'Categories', rowNumber, true),
-      createdAt: dateValue(row, 'createdAt', 'Categories', rowNumber) ?? new Date(),
+      ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
     };
     const category = existing
       ? await tx.category.update({ where: { id: existing.id }, data })
-      : await tx.category.create({ data: id ? { id, ...data } : data });
+      : await tx.category.create({
+          data: { ...(id ? { id } : {}), ...data, createdAt: parsedCreatedAt ?? new Date() },
+        });
     track(maps.categoriesById, id, category.id);
     maps.categoriesBySlug.set(slug, category.id);
     maps.categoriesByName.set(name, category.id);
@@ -835,9 +863,15 @@ async function importProducts(
     const existing =
       (id ? await tx.product.findUnique({ where: { id }, select: { id: true, imageUrl: true } }) : null) ??
       (await tx.product.findUnique({ where: { sku }, select: { id: true, imageUrl: true } }));
-    const rawImageUrl = boundedString(row, 'imageUrl', 'Products', rowNumber, 500_000);
+    const rawImageUrl = assertSafeMediaUrl(
+      boundedString(row, 'imageUrl', 'Products', rowNumber, 500_000),
+      'imageUrl',
+      'Products',
+      rowNumber
+    );
     const resolvedImageUrl =
       rawImageUrl === MEDIA_OMITTED_MARKER ? existing?.imageUrl ?? null : rawImageUrl;
+    const parsedCreatedAt = dateValue(row, 'createdAt', 'Products', rowNumber);
     const data = {
       name,
       nameMm: boundedString(row, 'nameMm', 'Products', rowNumber, 200),
@@ -853,12 +887,14 @@ async function importProducts(
       expiryDate: dateValue(row, 'expiryDate', 'Products', rowNumber),
       imageUrl: resolvedImageUrl,
       isActive: booleanValue(row, 'isActive', 'Products', rowNumber, true),
-      createdAt: dateValue(row, 'createdAt', 'Products', rowNumber) ?? new Date(),
+      ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
       updatedAt: dateValue(row, 'updatedAt', 'Products', rowNumber) ?? new Date(),
     };
     const product = existing
       ? await tx.product.update({ where: { id: existing.id }, data })
-      : await tx.product.create({ data: id ? { id, ...data } : data });
+      : await tx.product.create({
+          data: { ...(id ? { id } : {}), ...data, createdAt: parsedCreatedAt ?? new Date() },
+        });
     track(maps.productsById, id, product.id);
     maps.productsBySku.set(sku, product.id);
   }
@@ -882,6 +918,7 @@ async function importProductUnits(
         where: { productId_unitName: { productId, unitName } },
         select: { id: true },
       }));
+    const parsedCreatedAt = dateValue(row, 'createdAt', 'ProductUnits', rowNumber);
     const data = {
       productId,
       unitName,
@@ -901,13 +938,15 @@ async function importProductUnits(
         true
       ) as number,
       barcode: boundedString(row, 'barcode', 'ProductUnits', rowNumber, 50),
-      createdAt: dateValue(row, 'createdAt', 'ProductUnits', rowNumber) ?? new Date(),
+      ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
       updatedAt: dateValue(row, 'updatedAt', 'ProductUnits', rowNumber) ?? new Date(),
     };
     if (existing) {
       await tx.productUnit.update({ where: { id: existing.id }, data });
     } else {
-      await tx.productUnit.create({ data: id ? { id, ...data } : data });
+      await tx.productUnit.create({
+        data: { ...(id ? { id } : {}), ...data, createdAt: parsedCreatedAt ?? new Date() },
+      });
     }
   }
   return rows.length;
@@ -927,6 +966,7 @@ async function importCustomers(
     const existing =
       (id ? await tx.customer.findUnique({ where: { id }, select: { id: true } }) : null) ??
       (phone ? await tx.customer.findUnique({ where: { phone }, select: { id: true } }) : null);
+    const parsedCreatedAt = dateValue(row, 'createdAt', 'Customers', rowNumber);
     const data = {
       name,
       phone,
@@ -941,12 +981,14 @@ async function importCustomers(
       creditBalance: nonNegativeNumberValue(row, 'creditBalance', 'Customers', rowNumber) ?? 0,
       creditLimit: nonNegativeNumberValue(row, 'creditLimit', 'Customers', rowNumber),
       loyaltyPoints: nonNegativeIntegerValue(row, 'loyaltyPoints', 'Customers', rowNumber) ?? 0,
-      createdAt: dateValue(row, 'createdAt', 'Customers', rowNumber) ?? new Date(),
+      ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
       updatedAt: dateValue(row, 'updatedAt', 'Customers', rowNumber) ?? new Date(),
     };
     const customer = existing
       ? await tx.customer.update({ where: { id: existing.id }, data })
-      : await tx.customer.create({ data: id ? { id, ...data } : data });
+      : await tx.customer.create({
+          data: { ...(id ? { id } : {}), ...data, createdAt: parsedCreatedAt ?? new Date() },
+        });
     track(maps.customersById, id, customer.id);
     if (phone) maps.customersByPhone.set(phone, customer.id);
   }
@@ -966,6 +1008,7 @@ async function importSuppliers(
     const existing =
       (id ? await tx.supplier.findUnique({ where: { id }, select: { id: true } }) : null) ??
       (await tx.supplier.findFirst({ where: { name }, select: { id: true } }));
+    const parsedCreatedAt = dateValue(row, 'createdAt', 'Suppliers', rowNumber);
     const data = {
       name,
       contactPerson: boundedString(row, 'contactPerson', 'Suppliers', rowNumber, 120),
@@ -980,12 +1023,14 @@ async function importSuppliers(
       creditBalance: nonNegativeNumberValue(row, 'creditBalance', 'Suppliers', rowNumber) ?? 0,
       notes: boundedString(row, 'notes', 'Suppliers', rowNumber, 500),
       isActive: booleanValue(row, 'isActive', 'Suppliers', rowNumber, true),
-      createdAt: dateValue(row, 'createdAt', 'Suppliers', rowNumber) ?? new Date(),
+      ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
       updatedAt: dateValue(row, 'updatedAt', 'Suppliers', rowNumber) ?? new Date(),
     };
     const supplier = existing
       ? await tx.supplier.update({ where: { id: existing.id }, data })
-      : await tx.supplier.create({ data: id ? { id, ...data } : data });
+      : await tx.supplier.create({
+          data: { ...(id ? { id } : {}), ...data, createdAt: parsedCreatedAt ?? new Date() },
+        });
     track(maps.suppliersById, id, supplier.id);
     maps.suppliersByName.set(name.toLowerCase(), supplier.id);
   }
@@ -1043,6 +1088,7 @@ async function importPurchaseOrders(
       );
     }
 
+    const parsedCreatedAt = dateValue(row, 'createdAt', 'PurchaseOrders', rowNumber);
     const data = {
       poNumber,
       supplierId,
@@ -1062,11 +1108,13 @@ async function importPurchaseOrders(
       ),
       status: enumValue(row, 'status', PURCHASE_STATUSES, 'PurchaseOrders', rowNumber, 'RECEIVED'),
       notes: boundedString(row, 'notes', 'PurchaseOrders', rowNumber, 500),
-      createdAt: dateValue(row, 'createdAt', 'PurchaseOrders', rowNumber) ?? new Date(),
+      ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
     };
     const po = existing
       ? await tx.purchaseOrder.update({ where: { id: existing.id }, data })
-      : await tx.purchaseOrder.create({ data: id ? { id, ...data } : data });
+      : await tx.purchaseOrder.create({
+          data: { ...(id ? { id } : {}), ...data, createdAt: parsedCreatedAt ?? new Date() },
+        });
     track(maps.purchaseOrdersById, id, po.id);
     maps.purchaseOrdersByPoNumber.set(poNumber, po.id);
   }
@@ -1145,6 +1193,7 @@ async function importSupplierPayments(
       rowNumber
     );
     const userId = await resolveUser(tx, row.userId, maps, 'SupplierPayments', rowNumber);
+    const parsedCreatedAt = dateValue(row, 'createdAt', 'SupplierPayments', rowNumber);
     const data = {
       supplierId,
       userId,
@@ -1159,12 +1208,16 @@ async function importSupplierPayments(
       ),
       reference: boundedString(row, 'reference', 'SupplierPayments', rowNumber, 100),
       notes: boundedString(row, 'notes', 'SupplierPayments', rowNumber, 500),
-      createdAt: dateValue(row, 'createdAt', 'SupplierPayments', rowNumber) ?? new Date(),
+      ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
     };
     if (id) {
-      await tx.supplierPayment.upsert({ where: { id }, create: { id, ...data }, update: data });
+      await tx.supplierPayment.upsert({
+        where: { id },
+        create: { id, ...data, createdAt: parsedCreatedAt ?? new Date() },
+        update: data,
+      });
     } else {
-      await tx.supplierPayment.create({ data });
+      await tx.supplierPayment.create({ data: { ...data, createdAt: parsedCreatedAt ?? new Date() } });
     }
   }
   return rows.length;
@@ -1228,8 +1281,16 @@ async function importSales(
       : null;
     const clientSaleId = boundedString(row, 'clientSaleId', 'Sales', rowNumber, 100);
     const existing =
-      (id ? await tx.sale.findUnique({ where: { id }, select: { id: true } }) : null) ??
-      (await tx.sale.findUnique({ where: { invoiceNumber }, select: { id: true } }));
+      (id
+        ? await tx.sale.findUnique({
+            where: { id },
+            select: { id: true, paymentReference: true, paymentProviderResponse: true },
+          })
+        : null) ??
+      (await tx.sale.findUnique({
+        where: { invoiceNumber },
+        select: { id: true, paymentReference: true, paymentProviderResponse: true },
+      }));
 
     const rawPromoId = stringValue(row.promotionId);
     let promotionId: string | null = null;
@@ -1254,6 +1315,15 @@ async function importSales(
     }
 
     const status = enumValue(row, 'status', SALE_STATUSES, 'Sales', rowNumber, 'COMPLETED');
+    const incomingPaymentRef = boundedString(row, 'paymentReference', 'Sales', rowNumber, 100);
+    const incomingProviderRes = boundedString(
+      row,
+      'paymentProviderResponse',
+      'Sales',
+      rowNumber,
+      2000
+    );
+    const parsedCreatedAt = dateValue(row, 'createdAt', 'Sales', rowNumber);
     const data = {
       invoiceNumber,
       clientSaleId,
@@ -1273,11 +1343,11 @@ async function importSales(
       promotionDiscount: nonNegativeNumberValue(row, 'promotionDiscount', 'Sales', rowNumber) ?? 0,
       paymentMethod: enumValue(row, 'paymentMethod', PAYMENT_METHODS, 'Sales', rowNumber, 'CASH'),
       paymentStatus: enumValue(row, 'paymentStatus', PAYMENT_STATUSES, 'Sales', rowNumber, 'PAID'),
-      paymentReference: boundedString(row, 'paymentReference', 'Sales', rowNumber, 100),
-      paymentProviderResponse: boundedString(row, 'paymentProviderResponse', 'Sales', rowNumber, 2000),
+      paymentReference: incomingPaymentRef ?? existing?.paymentReference ?? null,
+      paymentProviderResponse: incomingProviderRes ?? existing?.paymentProviderResponse ?? null,
       status,
       notes: boundedString(row, 'notes', 'Sales', rowNumber, 500),
-      createdAt: dateValue(row, 'createdAt', 'Sales', rowNumber) ?? new Date(),
+      ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
     };
     assertMoneyBalance(
       data.subtotal,
@@ -1292,7 +1362,9 @@ async function importSales(
     );
     const sale = existing
       ? await tx.sale.update({ where: { id: existing.id }, data })
-      : await tx.sale.create({ data: id ? { id, ...data } : data });
+      : await tx.sale.create({
+          data: { ...(id ? { id } : {}), ...data, createdAt: parsedCreatedAt ?? new Date() },
+        });
     track(maps.salesById, id, sale.id);
     maps.salesByInvoice.set(invoiceNumber, sale.id);
   }
@@ -1336,7 +1408,15 @@ async function importSaleItems(
     };
     const expectedLineTotal =
       Math.round(Math.max(0, data.unitPrice * quantity - data.discount) * 100) / 100;
-    if (Math.abs(data.total - expectedLineTotal) > 0.01) {
+    const expectedMmkLineTotal = calculateLineAmounts(
+      data.unitPrice,
+      quantity,
+      data.discount
+    ).total;
+    if (
+      Math.abs(data.total - expectedLineTotal) > 0.01 &&
+      Math.abs(data.total - expectedMmkLineTotal) > 0.01
+    ) {
       migrationError(
         'total',
         'line total must equal unitPrice * quantity - discount',
@@ -1374,6 +1454,7 @@ async function importSalePayments(
       : null;
     const userId = await resolveUser(tx, row.userId, maps, 'SalePayments', rowNumber);
 
+    const parsedCreatedAt = dateValue(row, 'createdAt', 'SalePayments', rowNumber);
     const data = {
       saleId,
       customerId,
@@ -1384,12 +1465,16 @@ async function importSalePayments(
       reference: boundedString(row, 'reference', 'SalePayments', rowNumber, 100),
       type: enumValue(row, 'type', SALE_PAYMENT_TYPES, 'SalePayments', rowNumber, 'CHECKOUT'),
       notes: boundedString(row, 'notes', 'SalePayments', rowNumber, 500),
-      createdAt: dateValue(row, 'createdAt', 'SalePayments', rowNumber) ?? new Date(),
+      ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
     };
     if (id) {
-      await tx.salePayment.upsert({ where: { id }, create: { id, ...data }, update: data });
+      await tx.salePayment.upsert({
+        where: { id },
+        create: { id, ...data, createdAt: parsedCreatedAt ?? new Date() },
+        update: data,
+      });
     } else {
-      await tx.salePayment.create({ data });
+      await tx.salePayment.create({ data: { ...data, createdAt: parsedCreatedAt ?? new Date() } });
     }
   }
   return rows.length;
@@ -1404,6 +1489,7 @@ async function importSaleAdjustments(
     const row = rows[index];
     const rowNumber = index + 2;
     const id = inputId(row);
+    const parsedCreatedAt = dateValue(row, 'createdAt', 'SaleAdjustments', rowNumber);
     const data = {
       saleId: await resolveSale(tx, row.saleId, maps, 'SaleAdjustments', rowNumber),
       approverUserId: await resolveUser(tx, row.approverUserId, maps, 'SaleAdjustments', rowNumber),
@@ -1419,12 +1505,16 @@ async function importSaleAdjustments(
         rowNumber,
         'PENDING'
       ),
-      createdAt: dateValue(row, 'createdAt', 'SaleAdjustments', rowNumber) ?? new Date(),
+      ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
     };
     if (id) {
-      await tx.saleAdjustment.upsert({ where: { id }, create: { id, ...data }, update: data });
+      await tx.saleAdjustment.upsert({
+        where: { id },
+        create: { id, ...data, createdAt: parsedCreatedAt ?? new Date() },
+        update: data,
+      });
     } else {
-      await tx.saleAdjustment.create({ data });
+      await tx.saleAdjustment.create({ data: { ...data, createdAt: parsedCreatedAt ?? new Date() } });
     }
   }
   return rows.length;
@@ -1451,6 +1541,7 @@ async function importStockMovements(
         ? (nonNegativeNumberValue(row, 'quantity', 'StockMovements', rowNumber, true) as number)
         : (positiveNumberValue(row, 'quantity', 'StockMovements', rowNumber, true) as number);
 
+    const parsedCreatedAt = dateValue(row, 'createdAt', 'StockMovements', rowNumber);
     const data = {
       productId,
       userId,
@@ -1472,7 +1563,7 @@ async function importStockMovements(
         rowNumber,
         true
       ) as number,
-      createdAt: dateValue(row, 'createdAt', 'StockMovements', rowNumber) ?? new Date(),
+      ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
     };
     if (data.type === 'IN' || data.type === 'RETURN') {
       if (Math.abs(data.newStock - (data.previousStock + data.quantity)) > 0.001) {
@@ -1494,9 +1585,13 @@ async function importStockMovements(
       }
     }
     if (id) {
-      await tx.stockMovement.upsert({ where: { id }, create: { id, ...data }, update: data });
+      await tx.stockMovement.upsert({
+        where: { id },
+        create: { id, ...data, createdAt: parsedCreatedAt ?? new Date() },
+        update: data,
+      });
     } else {
-      await tx.stockMovement.create({ data });
+      await tx.stockMovement.create({ data: { ...data, createdAt: parsedCreatedAt ?? new Date() } });
     }
   }
   return rows.length;
@@ -1512,19 +1607,36 @@ async function importExpenses(
     const rowNumber = index + 2;
     const id = inputId(row);
     const userId = await resolveUser(tx, row.userId, maps, 'Expenses', rowNumber);
+    const parsedDate = dateValue(row, 'date', 'Expenses', rowNumber);
+    const parsedCreatedAt = dateValue(row, 'createdAt', 'Expenses', rowNumber);
     const data = {
       category: boundedString(row, 'category', 'Expenses', rowNumber, 100, true) as string,
       amount: positiveNumberValue(row, 'amount', 'Expenses', rowNumber, true) as number,
       description: boundedString(row, 'description', 'Expenses', rowNumber, 500),
       userId,
-      date: dateValue(row, 'date', 'Expenses', rowNumber) ?? new Date(),
-      createdAt: dateValue(row, 'createdAt', 'Expenses', rowNumber) ?? new Date(),
+      ...(parsedDate ? { date: parsedDate } : {}),
+      ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
     };
     if (id) {
-      await tx.expense.upsert({ where: { id }, create: { id, ...data }, update: data });
+      await tx.expense.upsert({
+        where: { id },
+        create: {
+          id,
+          ...data,
+          date: parsedDate ?? new Date(),
+          createdAt: parsedCreatedAt ?? new Date(),
+        },
+        update: data,
+      });
       maps.expensesById.set(id, id);
     } else {
-      const expense = await tx.expense.create({ data });
+      const expense = await tx.expense.create({
+        data: {
+          ...data,
+          date: parsedDate ?? new Date(),
+          createdAt: parsedCreatedAt ?? new Date(),
+        },
+      });
       maps.expensesById.set(expense.id, expense.id);
     }
   }
@@ -1552,6 +1664,7 @@ async function importCashDrawerMovements(
     const expenseId = rawExpenseId
       ? await resolveExpense(tx, rawExpenseId, maps, 'CashDrawerMovements', rowNumber)
       : null;
+    const parsedCreatedAt = dateValue(row, 'createdAt', 'CashDrawerMovements', rowNumber);
     const data = {
       shiftId,
       saleId,
@@ -1560,7 +1673,7 @@ async function importCashDrawerMovements(
       type: enumValue(row, 'type', CASH_MOVEMENT_TYPES, 'CashDrawerMovements', rowNumber),
       amount: numberValue(row, 'amount', 'CashDrawerMovements', rowNumber, true) as number,
       reason: boundedString(row, 'reason', 'CashDrawerMovements', rowNumber, 500),
-      createdAt: dateValue(row, 'createdAt', 'CashDrawerMovements', rowNumber) ?? new Date(),
+      ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
     };
 
     if (!shiftId) {
@@ -1618,9 +1731,13 @@ async function importCashDrawerMovements(
     }
 
     if (id) {
-      await tx.cashDrawerMovement.upsert({ where: { id }, create: { id, ...data }, update: data });
+      await tx.cashDrawerMovement.upsert({
+        where: { id },
+        create: { id, ...data, createdAt: parsedCreatedAt ?? new Date() },
+        update: data,
+      });
     } else {
-      await tx.cashDrawerMovement.create({ data });
+      await tx.cashDrawerMovement.create({ data: { ...data, createdAt: parsedCreatedAt ?? new Date() } });
     }
   }
   return rows.length;
@@ -1638,8 +1755,18 @@ async function importSettings(
       where: { id },
       select: { mobileBankingQrUrl: true, logo: true },
     });
-    const rawQrUrl = boundedString(row, 'mobileBankingQrUrl', 'Settings', rowNumber, 500_000);
-    const rawLogo = boundedString(row, 'logo', 'Settings', rowNumber, 500_000);
+    const rawQrUrl = assertSafeMediaUrl(
+      boundedString(row, 'mobileBankingQrUrl', 'Settings', rowNumber, 500_000),
+      'mobileBankingQrUrl',
+      'Settings',
+      rowNumber
+    );
+    const rawLogo = assertSafeMediaUrl(
+      boundedString(row, 'logo', 'Settings', rowNumber, 500_000),
+      'logo',
+      'Settings',
+      rowNumber
+    );
     const data = {
       businessName: boundedString(row, 'businessName', 'Settings', rowNumber, 200, true) as string,
       businessNameMm: boundedString(row, 'businessNameMm', 'Settings', rowNumber, 200),
@@ -1721,6 +1848,7 @@ async function importPromotions(
     const existing =
       (id ? await tx.promotion.findUnique({ where: { id }, select: { id: true } }) : null) ??
       (code ? await tx.promotion.findUnique({ where: { code }, select: { id: true } }) : null);
+    const parsedCreatedAt = dateValue(row, 'createdAt', 'Promotions', rowNumber);
     const data = {
       name,
       nameMm: boundedString(row, 'nameMm', 'Promotions', rowNumber, 150),
@@ -1737,12 +1865,14 @@ async function importPromotions(
       usageLimit: nonNegativeIntegerValue(row, 'usageLimit', 'Promotions', rowNumber),
       usedCount: nonNegativeIntegerValue(row, 'usedCount', 'Promotions', rowNumber) ?? 0,
       isActive: booleanValue(row, 'isActive', 'Promotions', rowNumber, true),
-      createdAt: dateValue(row, 'createdAt', 'Promotions', rowNumber) ?? new Date(),
+      ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
       updatedAt: dateValue(row, 'updatedAt', 'Promotions', rowNumber) ?? new Date(),
     };
     const promo = existing
       ? await tx.promotion.update({ where: { id: existing.id }, data })
-      : await tx.promotion.create({ data: id ? { id, ...data } : data });
+      : await tx.promotion.create({
+          data: { ...(id ? { id } : {}), ...data, createdAt: parsedCreatedAt ?? new Date() },
+        });
     track(maps.promotionsById, id, promo.id);
     if (code) maps.promotionsByCode.set(code, promo.id);
   }
@@ -1767,6 +1897,7 @@ async function importQuotations(
     const existing =
       (id ? await tx.quotation.findUnique({ where: { id }, select: { id: true } }) : null) ??
       (await tx.quotation.findUnique({ where: { quoteNumber }, select: { id: true } }));
+    const parsedCreatedAt = dateValue(row, 'createdAt', 'Quotations', rowNumber);
     const data = {
       quoteNumber,
       customerId,
@@ -1781,12 +1912,14 @@ async function importQuotations(
       validUntil: dateValue(row, 'validUntil', 'Quotations', rowNumber, true) as Date,
       convertedSaleId,
       notes: boundedString(row, 'notes', 'Quotations', rowNumber, 500),
-      createdAt: dateValue(row, 'createdAt', 'Quotations', rowNumber) ?? new Date(),
+      ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
       updatedAt: dateValue(row, 'updatedAt', 'Quotations', rowNumber) ?? new Date(),
     };
     const quote = existing
       ? await tx.quotation.update({ where: { id: existing.id }, data })
-      : await tx.quotation.create({ data: id ? { id, ...data } : data });
+      : await tx.quotation.create({
+          data: { ...(id ? { id } : {}), ...data, createdAt: parsedCreatedAt ?? new Date() },
+        });
     track(maps.quotationsById, id, quote.id);
     maps.quotationsByNumber.set(quoteNumber, quote.id);
   }
@@ -1861,6 +1994,7 @@ async function importStocktakeSessions(
     const existing =
       (id ? await tx.stocktakeSession.findUnique({ where: { id }, select: { id: true } }) : null) ??
       (await tx.stocktakeSession.findUnique({ where: { sessionNumber }, select: { id: true } }));
+    const parsedCreatedAt = dateValue(row, 'createdAt', 'StocktakeSessions', rowNumber);
     const data = {
       sessionNumber,
       status: enumValue(row, 'status', STOCKTAKE_STATUSES, 'StocktakeSessions', rowNumber, 'IN_PROGRESS'),
@@ -1871,13 +2005,15 @@ async function importStocktakeSessions(
       totalItems: nonNegativeIntegerValue(row, 'totalItems', 'StocktakeSessions', rowNumber) ?? 0,
       varianceItems: nonNegativeIntegerValue(row, 'varianceItems', 'StocktakeSessions', rowNumber) ?? 0,
       totalVarianceValue: numberValue(row, 'totalVarianceValue', 'StocktakeSessions', rowNumber) ?? 0,
-      createdAt: dateValue(row, 'createdAt', 'StocktakeSessions', rowNumber) ?? new Date(),
+      ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
       completedAt: dateValue(row, 'completedAt', 'StocktakeSessions', rowNumber),
       updatedAt: dateValue(row, 'updatedAt', 'StocktakeSessions', rowNumber) ?? new Date(),
     };
     const sess = existing
       ? await tx.stocktakeSession.update({ where: { id: existing.id }, data })
-      : await tx.stocktakeSession.create({ data: id ? { id, ...data } : data });
+      : await tx.stocktakeSession.create({
+          data: { ...(id ? { id } : {}), ...data, createdAt: parsedCreatedAt ?? new Date() },
+        });
     track(maps.stocktakesById, id, sess.id);
     maps.stocktakesByNumber.set(sessionNumber, sess.id);
   }

@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { requireRole, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { ApiError, requireRole, handleApiError, validateCsrf } from '@/lib/apiAuth';
 import { updateExpenseSchema } from '@/lib/validations';
 import { roundMoney, serializePrismaData, toNumber } from '@/lib/number';
 import { parseMyanmarDateBoundary } from '@/lib/utils';
+import { summarizeShiftCash } from '@/lib/shiftUtils';
 import { logAudit } from '@/services/auditService';
 
 export async function GET(
@@ -49,14 +50,85 @@ export async function PUT(
     }
     const { category, amount, description, date } = parsed.data;
 
-    const existing = await prisma.expense.findUnique({ where: { id } });
-    if (!existing) {
-      return NextResponse.json({ error: 'Expense not found' }, { status: 404 });
-    }
-
     const cleanAmount = amount !== undefined ? roundMoney(amount) : undefined;
 
     const expense = await prisma.$transaction(async (tx) => {
+      const existing = await tx.expense.findUnique({
+        where: { id },
+        include: {
+          cashDrawerMovements: {
+            select: { id: true, shiftId: true, type: true, amount: true },
+          },
+        },
+      });
+      if (!existing) {
+        throw new ApiError('Expense not found', 404);
+      }
+
+      const prevAmount = roundMoney(toNumber(existing.amount));
+      const nextAmount = cleanAmount !== undefined ? cleanAmount : prevAmount;
+      const amountDelta = roundMoney(nextAmount - prevAmount);
+      const nextCategory = category !== undefined ? category : existing.category;
+      const nextDescription =
+        description !== undefined ? description || null : existing.description;
+
+      // Sync any linked cash drawer PAID_OUT movements atomically with Shift row lock
+      if (existing.cashDrawerMovements.length > 0) {
+        const shiftIds = [
+          ...new Set(
+            existing.cashDrawerMovements
+              .map((m) => m.shiftId)
+              .filter((sid): sid is string => Boolean(sid))
+          ),
+        ].sort();
+        for (const shiftId of shiftIds) {
+          await tx.$executeRaw`SELECT 1 FROM "Shift" WHERE "id" = ${shiftId} FOR UPDATE`;
+        }
+
+        const linkedShifts =
+          shiftIds.length > 0
+            ? await tx.shift.findMany({
+                where: { id: { in: shiftIds } },
+                include: {
+                  cashDrawerMovements: { select: { type: true, amount: true } },
+                },
+              })
+            : [];
+        const shiftMap = new Map(linkedShifts.map((s) => [s.id, s]));
+
+        for (const movement of existing.cashDrawerMovements) {
+          if (!movement.shiftId) continue;
+          const shift = shiftMap.get(movement.shiftId);
+          if (!shift) continue;
+          if (Math.abs(amountDelta) > 0.005) {
+            if (shift.status !== 'OPEN') {
+              throw new ApiError(
+                'Cannot change the amount of an expense linked to a closed shift',
+                409
+              );
+            }
+            if (amountDelta > 0) {
+              const summary = summarizeShiftCash(shift.openingCash, shift.cashDrawerMovements);
+              if (amountDelta > summary.expectedCash) {
+                throw new ApiError(
+                  `Additional expense amount (${amountDelta}) exceeds available cash drawer balance (${summary.expectedCash})`,
+                  400
+                );
+              }
+            }
+          }
+          if (shift.status === 'OPEN') {
+            await tx.cashDrawerMovement.update({
+              where: { id: movement.id },
+              data: {
+                amount: nextAmount,
+                reason: `Expense (${nextCategory})${nextDescription ? `: ${nextDescription}` : ''}`,
+              },
+            });
+          }
+        }
+      }
+
       const updated = await tx.expense.update({
         where: { id },
         data: {
@@ -78,12 +150,13 @@ export async function PUT(
           action: 'EXPENSE_UPDATED',
           entityType: 'EXPENSE',
           entityId: updated.id,
-          summary: `Updated expense ${updated.category} (${toNumber(existing.amount)} K -> ${toNumber(updated.amount)} K)`,
+          summary: `Updated expense ${updated.category} (${prevAmount} K -> ${toNumber(updated.amount)} K)`,
           metadata: {
             previousCategory: existing.category,
             nextCategory: updated.category,
-            previousAmount: toNumber(existing.amount),
+            previousAmount: prevAmount,
             nextAmount: toNumber(updated.amount),
+            syncedDrawerMovements: existing.cashDrawerMovements.length,
           },
         },
         tx
@@ -108,22 +181,42 @@ export async function DELETE(
 
     const { id } = await params;
 
-    const existing = await prisma.expense.findUnique({
-      where: { id },
-      include: {
-        cashDrawerMovements: {
-          include: { shift: { select: { id: true, status: true } } },
-        },
-      },
-    });
-    if (!existing) {
-      return NextResponse.json({ error: 'Expense not found' }, { status: 404 });
-    }
-
     await prisma.$transaction(async (tx) => {
-      // Remove any linked PAID_OUT drawer movements belonging to still-OPEN shifts so drawer stays balanced
+      const existing = await tx.expense.findUnique({
+        where: { id },
+        include: {
+          cashDrawerMovements: {
+            select: { id: true, shiftId: true },
+          },
+        },
+      });
+      if (!existing) {
+        throw new ApiError('Expense not found', 404);
+      }
+
+      // Lock linked Shift row(s) before deciding which PAID_OUT movements belong to still-OPEN shifts
+      const shiftIds = [
+        ...new Set(
+          existing.cashDrawerMovements
+            .map((m) => m.shiftId)
+            .filter((sid): sid is string => Boolean(sid))
+        ),
+      ].sort();
+      for (const shiftId of shiftIds) {
+        await tx.$executeRaw`SELECT 1 FROM "Shift" WHERE "id" = ${shiftId} FOR UPDATE`;
+      }
+
+      const openShifts =
+        shiftIds.length > 0
+          ? await tx.shift.findMany({
+              where: { id: { in: shiftIds }, status: 'OPEN' },
+              select: { id: true },
+            })
+          : [];
+      const openShiftIdSet = new Set(openShifts.map((s) => s.id));
+
       const openMovementIds = existing.cashDrawerMovements
-        .filter((m) => m.shift?.status === 'OPEN')
+        .filter((m) => m.shiftId !== null && openShiftIdSet.has(m.shiftId))
         .map((m) => m.id);
       if (openMovementIds.length > 0) {
         await tx.cashDrawerMovement.deleteMany({

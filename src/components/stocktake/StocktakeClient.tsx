@@ -175,10 +175,14 @@ export function StocktakeClient({ initialSessions, categories }: StocktakeClient
       return;
     }
 
-    const parsedCurrent = parseDraftCount(draftCounts[match.id]);
-    const currentNum = parsedCurrent.valid && parsedCurrent.value !== null ? parsedCurrent.value : 0;
-    const nextNum = roundQuantity(currentNum + incrementQty);
-    setDraftCounts((prev) => ({ ...prev, [match!.id]: String(nextNum) }));
+    let nextNum = incrementQty;
+    setDraftCounts((prev) => {
+      const parsedCurrent = parseDraftCount(prev[match!.id]);
+      const currentNum =
+        parsedCurrent.valid && parsedCurrent.value !== null ? parsedCurrent.value : 0;
+      nextNum = roundQuantity(currentNum + incrementQty);
+      return { ...prev, [match!.id]: String(nextNum) };
+    });
     addToast(
       matchedUnitLabel
         ? `${match.product?.name} [${matchedUnitLabel}]: ${formatQuantity(nextNum, match.product?.unit)} ${match.product?.unit || ''}`
@@ -327,6 +331,18 @@ export function StocktakeClient({ initialSessions, categories }: StocktakeClient
 
   const liveMetrics = useMemo(() => {
     const items = activeSession?.items ?? [];
+    if (activeSession?.status === 'COMPLETED') {
+      const counted = items.filter(
+        (item) => item.countedQty !== null && item.countedQty !== undefined
+      ).length;
+      return {
+        total: items.length,
+        counted,
+        varianceItems: activeSession.varianceItems,
+        netVarianceVal: Math.round(activeSession.totalVarianceValue),
+      };
+    }
+
     let counted = 0;
     let varianceItems = 0;
     let netVarianceVal = 0;
@@ -347,7 +363,14 @@ export function StocktakeClient({ initialSessions, categories }: StocktakeClient
 
   const filteredItems = useMemo(() => {
     const items = activeSession?.items ?? [];
+    const isCompleted = activeSession?.status === 'COMPLETED';
     return items.filter((item) => {
+      if (isCompleted) {
+        const hasCount = item.countedQty !== null && item.countedQty !== undefined;
+        if (filterMode === 'UNCOUNTED') return !hasCount;
+        if (filterMode === 'VARIANCE') return hasCount && Math.abs(item.varianceQty) > 0.0001;
+        return true;
+      }
       const parsed = parseDraftCount(draftCounts[item.id]);
       if (filterMode === 'UNCOUNTED') return parsed.value === null;
       if (filterMode === 'VARIANCE') {
@@ -553,11 +576,26 @@ export function StocktakeClient({ initialSessions, categories }: StocktakeClient
               </thead>
               <tbody>
                 {filteredItems.map((item: StocktakeItemDTO) => {
+                  const isCompleted = activeSession.status === 'COMPLETED';
                   const parsed = parseDraftCount(draftCounts[item.id]);
-                  const hasCount = parsed.valid && parsed.value !== null;
-                  const countedVal = hasCount ? parsed.value : null;
-                  const diff = countedVal === null ? 0 : roundQuantity(countedVal - item.systemQty);
-                  const diffVal = countedVal === null ? 0 : Math.round(diff * item.unitCost);
+                  const hasCount = isCompleted
+                    ? item.countedQty !== null && item.countedQty !== undefined
+                    : parsed.valid && parsed.value !== null;
+                  const countedVal = isCompleted
+                    ? (item.countedQty ?? null)
+                    : hasCount
+                      ? parsed.value
+                      : null;
+                  const diff = isCompleted
+                    ? item.varianceQty
+                    : countedVal === null
+                      ? 0
+                      : roundQuantity(countedVal - item.systemQty);
+                  const diffVal = isCompleted
+                    ? Math.round(item.varianceValue)
+                    : countedVal === null
+                      ? 0
+                      : Math.round(diff * item.unitCost);
                   const fractional = isFractionalUnit(item.product?.unit);
 
                   return (
@@ -692,11 +730,26 @@ export function StocktakeClient({ initialSessions, categories }: StocktakeClient
                 </thead>
                 <tbody>
                   {(activeSession.items ?? []).map((item) => {
+                    const isCompleted = activeSession.status === 'COMPLETED';
                     const parsed = parseDraftCount(draftCounts[item.id]);
-                    const hasCount = parsed.valid && parsed.value !== null;
-                    const countedVal = hasCount ? parsed.value : null;
-                    const diff = countedVal === null ? 0 : roundQuantity(countedVal - item.systemQty);
-                    const diffVal = countedVal === null ? 0 : Math.round(diff * item.unitCost);
+                    const hasCount = isCompleted
+                      ? item.countedQty !== null && item.countedQty !== undefined
+                      : parsed.valid && parsed.value !== null;
+                    const countedVal = isCompleted
+                      ? (item.countedQty ?? null)
+                      : hasCount
+                        ? parsed.value
+                        : null;
+                    const diff = isCompleted
+                      ? item.varianceQty
+                      : countedVal === null
+                        ? 0
+                        : roundQuantity(countedVal - item.systemQty);
+                    const diffVal = isCompleted
+                      ? Math.round(item.varianceValue)
+                      : countedVal === null
+                        ? 0
+                        : Math.round(diff * item.unitCost);
                     return (
                       <tr key={item.id} style={{ borderBottom: '1px solid #cbd5e1' }}>
                         <td style={{ padding: 5 }}>

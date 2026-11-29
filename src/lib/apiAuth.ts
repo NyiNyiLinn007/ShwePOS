@@ -8,10 +8,17 @@ import { headers } from 'next/headers';
 import { ZodError } from 'zod';
 import type { UserRole } from '@/lib/constants';
 
-function hostFromUrl(value: string | null): string | null {
+function parseUrlOriginAndHost(value: string | null): { origin: string; host: string } | null {
   if (!value) return null;
   try {
-    return new URL(value).host.toLowerCase();
+    const parsed = new URL(value);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    return {
+      origin: parsed.origin.toLowerCase(),
+      host: parsed.host.toLowerCase(),
+    };
   } catch {
     return null;
   }
@@ -30,6 +37,50 @@ function isLocalHost(host: string | null): boolean {
   );
 }
 
+/** Pure CSRF origin/referer validator (exported for unit tests). */
+export function isValidCsrfHeaders(params: {
+  origin: string | null;
+  referer: string | null;
+  requestHost: string | null;
+  configuredUrls: Array<string | undefined>;
+  isProduction: boolean;
+}): boolean {
+  const { origin, referer, requestHost, configuredUrls, isProduction } = params;
+
+  if (origin === null && referer === null) {
+    return !isProduction;
+  }
+
+  // If an Origin header is explicitly present (including `Origin: null`), validate it strictly
+  // and NEVER fall back to Referer.
+  const source =
+    origin !== null ? parseUrlOriginAndHost(origin) : parseUrlOriginAndHost(referer);
+  if (!source) {
+    return false;
+  }
+
+  const normalizedReqHost = normalizeHost(requestHost);
+  const configuredParsed = configuredUrls
+    .map((val) => parseUrlOriginAndHost(val ?? null))
+    .filter((entry): entry is { origin: string; host: string } => Boolean(entry));
+
+  if (configuredParsed.length > 0) {
+    // In production, match exact scheme + host (.origin); in dev, allow host match
+    const allowed = isProduction
+      ? configuredParsed.some((c) => c.origin === source.origin)
+      : configuredParsed.some((c) => c.host === source.host);
+    if (allowed) return true;
+  } else if (normalizedReqHost && source.host === normalizedReqHost) {
+    return true;
+  }
+
+  if (!isProduction && isLocalHost(source.host) && isLocalHost(normalizedReqHost)) {
+    return true;
+  }
+
+  return false;
+}
+
 /**
  * Validate Origin/Referer for CSRF protection on state-changing requests.
  * Call this in POST/PUT/PATCH/DELETE handlers before processing.
@@ -38,33 +89,24 @@ export async function validateCsrf(request?: NextRequest): Promise<void> {
   const headersList = request?.headers ?? await headers();
   const origin = headersList.get('origin');
   const referer = headersList.get('referer');
+  const isProduction = process.env.NODE_ENV === 'production';
 
-  if (!origin && !referer) {
-    if (process.env.NODE_ENV !== 'production') return;
+  if (origin === null && referer === null) {
+    if (!isProduction) return;
     throw new ApiError('Forbidden: missing origin', 403);
   }
 
-  const sourceHost = hostFromUrl(origin) ?? hostFromUrl(referer);
-  if (!sourceHost) {
+  const ok = isValidCsrfHeaders({
+    origin,
+    referer,
+    requestHost: headersList.get('host'),
+    configuredUrls: [process.env.AUTH_URL, process.env.NEXTAUTH_URL],
+    isProduction,
+  });
+
+  if (!ok) {
     throw new ApiError('Forbidden: invalid origin', 403);
   }
-
-  // Use the actual Host header and configured canonical URL (supports NextAuth v5 AUTH_URL and NEXTAUTH_URL).
-  // Never add an attacker-supplied forwarded host to the CSRF allow-list.
-  const requestHost = normalizeHost(headersList.get('host'));
-  const configuredHosts = new Set(
-    [process.env.AUTH_URL, process.env.NEXTAUTH_URL]
-      .map((val) => hostFromUrl(val ?? null))
-      .filter((host): host is string => Boolean(host))
-  );
-
-  if (configuredHosts.size > 0 ? configuredHosts.has(sourceHost) : sourceHost === requestHost) return;
-
-  if (process.env.NODE_ENV !== 'production' && isLocalHost(sourceHost) && isLocalHost(requestHost)) {
-    return;
-  }
-
-  throw new ApiError('Forbidden: invalid origin', 403);
 }
 
 export interface AuthUser {

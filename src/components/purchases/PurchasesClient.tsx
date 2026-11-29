@@ -55,6 +55,9 @@ export function PurchasesClient({
   const { addToast } = useToast();
 
   const [orders, setOrders] = useState<PurchaseOrderRecord[]>(initialOrders);
+  useEffect(() => {
+    setOrders(initialOrders);
+  }, [initialOrders]);
   const [supplierFilter, setSupplierFilter] = useState('');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [prefillItems, setPrefillItems] = useState<PurchasePrefillItem[] | null>(null);
@@ -121,6 +124,7 @@ export function PurchasesClient({
       setOrders((prev) => prev.map((o) => (o.id === order.id ? data : o)));
       if (selectedOrder?.id === order.id) setSelectedOrder(data);
       useAppStore.getState().triggerLowStockRefresh();
+      router.refresh();
       addToast(t('Purchase order cancelled', 'ကုန်အဝယ်ဘောင်ချာ ပယ်ဖျက်ပြီးပါပြီ'), 'success');
     } catch {
       addToast(t('Network error', 'ကွန်ရက်ချို့ယွင်းချက်'), 'error');

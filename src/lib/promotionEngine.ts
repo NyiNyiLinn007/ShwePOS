@@ -99,8 +99,12 @@ export function calculateSinglePromotionDiscount(
       const getQty = promo.getQty ?? 0;
       if (buyQty <= 0 || getQty <= 0 || eligibleLines.length === 0) return 0;
       const bundleSize = buyQty + getQty;
-      // Aggregate integer quantities across eligible lines for mix-and-match category/store promos
-      const totalEligibleQty = eligibleLines.reduce(
+      // Only paid lines (unitPrice > 0 && lineTotal > 0) qualify toward bundles so 0 K free samples
+      // can never unlock free slots that discount expensive paid items.
+      const paidEligibleLines = eligibleLines.filter(
+        (l) => Math.floor(l.quantity) > 0 && l.unitPrice > 0 && l.lineTotal > 0
+      );
+      const totalEligibleQty = paidEligibleLines.reduce(
         (sum, l) => sum + Math.max(0, Math.floor(l.quantity)),
         0
       );
@@ -108,9 +112,7 @@ export function calculateSinglePromotionDiscount(
       if (bundles <= 0) return 0;
       let remainingFree = bundles * getQty;
       // Discount cheapest eligible unit prices first (standard retail practice)
-      const sortedByPrice = [...eligibleLines]
-        .filter((l) => Math.floor(l.quantity) > 0 && l.unitPrice > 0)
-        .sort((a, b) => a.unitPrice - b.unitPrice);
+      const sortedByPrice = [...paidEligibleLines].sort((a, b) => a.unitPrice - b.unitPrice);
       let totalFreeDiscount = 0;
       for (const line of sortedByPrice) {
         if (remainingFree <= 0) break;

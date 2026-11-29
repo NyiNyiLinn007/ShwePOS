@@ -25,11 +25,9 @@ import { evaluateBestPromotion, type EvaluablePromotion } from '@/lib/promotionE
 import { broadcastCustomerDisplay } from '@/lib/customerDisplayChannel';
 import ProductGrid from '@/components/pos/ProductGrid';
 import Cart from '@/components/pos/Cart';
-import type { SaleResponse } from '@/components/pos/PaymentModal';
-import type { ReceiptData } from '@/components/pos/Receipt';
+import PaymentModal, { type SaleResponse } from '@/components/pos/PaymentModal';
+import Receipt, { type ReceiptData } from '@/components/pos/Receipt';
 
-const PaymentModal = dynamic(() => import('@/components/pos/PaymentModal'), { ssr: false });
-const Receipt = dynamic(() => import('@/components/pos/Receipt'), { ssr: false });
 const CameraBarcodeModal = dynamic(
   () => import('@/components/ui/CameraBarcodeModal').then((m) => m.CameraBarcodeModal),
   { ssr: false }
@@ -86,6 +84,7 @@ export default function POSClient({
   const [showOutOfStock, setShowOutOfStock] = useState(false);
   const [showMobileCart, setShowMobileCart] = useState(false);
   const [showHeldBillsModal, setShowHeldBillsModal] = useState(false);
+  const [showQueuedModal, setShowQueuedModal] = useState(false);
   const [showFailedQueueModal, setShowFailedQueueModal] = useState(false);
   const [isOnline, setIsOnline] = useState(true);
 
@@ -116,6 +115,7 @@ export default function POSClient({
   const [receiptData, setReceiptData] = useState<ReceiptData | null>(null);
   const [hasOpenShift, setHasOpenShift] = useState<boolean | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const paymentProcessingRef = useRef(false);
 
   const cartItems = useCartStore((s) => s.items);
   const cartDiscount = useCartStore((s) => s.discount);
@@ -130,6 +130,7 @@ export default function POSClient({
   const queuedSales = useOfflineQueueStore((s) => s.queuedSales);
   const failedSales = useOfflineQueueStore((s) => s.failedSales);
   const isSyncing = useOfflineQueueStore((s) => s.isSyncing);
+  const removeQueuedSale = useOfflineQueueStore((s) => s.removeQueuedSale);
   const retryFailedSale = useOfflineQueueStore((s) => s.retryFailedSale);
   const discardFailedSale = useOfflineQueueStore((s) => s.discardFailedSale);
 
@@ -368,19 +369,19 @@ export default function POSClient({
   ]);
 
   const addByScannedCode = useCallback(
-    (rawCode: string): boolean => {
+    (rawCode: string): 'added' | 'out_of_stock' | 'not_found' => {
       const raw = rawCode.trim();
-      if (!raw) return false;
+      if (!raw) return 'not_found';
       const lowered = raw.toLowerCase();
 
       // 1. O(1) lookup for alternate packaging unit barcodes first
       const unitEntry = barcodeIndex.unitMap.get(lowered);
       if (unitEntry) {
         const { product, unit: matchedUnit } = unitEntry;
-        if (product.stockQuantity <= 0 || product.stockQuantity < matchedUnit.conversionFactor) {
-          return false;
+        if (product.stockQuantity <= 0) {
+          return 'out_of_stock';
         }
-        return useCartStore.getState().addItem(
+        const ok = useCartStore.getState().addItem(
           {
             id: product.id,
             name: product.name,
@@ -402,12 +403,16 @@ export default function POSClient({
           1,
           matchedUnit
         );
+        return ok ? 'added' : 'out_of_stock';
       }
 
       // 2. O(1) lookup for exact product barcode or SKU
       const exactProduct = barcodeIndex.productMap.get(lowered);
-      if (exactProduct && exactProduct.stockQuantity > 0) {
-        return useCartStore.getState().addItem({
+      if (exactProduct) {
+        if (exactProduct.stockQuantity <= 0) {
+          return 'out_of_stock';
+        }
+        const ok = useCartStore.getState().addItem({
           id: exactProduct.id,
           name: exactProduct.name,
           nameMm: exactProduct.nameMm,
@@ -425,8 +430,9 @@ export default function POSClient({
           createdAt: '',
           updatedAt: '',
         });
+        return ok ? 'added' : 'out_of_stock';
       }
-      return false;
+      return 'not_found';
     },
     [barcodeIndex]
   );
@@ -434,9 +440,17 @@ export default function POSClient({
   // Barcode / SKU Enter quick-scan handler
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter') return;
-    if (addByScannedCode(searchQuery)) {
+    const scanResult = addByScannedCode(searchQuery);
+    if (scanResult === 'added') {
       e.preventDefault();
       setSearchQuery('');
+    } else if (scanResult === 'out_of_stock') {
+      e.preventDefault();
+      setSearchQuery('');
+      addToast(
+        t('Out of stock or maximum available stock reached', 'လက်ကျန်ပစ္စည်း မလုံလောက်ပါ'),
+        'warning'
+      );
     }
   };
 
@@ -459,6 +473,7 @@ export default function POSClient({
       }
       if (e.key === 'F4') {
         e.preventDefault();
+        if (showPayment || receiptData) return;
         const store = useCartStore.getState();
         if (store.items.length > 0) {
           store.holdCurrentBill();
@@ -471,7 +486,8 @@ export default function POSClient({
       if (e.key === 'F8') {
         e.preventDefault();
         const items = useCartStore.getState().items;
-        if (items.length > 0) {
+        if (items.length > 0 && !showPayment && !receiptData) {
+          void refreshActivePromotions();
           setFocusPaymentCustomer(true);
           setShowPayment(true);
         }
@@ -480,7 +496,8 @@ export default function POSClient({
       if (e.key === 'F9' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
         e.preventDefault();
         const items = useCartStore.getState().items;
-        if (items.length > 0 && !showPayment) {
+        if (items.length > 0 && !showPayment && !receiptData) {
+          void refreshActivePromotions();
           setFocusPaymentCustomer(false);
           setShowPayment(true);
         }
@@ -495,16 +512,31 @@ export default function POSClient({
         if (showShortcutsModal) {
           setShowShortcutsModal(false);
         } else if (showPayment) {
+          if (paymentProcessingRef.current) return;
           setShowPayment(false);
           setFocusPaymentCustomer(false);
         } else if (showHeldBillsModal) {
           setShowHeldBillsModal(false);
+        } else if (showQueuedModal) {
+          setShowQueuedModal(false);
+        } else if (showFailedQueueModal) {
+          setShowFailedQueueModal(false);
         } else if (receiptData) {
           handleNewSale();
         }
       }
     },
-    [showPayment, showHeldBillsModal, showShortcutsModal, receiptData, addToast, t]
+    [
+      showPayment,
+      showHeldBillsModal,
+      showQueuedModal,
+      showFailedQueueModal,
+      showShortcutsModal,
+      receiptData,
+      refreshActivePromotions,
+      addToast,
+      t,
+    ]
   );
 
   useEffect(() => {
@@ -513,6 +545,7 @@ export default function POSClient({
   }, [handleKeyDown]);
 
   const handlePaymentSuccess = (saleData: SaleResponse) => {
+    paymentProcessingRef.current = false;
     setShowPayment(false);
     setFocusPaymentCustomer(false);
     setReceiptData({
@@ -542,11 +575,21 @@ export default function POSClient({
       payments: saleData.payments,
     });
 
-    // Update stock counts locally after sale (sum across all unit lines for each product)
-    const soldItems = useCartStore.getState().items;
+    // Update stock counts locally from the committed sale items (fallback to cart only if productId missing)
+    const soldLines = saleData.items.every((si) => Boolean(si.productId))
+      ? saleData.items.map((si) => ({
+          productId: si.productId!,
+          quantity: si.quantity,
+          unitFactor: si.unitFactor ?? 1,
+        }))
+      : useCartStore.getState().items.map((si) => ({
+          productId: si.productId,
+          quantity: si.quantity,
+          unitFactor: si.unitFactor ?? 1,
+        }));
     setProducts((prev) =>
       prev.map((product) => {
-        const matchingLines = soldItems.filter((si) => si.productId === product.id);
+        const matchingLines = soldLines.filter((si) => si.productId === product.id);
         if (matchingLines.length > 0) {
           const deductedBaseQty = roundQuantity(
             matchingLines.reduce(
@@ -634,8 +677,7 @@ export default function POSClient({
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
-                onClick={() => void handleRunQueueSync()}
-                disabled={isSyncing || !isOnline}
+                onClick={() => setShowQueuedModal(true)}
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
               >
                 <RefreshCw size={13} strokeWidth={1.75} />
@@ -867,6 +909,89 @@ export default function POSClient({
         </div>
       )}
 
+      {/* Queued Offline Sales Review & Sync Modal */}
+      {showQueuedModal && (
+        <div className="modal-backdrop" onClick={() => setShowQueuedModal(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520 }}>
+            <div className="modal-header">
+              <span className="modal-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <RefreshCw size={16} strokeWidth={1.75} />
+                {t('Queued Offline Sales', 'စာရင်းသွင်းရန် စောင့်ဆိုင်းနေသော အရောင်းများ')} ({queuedSales.length})
+              </span>
+              <button
+                className="btn btn-ghost btn-icon"
+                type="button"
+                onClick={() => setShowQueuedModal(false)}
+              >
+                <X size={16} strokeWidth={1.75} />
+              </button>
+            </div>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}>
+              {queuedSales.length === 0 ? (
+                <div className="empty-state">
+                  <div className="empty-state-title">{t('No queued sales', 'စောင့်ဆိုင်းနေသော အရောင်း မရှိပါ')}</div>
+                </div>
+              ) : (
+                <>
+                  <div className="flex justify-between items-center" style={{ marginBottom: 4 }}>
+                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
+                      {isOnline
+                        ? t('Ready to sync with server', 'ဆာဗာသို့ စာရင်းသွင်းရန် အသင့်ဖြစ်ပါပြီ')
+                        : t('Waiting for internet connection', 'အင်တာနက် ပြန်လည်ချိတ်ဆက်ရန် စောင့်ဆိုင်းနေသည်')}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={isSyncing || !isOnline}
+                      onClick={() => void handleRunQueueSync()}
+                    >
+                      {isSyncing ? t('Syncing...', 'ချိတ်ဆက်နေသည်...') : t('Sync All Now', 'အားလုံး စာရင်းသွင်းရန်')}
+                    </button>
+                  </div>
+                  {queuedSales.map((sale) => (
+                    <div
+                      key={sale.clientSaleId}
+                      style={{
+                        border: '1px solid var(--border-default)',
+                        borderRadius: 'var(--radius-md)',
+                        padding: 'var(--space-sm) var(--space-md)',
+                      }}
+                    >
+                      <div className="flex justify-between items-center" style={{ marginBottom: 4 }}>
+                        <strong style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)' }}>
+                          {sale.previewReceipt.invoiceNumber}
+                        </strong>
+                        <strong style={{ color: 'var(--primary)' }}>
+                          {formatCurrency(sale.previewReceipt.totalAmount)}
+                        </strong>
+                      </div>
+                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginBottom: sale.lastError ? 4 : 8 }}>
+                        {formatDateTime(sale.queuedAt)} · {sale.previewReceipt.paymentMethod}
+                      </div>
+                      {sale.lastError && (
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--warning)', marginBottom: 8 }}>
+                          {sale.lastError}
+                        </div>
+                      )}
+                      <div className="flex gap-xs">
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ color: 'var(--danger)' }}
+                          onClick={() => removeQueuedSale(sale.clientSaleId)}
+                        >
+                          {t('Discard', 'ဖယ်ရှားရန်')}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Failed Offline Sync Review Modal */}
       {showFailedQueueModal && (
         <div className="modal-backdrop" onClick={() => setShowFailedQueueModal(false)}>
@@ -941,8 +1066,12 @@ export default function POSClient({
       {showPayment && (
         <PaymentModal
           onClose={() => {
+            if (paymentProcessingRef.current) return;
             setShowPayment(false);
             setFocusPaymentCustomer(false);
+          }}
+          onProcessingChange={(processing) => {
+            paymentProcessingRef.current = processing;
           }}
           onSuccess={handlePaymentSuccess}
           taxRate={taxRate}
@@ -952,25 +1081,35 @@ export default function POSClient({
         />
       )}
 
-      {/* Camera Barcode Scanner */}
-      <CameraBarcodeModal
-        isOpen={showCameraScanner}
-        continuous
-        onDetected={(code) => {
-          if (addByScannedCode(code)) {
-            addToast(`${t('Added', 'ထည့်ပြီး')}: ${code}`, 'success');
-          } else {
-            addToast(t(`Product not found: ${code}`, `ပစ္စည်းမတွေ့ပါ: ${code}`), 'error');
-          }
-        }}
-        onClose={() => setShowCameraScanner(false)}
-      />
+      {/* Camera Barcode Scanner (strictly mounted when opened so @zxing/browser stays lazy) */}
+      {showCameraScanner && (
+        <CameraBarcodeModal
+          isOpen={showCameraScanner}
+          continuous
+          onDetected={(code) => {
+            const scanResult = addByScannedCode(code);
+            if (scanResult === 'added') {
+              addToast(`${t('Added', 'ထည့်ပြီး')}: ${code}`, 'success');
+            } else if (scanResult === 'out_of_stock') {
+              addToast(
+                `${t('Out of stock / max reached', 'လက်ကျန်မလုံလောက်ပါ')}: ${code}`,
+                'warning'
+              );
+            } else {
+              addToast(t(`Product not found: ${code}`, `ပစ္စည်းမတွေ့ပါ: ${code}`), 'error');
+            }
+          }}
+          onClose={() => setShowCameraScanner(false)}
+        />
+      )}
 
       {/* Keyboard Shortcuts Cheat Sheet */}
-      <KeyboardShortcutsModal
-        isOpen={showShortcutsModal}
-        onClose={() => setShowShortcutsModal(false)}
-      />
+      {showShortcutsModal && (
+        <KeyboardShortcutsModal
+          isOpen={showShortcutsModal}
+          onClose={() => setShowShortcutsModal(false)}
+        />
+      )}
 
       {/* Receipt */}
       {receiptData && (

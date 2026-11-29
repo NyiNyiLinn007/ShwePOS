@@ -65,6 +65,9 @@ export async function generateCashierPerformanceReport(params: {
   if (start > end) {
     throw new ApiError('startDate cannot be after endDate', 400);
   }
+  if (end.getTime() - start.getTime() > 366 * 86_400_000) {
+    throw new ApiError('Date range cannot exceed 366 days', 400);
+  }
 
   const [users, sales, adjustments, overrides, shifts] = await Promise.all([
     prisma.user.findMany({

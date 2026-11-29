@@ -26,6 +26,9 @@ export async function POST(
     const amount = roundMoney(rawAmount);
 
     const updatedShift = await prisma.$transaction(async (tx) => {
+      // Serialize cash drawer movements against concurrent PAID_OUT overdrafts and shift close
+      await tx.$executeRaw`SELECT 1 FROM "Shift" WHERE "id" = ${id} FOR UPDATE`;
+
       const shift = await tx.shift.findUnique({
         where: { id },
         include: {

@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/contexts/ToastContext';
 import { formatCurrency } from '@/lib/utils';
+import { roundMoney } from '@/lib/number';
 import { Plus, Trash2, X, ShoppingBag } from '@/components/ui/Icons';
 
 export interface PurchasePrefillItem {
@@ -83,19 +84,24 @@ export function PurchaseFormModal({
 
   if (!isOpen) return null;
 
-  const subtotal = rows.reduce(
-    (sum, r) => sum + Math.round((parseFloat(r.quantity) || 0) * (parseFloat(r.unitCost) || 0)),
-    0
+  const subtotal = rows.reduce((sum, r) => {
+    const qty = parseFloat(r.quantity) || 0;
+    if (!r.productId || qty <= 0) return sum;
+    const cost = roundMoney(Math.max(0, parseFloat(r.unitCost) || 0));
+    return roundMoney(sum + roundMoney(qty * cost));
+  }, 0);
+  const discountAmount = roundMoney(
+    Math.min(subtotal, Math.max(0, parseFloat(discountStr) || 0))
   );
-  const discountAmount = Math.min(subtotal, Math.max(0, Math.round(parseFloat(discountStr) || 0)));
-  const totalAmount = Math.max(0, subtotal - discountAmount);
+  const totalAmount = roundMoney(Math.max(0, subtotal - discountAmount));
+  const isDefaultFullPayment = paymentMethod !== 'CREDIT' && paidAmountStr.trim() === '';
   const effectivePaid =
     paymentMethod === 'CREDIT'
-      ? Math.min(totalAmount, Math.max(0, parseFloat(paidAmountStr) || 0))
-      : paidAmountStr.trim() === ''
+      ? roundMoney(Math.min(totalAmount, Math.max(0, parseFloat(paidAmountStr) || 0)))
+      : isDefaultFullPayment
         ? totalAmount
-        : Math.min(totalAmount, Math.max(0, parseFloat(paidAmountStr) || 0));
-  const dueAmount = Math.max(0, totalAmount - effectivePaid);
+        : roundMoney(Math.min(totalAmount, Math.max(0, parseFloat(paidAmountStr) || 0)));
+  const dueAmount = roundMoney(Math.max(0, totalAmount - effectivePaid));
 
   function handleSelectProduct(idx: number, productId: string) {
     const product = products.find((p) => p.id === productId);
@@ -105,7 +111,7 @@ export function PurchaseFormModal({
           ? {
               ...row,
               productId,
-              unitCost: product ? String(product.costPrice) : row.unitCost,
+              unitCost: product ? String(product.costPrice) : '0',
             }
           : row
       )
@@ -122,7 +128,7 @@ export function PurchaseFormModal({
       .map((r) => ({
         productId: r.productId,
         quantity: parseFloat(r.quantity),
-        unitCost: Math.max(0, parseFloat(r.unitCost) || 0),
+        unitCost: roundMoney(Math.max(0, parseFloat(r.unitCost) || 0)),
         batchNumber: r.batchNumber.trim() || null,
         expiryDate: r.expiryDate || null,
       }));
@@ -141,7 +147,7 @@ export function PurchaseFormModal({
           supplierId,
           items: validItems,
           discountAmount,
-          paidAmount: effectivePaid,
+          ...(isDefaultFullPayment ? {} : { paidAmount: effectivePaid }),
           paymentMethod,
           notes: notes.trim() || null,
         }),

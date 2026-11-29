@@ -52,6 +52,7 @@ export default async function CustomersPage() {
         status: { in: ['COMPLETED', 'PARTIALLY_REFUNDED'] },
       },
       _count: { id: true },
+      _max: { createdAt: true },
     }),
     prisma.sale.findMany({
       where: {
@@ -65,9 +66,13 @@ export default async function CustomersPage() {
   ]);
 
   const countByCustomer = new Map<string, number>();
+  const lastPurchaseByCustomer = new Map<string, Date>();
   for (const row of purchaseCounts) {
     if (row.customerId) {
       countByCustomer.set(row.customerId, row._count.id);
+      if (row._max.createdAt) {
+        lastPurchaseByCustomer.set(row.customerId, row._max.createdAt);
+      }
     }
   }
 
@@ -80,7 +85,7 @@ export default async function CustomersPage() {
   }
 
   const customersWithStats = customers.map((customer) => {
-    const lastSale = customer.sales[0] || null;
+    const lastPurchaseDate = lastPurchaseByCustomer.get(customer.id) ?? null;
     const unpaidSales = unpaidByCustomer.get(customer.id) ?? [];
 
     // Merge latest 20 sales + ALL unpaid credit sales so Credit Statements never truncate debt
@@ -107,7 +112,7 @@ export default async function CustomersPage() {
       createdAt: customer.createdAt.toISOString(),
       updatedAt: customer.updatedAt.toISOString(),
       purchaseCount: countByCustomer.get(customer.id) ?? 0,
-      lastPurchaseDate: lastSale?.createdAt ? lastSale.createdAt.toISOString() : null,
+      lastPurchaseDate: lastPurchaseDate ? lastPurchaseDate.toISOString() : null,
       recentSales: mergedSales.map((s) => ({
         id: s.id,
         invoiceNumber: s.invoiceNumber,

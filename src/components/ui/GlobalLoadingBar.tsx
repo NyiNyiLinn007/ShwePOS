@@ -28,6 +28,7 @@ export function GlobalLoadingBar() {
 
   const apiCountRef = useRef(0);
   const mutationCountRef = useRef(0);
+  const barVisibleRef = useRef(false);
   const apiDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mutationDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const navSafetyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -56,6 +57,7 @@ export function GlobalLoadingBar() {
 
     const handleClick = (event: MouseEvent) => {
       if (
+        event.defaultPrevented ||
         event.button !== 0 ||
         event.metaKey ||
         event.ctrlKey ||
@@ -74,6 +76,13 @@ export function GlobalLoadingBar() {
       const href = anchor.getAttribute('href') || '';
       if (isInternalNavigationUrl(href, window.location.href)) {
         startNav();
+      } else {
+        // Clicking the current route while an earlier navigation is still pending cancels the bar
+        setIsNavigating(false);
+        if (navSafetyTimerRef.current) {
+          clearTimeout(navSafetyTimerRef.current);
+          navSafetyTimerRef.current = null;
+        }
       }
     };
 
@@ -81,10 +90,10 @@ export function GlobalLoadingBar() {
       startNav();
     };
 
-    document.addEventListener('click', handleClick, true);
+    document.addEventListener('click', handleClick, false);
     window.addEventListener('popstate', handlePopState);
     return () => {
-      document.removeEventListener('click', handleClick, true);
+      document.removeEventListener('click', handleClick, false);
       window.removeEventListener('popstate', handlePopState);
       if (navSafetyTimerRef.current) clearTimeout(navSafetyTimerRef.current);
     };
@@ -183,8 +192,9 @@ export function GlobalLoadingBar() {
   // Smooth trickle progress curve
   useEffect(() => {
     if (isActive) {
+      barVisibleRef.current = true;
       setBarVisible(true);
-      setProgress((prev) => (prev < 20 ? 22 : prev));
+      setProgress((prev) => (prev < 20 || prev >= 100 ? 22 : prev));
 
       const trickle = setInterval(() => {
         setProgress((prev) => {
@@ -197,21 +207,19 @@ export function GlobalLoadingBar() {
       return () => clearInterval(trickle);
     }
 
-    if (!barVisible) return;
+    if (!barVisibleRef.current) return;
 
     setProgress(100);
     const hideTimer = setTimeout(() => {
+      barVisibleRef.current = false;
       setBarVisible(false);
-    }, 240);
-    const resetTimer = setTimeout(() => {
       setProgress(0);
-    }, 480);
+    }, 260);
 
     return () => {
       clearTimeout(hideTimer);
-      clearTimeout(resetTimer);
     };
-  }, [isActive, barVisible]);
+  }, [isActive]);
 
   // Never show admin progress chrome on secondary customer-facing display
   if (pathname === '/pos/display') {

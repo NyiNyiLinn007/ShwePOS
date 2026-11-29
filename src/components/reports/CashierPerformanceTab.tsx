@@ -82,7 +82,18 @@ export function CashierPerformanceTab({
       const res = await fetch(
         `/api/reports/cashier-performance?startDate=${startDate}&endDate=${endDate}`
       );
-      if (res.ok) setData(await res.json());
+      if (!res.ok) {
+        let msg = tRef.current('Failed to load cashier analytics', 'ဝန်ထမ်းစွမ်းဆောင်ရည် ဖတ်မရပါ');
+        try {
+          const errJson = await res.json();
+          if (errJson?.error) msg = String(errJson.error);
+        } catch {
+          // keep fallback
+        }
+        addToast(msg, 'error');
+        return;
+      }
+      setData(await res.json());
     } catch {
       addToast(tRef.current('Failed to load cashier analytics', 'ဝန်ထမ်းစွမ်းဆောင်ရည် ဖတ်မရပါ'), 'error');
     } finally {

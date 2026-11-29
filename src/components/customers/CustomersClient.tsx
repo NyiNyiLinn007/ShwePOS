@@ -45,8 +45,17 @@ export function CustomersClient({ initialCustomers, userRole = 'ADMIN' }: Custom
   const { language, t } = useI18n();
 
   const [customers, setCustomers] = useState<CustomerData[]>(initialCustomers);
+  const [selectedCustomer, setSelectedCustomer] = useState<CustomerData | null>(null);
+  const [statementCustomer, setStatementCustomer] = useState<CustomerData | null>(null);
+
   useEffect(() => {
     setCustomers(initialCustomers);
+    setSelectedCustomer((prev) =>
+      prev ? (initialCustomers.find((c) => c.id === prev.id) ?? null) : null
+    );
+    setStatementCustomer((prev) =>
+      prev ? (initialCustomers.find((c) => c.id === prev.id) ?? null) : null
+    );
   }, [initialCustomers]);
 
   const [search, setSearch] = useState('');
@@ -60,8 +69,6 @@ export function CustomersClient({ initialCustomers, userRole = 'ADMIN' }: Custom
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<CustomerData | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [selectedCustomer, setSelectedCustomer] = useState<CustomerData | null>(null);
-  const [statementCustomer, setStatementCustomer] = useState<CustomerData | null>(null);
 
   // Debt Repayment Modal State
   const [repayTarget, setRepayTarget] = useState<CustomerData | null>(null);

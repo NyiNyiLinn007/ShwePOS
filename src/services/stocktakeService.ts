@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import prisma from '@/lib/prisma';
 import { ApiError, type AuthUser } from '@/lib/apiAuth';
 import { roundMoney, serializePrismaData, toNumber } from '@/lib/number';
@@ -131,6 +132,9 @@ export async function createStocktakeSession(input: CreateStocktakeInput, user: 
 export async function updateStocktakeItems(id: string, input: UpdateStocktakeItemsInput) {
   const updated = await prisma.$transaction(
     async (tx) => {
+      // Lock the StocktakeSession row to serialize saves against concurrent complete/cancel
+      await tx.$executeRaw`SELECT 1 FROM "StocktakeSession" WHERE "id" = ${id} FOR UPDATE`;
+
       const session = await tx.stocktakeSession.findUnique({
         where: { id },
         include: {
@@ -216,6 +220,9 @@ export async function completeStocktakeSession(
 ) {
   const completed = await prisma.$transaction(
     async (tx) => {
+      // Lock the StocktakeSession row BEFORE reading session.items so concurrent saves finish first
+      await tx.$executeRaw`SELECT 1 FROM "StocktakeSession" WHERE "id" = ${id} FOR UPDATE`;
+
       const session = await tx.stocktakeSession.findUnique({
         where: { id },
         include: { items: true },
@@ -238,7 +245,18 @@ export async function completeStocktakeSession(
         throw new ApiError('Stocktake session was already finalized or cancelled', 409);
       }
 
-      const productIds = session.items.map((i) => i.productId);
+      const productIds = [...new Set(session.items.map((i) => i.productId))].sort();
+      if (productIds.length > 0) {
+        // Lock all referenced Product rows in deterministic sorted ID order so concurrent POS sales
+        // or PO receipts serialize cleanly instead of being overwritten by absolute stock adjustments
+        await tx.$executeRaw`
+          SELECT "id" FROM "Product"
+          WHERE "id" IN (${Prisma.join(productIds)})
+          ORDER BY "id"
+          FOR UPDATE
+        `;
+      }
+
       const liveProducts = await tx.product.findMany({
         where: { id: { in: productIds } },
         select: { id: true, stockQuantity: true, costPrice: true, unit: true },
@@ -275,6 +293,7 @@ export async function completeStocktakeSession(
           where: { id: item.id },
           data: {
             countedQty: effectiveCounted,
+            unitCost,
             varianceQty: actualAdjustment,
             varianceValue,
           },
@@ -341,18 +360,21 @@ export async function completeStocktakeSession(
 }
 
 export async function cancelStocktakeSession(id: string) {
-  const claimed = await prisma.stocktakeSession.updateMany({
-    where: { id, status: 'IN_PROGRESS' },
-    data: { status: 'CANCELLED' },
-  });
-  if (claimed.count === 0) {
-    const existing = await prisma.stocktakeSession.findUnique({ where: { id }, select: { id: true } });
+  const cancelled = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT 1 FROM "StocktakeSession" WHERE "id" = ${id} FOR UPDATE`;
+    const existing = await tx.stocktakeSession.findUnique({
+      where: { id },
+      select: { id: true, status: true },
+    });
     if (!existing) throw new ApiError('Stocktake session not found', 404);
-    throw new ApiError('Only IN_PROGRESS stocktake sessions can be cancelled', 409);
-  }
-  const cancelled = await prisma.stocktakeSession.findUniqueOrThrow({
-    where: { id },
-    include: sessionDetailInclude,
+    if (existing.status !== 'IN_PROGRESS') {
+      throw new ApiError('Only IN_PROGRESS stocktake sessions can be cancelled', 409);
+    }
+    return tx.stocktakeSession.update({
+      where: { id },
+      data: { status: 'CANCELLED' },
+      include: sessionDetailInclude,
+    });
   });
   return serializePrismaData(cancelled);
 }

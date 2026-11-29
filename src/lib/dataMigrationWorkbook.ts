@@ -56,9 +56,9 @@ const PALETTE = {
   neutralText: '#334155',
 } as const;
 
-function sanitizeFormulaText(text: string): string {
-  // Prevent spreadsheet formula injection when user-supplied text starts with =, +, -, @
-  return /^[=+\-@]/.test(text) ? `'${text}` : text;
+export function sanitizeFormulaText(text: string): string {
+  // Prevent spreadsheet formula injection for =, +, -, @ (including leading whitespace/tab/CR)
+  return /^[\s]*[=+\-@]|^[\t\r]/.test(text) ? `'${text}` : text;
 }
 
 function unwrapPrimitive(value: unknown): string | number | boolean | Date | null {
