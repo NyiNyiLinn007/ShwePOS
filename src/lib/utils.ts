@@ -95,16 +95,41 @@ export function cn(...classes: (string | undefined | null | false)[]): string {
   return classes.filter(Boolean).join(' ');
 }
 
+function splitGraphemes(value: string): string[] {
+  if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
+    const seg = new Intl.Segmenter('en', { granularity: 'grapheme' });
+    return Array.from(seg.segment(value), (s) => s.segment);
+  }
+  return Array.from(value);
+}
+
 /**
- * Get initials from a name string.
+ * Safely extract the first visible grapheme cluster (preserving Myanmar combining marks
+ * like "ရွှေ" instead of splitting UTF-16 code units).
+ */
+export function getFirstGrapheme(text: string, fallback = 'S'): string {
+  const trimmed = (text || '').trim();
+  if (!trimmed) return fallback;
+  const cleaned = trimmed.replace(/^[^\p{L}\p{M}\p{N}]+/u, '') || trimmed;
+  const first = splitGraphemes(cleaned)[0] ?? fallback;
+  return first.toUpperCase();
+}
+
+/**
+ * Get initials from a name string cleanly across English, Myanmar grapheme clusters,
+ * extra spaces, and leading punctuation.
  * Example: getInitials("Aung Ko") => "AK"
  */
 export function getInitials(name: string): string {
-  return name
-    .split(' ')
-    .filter((part) => part.length > 0)
-    .map((part) => part[0].toUpperCase())
+  const parts = (name || '')
+    .trim()
+    .split(/\s+/)
+    .map((part) => part.replace(/^[^\p{L}\p{M}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, ''))
+    .filter((part) => part.length > 0);
+  if (parts.length === 0) return '';
+  return parts
     .slice(0, 2)
+    .map((part) => (splitGraphemes(part)[0] ?? '').toUpperCase())
     .join('');
 }
 
@@ -337,5 +362,41 @@ export function getExpiryInfo(
     return { status: 'expiring_soon', diffDays, date: exp };
   }
   return { status: 'valid', diffDays, date: exp };
+}
+
+/**
+ * Extract clean 2-character enterprise monogram initials from a product name,
+ * ignoring parenthetical packaging suffixes like "(10 pcs)", punctuation ("&", "-"),
+ * and standalone size/weight tokens like "330ml" or "500g".
+ */
+export function extractProductInitials(name: string): string {
+  const cleaned = (name || '')
+    .replace(/\([^)]*\)/g, ' ')
+    .trim();
+
+  const rawTokens = cleaned
+    .split(/[\s\-/&+,]+/)
+    .map((tok) => tok.replace(/^[^\p{L}\p{M}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, ''))
+    .filter(Boolean);
+
+  const UNIT_SIZE_TOKEN_RE =
+    /^\d+(?:\.\d+)?(?:ml|l|g|kg|mg|oz|lb|pcs?|pack|box|can|btl|bottle|mm|cm|m|in)?$/i;
+  const meaningfulTokens = rawTokens.filter((tok) => !UNIT_SIZE_TOKEN_RE.test(tok));
+  const letterTokens = meaningfulTokens.filter((tok) => /^\p{L}/u.test(tok));
+  const tokens =
+    letterTokens.length > 0
+      ? letterTokens
+      : meaningfulTokens.length > 0
+        ? meaningfulTokens
+        : rawTokens;
+  if (tokens.length === 0) return '';
+
+  if (tokens.length >= 2) {
+    const first = splitGraphemes(tokens[0])[0] ?? '';
+    const second = splitGraphemes(tokens[1])[0] ?? '';
+    return `${first}${second}`.toUpperCase();
+  }
+
+  return splitGraphemes(tokens[0]).slice(0, 2).join('').toUpperCase();
 }
 

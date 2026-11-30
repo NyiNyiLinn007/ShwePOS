@@ -234,7 +234,7 @@ export default function Cart({
               <div key={lineKey} className="pos-cart-item" style={{ flexWrap: 'wrap' }}>
                 <div className="pos-cart-item-info" style={{ minWidth: '120px' }}>
                   <div className="pos-cart-item-name" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                    <span>{item.name}</span>
+                    <span>{language === 'mm' && item.nameMm ? item.nameMm : item.name}</span>
                     {hasAltUnits && (
                       <select
                         className="input"

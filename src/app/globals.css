@@ -99,7 +99,7 @@
   --z-sticky: 200;
   --z-modal-backdrop: 300;
   --z-modal: 400;
-  --z-toast: 500;
+  --z-toast: 1500;
 
   /* Layout */
   --sidebar-width: 248px;
@@ -873,7 +873,7 @@ select.input {
   top: 0;
   left: 0;
   bottom: 0;
-  z-index: var(--z-sticky);
+  z-index: calc(var(--z-sticky) + 20);
   transition: width var(--transition-base);
 }
 
@@ -1199,8 +1199,34 @@ body.pos-fullscreen .sidebar {
   display: none;
 }
 
-body.pos-fullscreen .main-content {
+body.pos-fullscreen .main-content,
+body.pos-fullscreen .sidebar.collapsed + .main-content {
   margin-left: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+}
+
+body.pos-fullscreen .pos-layout {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+
+body.pos-fullscreen .pos-cart {
+  height: 100%;
+  min-height: 0;
+}
+
+body.pos-fullscreen .subscription-banner-stack {
+  margin-bottom: 0 !important;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+  flex-shrink: 0;
 }
 
 /* ---- POS Specific ---- */
@@ -1222,6 +1248,8 @@ body.pos-fullscreen .main-content {
   display: flex;
   align-items: center;
   gap: var(--space-md);
+  min-height: 73px;
+  flex-shrink: 0;
   padding: var(--space-md) var(--space-lg);
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-primary);
@@ -1338,6 +1366,7 @@ kbd {
   align-items: center;
   gap: var(--space-sm);
   min-height: 34px;
+  flex-shrink: 0;
   padding: 6px var(--space-lg);
   color: var(--text-muted);
   background: var(--bg-secondary);
@@ -1542,6 +1571,7 @@ kbd {
 .pos-categories {
   display: flex;
   gap: var(--space-sm);
+  flex-shrink: 0;
   padding: var(--space-md) var(--space-lg);
   overflow-x: auto;
   border-bottom: 1px solid var(--border-subtle);
@@ -1690,6 +1720,8 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  min-height: 73px;
+  flex-shrink: 0;
   padding: var(--space-md) var(--space-lg);
   border-bottom: 1px solid var(--border-subtle);
 }
@@ -1892,7 +1924,7 @@ kbd {
   align-items: center;
   gap: var(--space-md);
   padding: var(--space-md) var(--space-lg);
-  background: var(--bg-secondary);
+  background: var(--bg-primary);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-lg);
@@ -1901,10 +1933,15 @@ kbd {
   animation: slideRight var(--transition-base) ease;
 }
 
-.toast-success { border-left: 3px solid var(--success); }
-.toast-error { border-left: 3px solid var(--danger); }
-.toast-warning { border-left: 3px solid var(--warning); }
-.toast-info { border-left: 3px solid var(--info); }
+.toast-success { border-left: 4px solid var(--success); }
+.toast-error { border-left: 4px solid var(--danger); }
+.toast-warning { border-left: 4px solid var(--warning); }
+.toast-info { border-left: 4px solid var(--info); }
+
+.toast-success .toast-icon { color: var(--success); }
+.toast-error .toast-icon { color: var(--danger); }
+.toast-warning .toast-icon { color: var(--warning); }
+.toast-info .toast-icon { color: var(--info); }
 
 .toast-message {
   flex: 1;
@@ -2523,7 +2560,7 @@ kbd {
     position: fixed;
     top: var(--space-md);
     left: var(--space-md);
-    z-index: var(--z-sticky);
+    z-index: calc(var(--z-sticky) + 10);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -2540,7 +2577,7 @@ kbd {
   .mobile-nav-backdrop {
     position: fixed;
     inset: 0;
-    z-index: calc(var(--z-sticky) - 1);
+    z-index: calc(var(--z-sticky) + 15);
     display: block;
     width: 100%;
     height: 100%;
@@ -2557,10 +2594,13 @@ kbd {
     display: none;
   }
 
-  .pos-layout {
+  .pos-layout,
+  body.pos-fullscreen .pos-layout {
     display: block;
     position: relative;
-    height: 100svh;
+    flex: 1;
+    min-height: 0;
+    height: 100%;
     overflow: hidden;
   }
 
@@ -2610,10 +2650,11 @@ kbd {
     height: 52px;
   }
 
-  .pos-cart {
+  .pos-cart,
+  body.pos-fullscreen .pos-cart {
     position: fixed;
     inset: auto 0 0;
-    z-index: var(--z-modal);
+    z-index: calc(var(--z-modal-backdrop) - 10);
     height: min(82svh, 680px);
     border: 1px solid var(--border-default);
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
@@ -2625,7 +2666,7 @@ kbd {
   .pos-cart-backdrop {
     position: fixed;
     inset: 0;
-    z-index: calc(var(--z-modal) - 1);
+    z-index: calc(var(--z-modal-backdrop) - 11);
     display: block;
     width: 100%;
     height: 100%;

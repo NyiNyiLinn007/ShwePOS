@@ -112,9 +112,37 @@ export function BillingClient({ initialData, canEditBilling }: BillingClientProp
     setData(initialData);
   }, [initialData]);
   const paidPlans = data.plans.filter((p) => p.code !== 'FREE' && p.isActive);
+  const currentPlanObj = data.plans.find((p) => p.code === data.store.planCode);
+  const currentSortOrder = currentPlanObj?.sortOrder ?? 0;
+  const isIndefiniteActivePaid =
+    data.store.planCode !== 'FREE' &&
+    data.store.subscriptionStatus === 'ACTIVE' &&
+    !data.store.currentPeriodEnd &&
+    !data.store.trialEndsAt;
+  const hasActiveFinitePaidPeriod =
+    data.store.planCode !== 'FREE' &&
+    (data.store.subscriptionStatus === 'ACTIVE' || data.store.subscriptionStatus === 'PAST_DUE') &&
+    Boolean(
+      data.store.currentPeriodEnd &&
+        new Date(data.store.currentPeriodEnd).getTime() > Date.now()
+    );
+  const selectablePaidPlans = paidPlans.filter((p) => {
+    if (isIndefiniteActivePaid && currentPlanObj) {
+      return p.sortOrder > currentSortOrder;
+    }
+    if (hasActiveFinitePaidPeriod && currentPlanObj && p.code !== data.store.planCode) {
+      return p.sortOrder >= currentSortOrder;
+    }
+    return true;
+  });
+
+  const pendingSlipCount = data.requests.filter((r) => r.status === 'PENDING').length;
+  const reachedPendingLimit = pendingSlipCount >= 2;
 
   // Slip upload state
-  const [targetPlanCode, setTargetPlanCode] = useState(paidPlans[0]?.code ?? 'PRO');
+  const [targetPlanCode, setTargetPlanCode] = useState(
+    selectablePaidPlans[0]?.code ?? paidPlans[0]?.code ?? 'PRO'
+  );
   const [billingCycle, setBillingCycle] = useState<'MONTHLY' | 'YEARLY'>('MONTHLY');
   const [paymentProvider, setPaymentProvider] = useState<'KBZPAY' | 'WAVEPAY' | 'BANK_TRANSFER'>('KBZPAY');
   const [transactionRef, setTransactionRef] = useState('');
@@ -139,7 +167,8 @@ export function BillingClient({ initialData, canEditBilling }: BillingClientProp
     router.refresh();
   }
 
-  const selectedPlanObj = paidPlans.find((p) => p.code === targetPlanCode) ?? paidPlans[0];
+  const selectedPlanObj =
+    selectablePaidPlans.find((p) => p.code === targetPlanCode) ?? selectablePaidPlans[0];
   const payableMmk = selectedPlanObj
     ? billingCycle === 'YEARLY'
       ? selectedPlanObj.yearlyPriceMmk
@@ -190,7 +219,34 @@ export function BillingClient({ initialData, canEditBilling }: BillingClientProp
       });
       const json = await res.json();
       if (!res.ok) {
-        addToast(json.error || t('Failed to submit payment slip', 'ငွေလွှဲဘောင်ချာ တင်သွင်းမရပါ'), 'error');
+        const msg =
+          json.code === 'PLAN_ALREADY_INDEFINITE'
+            ? t(
+                `Your store already holds an active indefinite ${data.store.planCode} plan. Please select a higher-tier plan to upgrade.`,
+                `သင့်ဆိုင်တွင် သက်တမ်းကန့်သတ်ချက်မရှိသော ${data.store.planCode} Plan ပွင့်နေပြီးဖြစ်ပါသည်။ ပိုမိုမြင့်မားသော Plan သို့သာ အဆင့်မြှင့်တင်နိုင်ပါသည်။`
+              )
+            : json.code === 'PLAN_DOWNGRADE_BLOCKED'
+              ? t(
+                  `Cannot switch to a lower-tier plan while your active ${data.store.planCode} period is still valid.`,
+                  `လက်ရှိ ${data.store.planCode} Plan သက်တမ်းကျန်နေသေးချိန်တွင် အဆင့်ပိုနိမ့်သော Plan သို့ မပြောင်းနိုင်ပါ။`
+                )
+              : json.code === 'TOO_MANY_PENDING_REQUESTS'
+                ? t(
+                    'You already have pending payment requests under review. Please wait for approval.',
+                    'စစ်ဆေးနေဆဲ ငွေလွှဲဘောင်ချာ ၂ ခု ရှိနေပြီးဖြစ်ပါသည်။ အတည်ပြုပြီးသည်အထိ ခေတ္တစောင့်ဆိုင်းပေးပါ။'
+                  )
+                : json.code === 'DUPLICATE_TRANSACTION_REF'
+                  ? t(
+                      'This transaction reference has already been submitted. Please verify your payment reference.',
+                      'ဤငွေလွှဲနံပါတ်ကို ယခင်က တင်သွင်းပြီးဖြစ်ပါသည်။ ငွေလွှဲနံပါတ်ကို ပြန်လည်စစ်ဆေးပါ။'
+                    )
+                  : json.code === 'STORE_SUSPENDED'
+                    ? t(
+                        'Your store is currently suspended. Please contact ShwePOS support.',
+                        'သင့်ဆိုင်အား ယာယီရပ်ဆိုင်းထားပါသည်။ ShwePOS ဝန်ဆောင်မှုဌာနသို့ ဆက်သွယ်ပါ။'
+                      )
+                    : json.error || t('Failed to submit payment slip', 'ငွေလွှဲဘောင်ချာ တင်သွင်းမရပါ');
+        addToast(msg, 'error');
         return;
       }
 
@@ -225,7 +281,19 @@ export function BillingClient({ initialData, canEditBilling }: BillingClientProp
       });
       const json = await res.json();
       if (!res.ok) {
-        addToast(json.error || t('Invalid voucher code', 'Voucher ကုဒ် မမှန်ကန်ပါ'), 'error');
+        const msg =
+          json.code === 'PLAN_ALREADY_INDEFINITE'
+            ? t(
+                `Your store already holds an active indefinite ${data.store.planCode} plan. Only higher-tier vouchers can be redeemed.`,
+                `သင့်ဆိုင်တွင် သက်တမ်းကန့်သတ်ချက်မရှိသော ${data.store.planCode} Plan ပွင့်နေပြီးဖြစ်ပါသည်။ ပိုမိုမြင့်မားသော Plan Voucher များကိုသာ အသုံးပြုနိုင်ပါသည်။`
+              )
+            : json.code === 'PLAN_DOWNGRADE_BLOCKED'
+              ? t(
+                  `Cannot redeem a lower-tier voucher while your active ${data.store.planCode} period is still valid.`,
+                  `လက်ရှိ ${data.store.planCode} Plan သက်တမ်းကျန်နေသေးချိန်တွင် အဆင့်ပိုနိမ့်သော Voucher ကို အသုံးမပြုနိုင်ပါ။`
+                )
+              : json.error || t('Invalid voucher code', 'Voucher ကုဒ် မမှန်ကန်ပါ');
+        addToast(msg, 'error');
         return;
       }
       addToast(
@@ -319,7 +387,7 @@ export function BillingClient({ initialData, canEditBilling }: BillingClientProp
               </div>
             </div>
 
-            {expiryDate && (
+            {expiryDate ? (
               <div style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
                 <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
                   {data.store.subscriptionStatus === 'TRIALING'
@@ -337,7 +405,16 @@ export function BillingClient({ initialData, canEditBilling }: BillingClientProp
                   )}
                 </div>
               </div>
-            )}
+            ) : isIndefiniteActivePaid ? (
+              <div style={{ textAlign: 'right' }}>
+                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
+                  {t('Plan Validity', 'Plan သက်တမ်း')}
+                </div>
+                <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)', color: 'var(--success)' }}>
+                  {t('No Expiry (Indefinite)', 'သက်တမ်းကန့်သတ်ချက်မရှိ')}
+                </div>
+              </div>
+            ) : null}
           </div>
 
           <div
@@ -402,16 +479,49 @@ export function BillingClient({ initialData, canEditBilling }: BillingClientProp
               <div>
                 <h3 className="heading-4" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <Sparkles size={17} style={{ color: 'var(--primary)' }} />
-                  {t('Upgrade or Renew via KBZPay / WavePay', 'KBZPay / WavePay ဖြင့် အဆင့်မြှင့် / သက်တမ်းတိုးမည်')}
+                  {isIndefiniteActivePaid
+                    ? t('Upgrade to a Higher Plan', 'ပိုမိုမြင့်မားသော Plan သို့ အဆင့်မြှင့်မည်')
+                    : t('Upgrade or Renew via KBZPay / WavePay', 'KBZPay / WavePay ဖြင့် အဆင့်မြှင့် / သက်တမ်းတိုးမည်')}
                 </h3>
                 <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 2 }}>
-                  {t(
-                    'Transfer the exact amount, upload your receipt slip, and enter your transaction reference.',
-                    'ကျသင့်ငွေလွှဲပြီး ငွေလွှဲဘောင်ချာပုံနှင့် ငွေလွှဲနံပါတ်ကို ထည့်သွင်းပေးပို့ပါ။'
-                  )}
+                  {isIndefiniteActivePaid
+                    ? t(
+                        `Your store holds an active indefinite ${data.store.planCode} plan (no expiry). Payment is only needed if upgrading to a higher tier.`,
+                        `သင့်ဆိုင်တွင် သက်တမ်းကန့်သတ်ချက်မရှိသော ${data.store.planCode} Plan ပွင့်နေပြီးဖြစ်ပါသည်။ ပိုမိုမြင့်မားသော Plan သို့ အဆင့်မြှင့်လိုမှသာ ငွေပေးချေရန် လိုအပ်ပါသည်။`
+                      )
+                    : t(
+                        'Transfer the exact amount, upload your receipt slip, and enter your transaction reference.',
+                        'ကျသင့်ငွေလွှဲပြီး ငွေလွှဲဘောင်ချာပုံနှင့် ငွေလွှဲနံပါတ်ကို ထည့်သွင်းပေးပို့ပါ။'
+                      )}
                 </p>
               </div>
 
+              {selectablePaidPlans.length === 0 ? (
+                <div
+                  style={{
+                    padding: 'var(--space-md)',
+                    borderRadius: 'var(--radius-md)',
+                    background: 'var(--success-light)',
+                    border: '1px solid color-mix(in srgb, var(--success) 35%, var(--border-default))',
+                    color: 'var(--success)',
+                    fontSize: 'var(--text-sm)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                  }}
+                >
+                  <CheckCircle2 size={16} style={{ flexShrink: 0 }} />
+                  <span>
+                    {isIndefiniteActivePaid
+                      ? t(
+                          `Your store is already on the highest available indefinite ${data.store.planCode} plan — no renewal payment is required.`,
+                          `သင့်ဆိုင်သည် အမြင့်ဆုံး သက်တမ်းကန့်သတ်ချက်မရှိ ${data.store.planCode} Plan ဖြစ်နေပြီးဖြစ်၍ ထပ်မံငွေပေးချေရန် မလိုအပ်ပါ။`
+                        )
+                      : t('No paid plans are currently available.', 'လက်ရှိ ရွေးချယ်နိုင်သော Paid Plan မရှိသေးပါ။')}
+                  </span>
+                </div>
+              ) : (
+                <>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-sm)' }}>
                 <div className="input-group">
                   <label className="input-label">{t('Select Plan', 'Plan ရွေးပါ')}</label>
@@ -419,9 +529,9 @@ export function BillingClient({ initialData, canEditBilling }: BillingClientProp
                     className="input"
                     value={selectedPlanObj?.code ?? ''}
                     onChange={(e) => setTargetPlanCode(e.target.value)}
-                    disabled={paidPlans.length === 0}
+                    disabled={selectablePaidPlans.length === 0}
                   >
-                    {paidPlans.map((p) => (
+                    {selectablePaidPlans.map((p) => (
                       <option key={p.code} value={p.code}>
                         {language === 'mm' ? p.nameMm : p.nameEn} ({p.code})
                       </option>
@@ -558,8 +668,8 @@ export function BillingClient({ initialData, canEditBilling }: BillingClientProp
                 >
                   <QrCode size={15} />
                   {t(
-                    'Payment account QR can be configured in Super Admin Platform Settings.',
-                    'ငွေလွှဲအကောင့် QR ကို Super Admin ဆက်တင်တွင် ထည့်သွင်းနိုင်ပါသည်။'
+                    'Payment QR is not configured yet. Please contact support for transfer account details.',
+                    'ငွေလွှဲ QR အချက်အလက် မထည့်သွင်းရသေးပါ။ ငွေလွှဲအကောင့်အတွက် ဝန်ဆောင်မှုဌာနသို့ ဆက်သွယ်မေးမြန်းပါ။'
                   )}
                 </div>
               )}
@@ -634,11 +744,36 @@ export function BillingClient({ initialData, canEditBilling }: BillingClientProp
                 />
               </div>
 
-              <button type="submit" className="btn btn-primary" disabled={submittingSlip}>
+              {reachedPendingLimit && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 'var(--radius-md)',
+                    background: 'var(--warning-light)',
+                    border: '1px solid color-mix(in srgb, var(--warning) 40%, var(--border-default))',
+                    color: 'var(--warning)',
+                    fontSize: 'var(--text-xs)',
+                    fontWeight: 500,
+                  }}
+                >
+                  {t(
+                    'You already have 2 pending payment requests under review. Please wait for approval before submitting another slip.',
+                    'စစ်ဆေးနေဆဲ ငွေလွှဲဘောင်ချာ ၂ ခု ရှိနေပြီးဖြစ်ပါသည်။ ထပ်မံတင်သွင်းရန် လက်ရှိတင်ထားသော ဘောင်ချာများ အတည်ပြုပြီးသည်အထိ ခေတ္တစောင့်ဆိုင်းပေးပါ။'
+                  )}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={submittingSlip || reachedPendingLimit}
+              >
                 {submittingSlip
                   ? t('Submitting Slip...', 'တင်သွင်းနေသည်...')
                   : t('Submit Payment for Approval', 'အတည်ပြုချက်ယူရန် တင်သွင်းမည်')}
               </button>
+                </>
+              )}
             </form>
 
             {/* Right Column: Voucher Redeem + Support */}

@@ -445,7 +445,7 @@ export function ProductsClient({
               <option value="">{t('All Categories', 'အမျိုးအစားအားလုံး')}</option>
               {categories.map((cat) => (
                 <option key={cat.id} value={cat.id}>
-                  {cat.name}
+                  {language === 'mm' && cat.nameMm ? cat.nameMm : cat.name}
                 </option>
               ))}
             </select>

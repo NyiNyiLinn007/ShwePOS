@@ -95,6 +95,7 @@ export function SubscriptionBanner({
   return (
     <>
       <div
+        className="subscription-banner-stack"
         style={{
           display: 'flex',
           flexDirection: 'column',

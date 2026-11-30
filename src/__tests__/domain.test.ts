@@ -2,9 +2,12 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   calculateTax,
+  extractProductInitials,
   formatCurrency,
   formatQuantity,
   getExpiryInfo,
+  getFirstGrapheme,
+  getInitials,
   getMyanmarDateCompact,
   getMyanmarDateKey,
   getMyanmarHour,
@@ -1070,5 +1073,21 @@ describe('Audit v2 Critical & High Regressions', () => {
       () => validateXlsxContainer(tampered),
       /invalid or oversized ZIP local entry/i
     );
+  });
+
+  it('extracts clean 2-character product monograms without punctuation or unit digits', () => {
+    assert.equal(extractProductInitials('Eggs (10 pcs)'), 'EG');
+    assert.equal(extractProductInitials('Coca-Cola 330ml'), 'CC');
+    assert.equal(extractProductInitials('Head & Shoulders 200ml'), 'HS');
+    assert.equal(extractProductInitials('Pepsi 330ml'), 'PE');
+    assert.equal(extractProductInitials('Alpine Water 1L'), 'AW');
+    assert.equal(extractProductInitials('7Up 330ml'), '7U');
+
+    // Grapheme-safe Myanmar shop/user initials (never splits combining vowels)
+    assert.equal(getFirstGrapheme('ရွှေမီနီမတ်'), 'ရွှေ');
+    assert.equal(getFirstGrapheme('  ShwePOS'), 'S');
+    assert.equal(getInitials('Min  Naing  Win'), 'MN');
+    assert.equal(getInitials('(Admin) Mg'), 'AM');
+    assert.equal(getInitials('ရွှေ မီနီ'), 'ရွှေမီ');
   });
 });

@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { useI18n } from '@/lib/i18n';
-import { formatCurrency, formatQuantity } from '@/lib/utils';
+import { formatCurrency, formatQuantity, getFirstGrapheme } from '@/lib/utils';
 import {
   readCustomerDisplaySnapshot,
   subscribeCustomerDisplay,
@@ -92,7 +92,7 @@ export function CustomerDisplayClient({
                 fontSize: 22,
               }}
             >
-              {businessName.charAt(0).toUpperCase()}
+              {getFirstGrapheme(language === 'mm' && businessNameMm ? businessNameMm : businessName)}
             </div>
           )}
           <div>

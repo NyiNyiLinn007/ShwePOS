@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { signOut } from 'next-auth/react';
 import { useAppStore } from '@/lib/store';
 import { useI18n } from '@/lib/i18n';
+import { getFirstGrapheme, getInitials } from '@/lib/utils';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useCartStore } from '@/store/cartStore';
 import { useOfflineQueueStore } from '@/store/offlineQueueStore';
@@ -64,6 +65,37 @@ export default function Sidebar({
   const [lowStockCount, setLowStockCount] = useState(0);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [isTabletCompact, setIsTabletCompact] = useState(false);
+  const userMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(min-width: 769px) and (max-width: 992px)');
+    const sync = () => setIsTabletCompact(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  useEffect(() => {
+    if (!showUserMenu) return;
+    function handleOutside(e: MouseEvent) {
+      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
+        setShowUserMenu(false);
+      }
+    }
+    function handleKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') setShowUserMenu(false);
+    }
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [showUserMenu]);
+
+  const effectiveCollapsed = (sidebarCollapsed || isTabletCompact) && !mobileOpen;
 
   const canViewInventory = hasModulePermission(
     activeStore.permissions,
@@ -113,15 +145,6 @@ export default function Sidebar({
   });
 
   const sections = ['main', 'management', 'analytics'] as const;
-
-  const getInitials = (name: string): string => {
-    return name
-      .split(' ')
-      .map((n) => n[0])
-      .join('')
-      .toUpperCase()
-      .slice(0, 2);
-  };
 
   const handleLogout = async () => {
     const queuedCount = useOfflineQueueStore.getState().queuedSales.length;
@@ -176,22 +199,22 @@ export default function Sidebar({
         />
       )}
       <aside
-        className={`sidebar${sidebarCollapsed ? ' collapsed' : ''}${mobileOpen ? ' mobile-open' : ''}`}
-        style={sidebarCollapsed ? { width: 'var(--sidebar-collapsed)' } : undefined}
+        className={`sidebar${effectiveCollapsed ? ' collapsed' : ''}${mobileOpen ? ' mobile-open' : ''}`}
+        style={effectiveCollapsed ? { width: 'var(--sidebar-collapsed)' } : undefined}
       >
         {/* Logo */}
         <div className="sidebar-logo">
-          <div className="sidebar-logo-icon">{displayBrand.charAt(0).toUpperCase()}</div>
-          {!sidebarCollapsed && (
+          <div className="sidebar-logo-icon">{getFirstGrapheme(displayBrand)}</div>
+          {!effectiveCollapsed && (
             <span className="sidebar-logo-text">{displayBrand}</span>
           )}
           <button
             className="btn btn-ghost btn-icon"
             onClick={toggleSidebar}
-            style={{ marginLeft: sidebarCollapsed ? 0 : 'auto' }}
+            style={{ marginLeft: effectiveCollapsed ? 0 : 'auto' }}
             aria-label={t('toggleSidebar')}
           >
-            {sidebarCollapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
+            {effectiveCollapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
           </button>
         </div>
 
@@ -200,7 +223,7 @@ export default function Sidebar({
           <StoreSwitcher
             activeStore={activeStore}
             stores={stores}
-            collapsed={sidebarCollapsed}
+            collapsed={effectiveCollapsed}
           />
         )}
 
@@ -214,7 +237,7 @@ export default function Sidebar({
 
             return (
               <div key={section} className="sidebar-section">
-                {!sidebarCollapsed && (
+                {!effectiveCollapsed && (
                   <div className="sidebar-section-title">
                     {t(section)}
                   </div>
@@ -233,17 +256,17 @@ export default function Sidebar({
                       key={item.key}
                       href={item.href}
                       className={`sidebar-link${isActive ? ' active' : ''}`}
-                      title={sidebarCollapsed ? t(item.key) : undefined}
+                      title={effectiveCollapsed ? t(item.key) : undefined}
                       onClick={() => setMobileOpen(false)}
                       style={isPlanLocked && !isActive ? { opacity: 0.72 } : undefined}
                     >
                       <span className="sidebar-link-icon">
                         <NavIcon navKey={item.key} size={17} />
                       </span>
-                      {!sidebarCollapsed && (
+                      {!effectiveCollapsed && (
                         <span>{t(item.key)}</span>
                       )}
-                      {!sidebarCollapsed && isPlanLocked && (
+                      {!effectiveCollapsed && isPlanLocked && (
                         <span
                           title={t('Requires Pro Plan', 'Pro Plan လိုအပ်သည်')}
                           style={{
@@ -256,7 +279,7 @@ export default function Sidebar({
                           <Lock size={13} strokeWidth={1.9} />
                         </span>
                       )}
-                      {!sidebarCollapsed &&
+                      {!effectiveCollapsed &&
                         !isPlanLocked &&
                         item.hasBadge &&
                         lowStockCount > 0 && (
@@ -274,7 +297,7 @@ export default function Sidebar({
           {(activeStore.isOwner ||
             hasModulePermission(activeStore.permissions, 'settings', 'view')) && (
             <div className="sidebar-section">
-              {!sidebarCollapsed && (
+              {!effectiveCollapsed && (
                 <div className="sidebar-section-title">
                   {t('Subscription', 'စာရင်းသွင်းမှု')}
                 </div>
@@ -282,13 +305,13 @@ export default function Sidebar({
               <Link
                 href="/billing"
                 className={`sidebar-link${pathname === '/billing' || pathname.startsWith('/billing/') ? ' active' : ''}`}
-                title={sidebarCollapsed ? t('Billing & Plan', 'Plan နှင့် ငွေပေးချေမှု') : undefined}
+                title={effectiveCollapsed ? t('Billing & Plan', 'Plan နှင့် ငွေပေးချေမှု') : undefined}
                 onClick={() => setMobileOpen(false)}
               >
                 <span className="sidebar-link-icon">
                   <CreditCard size={17} strokeWidth={1.75} />
                 </span>
-                {!sidebarCollapsed && (
+                {!effectiveCollapsed && (
                   <span>{t('Billing & Plan', 'Plan နှင့် ငွေပေးချေမှု')}</span>
                 )}
               </Link>
@@ -297,7 +320,7 @@ export default function Sidebar({
 
           {isPlatformAdmin && (
             <div className="sidebar-section">
-              {!sidebarCollapsed && (
+              {!effectiveCollapsed && (
                 <div className="sidebar-section-title">
                   {t('Platform', 'ပလက်ဖောင်း')}
                 </div>
@@ -305,13 +328,13 @@ export default function Sidebar({
               <Link
                 href="/admin"
                 className={`sidebar-link${pathname === '/admin' || pathname.startsWith('/admin/') ? ' active' : ''}`}
-                title={sidebarCollapsed ? t('Super Admin', 'ပလက်ဖောင်း စီမံခန့်ခွဲသူ') : undefined}
+                title={effectiveCollapsed ? t('Super Admin', 'ပလက်ဖောင်း စီမံခန့်ခွဲသူ') : undefined}
                 onClick={() => setMobileOpen(false)}
               >
                 <span className="sidebar-link-icon">
                   <Shield size={17} strokeWidth={1.75} />
                 </span>
-                {!sidebarCollapsed && (
+                {!effectiveCollapsed && (
                   <span>{t('Super Admin', 'ပလက်ဖောင်း စီမံခန့်ခွဲသူ')}</span>
                 )}
               </Link>
@@ -325,7 +348,7 @@ export default function Sidebar({
             padding: '0 10px',
             marginBottom: 'var(--space-sm)',
             display: 'flex',
-            flexDirection: sidebarCollapsed ? 'column' : 'row',
+            flexDirection: effectiveCollapsed ? 'column' : 'row',
             gap: 4,
           }}
         >
@@ -335,14 +358,14 @@ export default function Sidebar({
             title={theme === 'dark' ? t('switchToLight') : t('switchToDark')}
             style={{
               flex: 1,
-              justifyContent: sidebarCollapsed ? 'center' : 'flex-start',
+              justifyContent: effectiveCollapsed ? 'center' : 'flex-start',
               padding: '7px 10px',
               borderRadius: 'var(--radius-md)',
               gap: 8,
             }}
           >
             {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
-            {!sidebarCollapsed && (
+            {!effectiveCollapsed && (
               <span>{theme === 'dark' ? t('lightMode') : t('darkMode')}</span>
             )}
           </button>
@@ -361,23 +384,22 @@ export default function Sidebar({
         </div>
 
         {/* Footer */}
-        <div className="sidebar-footer" style={{ position: 'relative' }}>
+        <div className="sidebar-footer" ref={userMenuRef} style={{ position: 'relative' }}>
           {/* User Menu Popover */}
           {showUserMenu && (
             <div
               style={{
                 position: 'absolute',
-                bottom: '100%',
-                left: sidebarCollapsed ? '50%' : '10px',
-                right: sidebarCollapsed ? 'auto' : '10px',
-                transform: sidebarCollapsed ? 'translateX(-50%)' : 'none',
-                minWidth: sidebarCollapsed ? '200px' : 'auto',
+                bottom: effectiveCollapsed ? '8px' : '100%',
+                left: effectiveCollapsed ? 'calc(100% + 8px)' : '10px',
+                right: effectiveCollapsed ? 'auto' : '10px',
+                minWidth: effectiveCollapsed ? '210px' : 'auto',
                 background: 'var(--bg-primary)',
                 border: '1px solid var(--border-default)',
                 borderRadius: 'var(--radius-lg)',
                 boxShadow: 'var(--shadow-lg)',
                 padding: 'var(--space-md)',
-                marginBottom: 'var(--space-sm)',
+                marginBottom: effectiveCollapsed ? 0 : 'var(--space-sm)',
                 zIndex: 'var(--z-dropdown)',
               }}
             >
@@ -415,7 +437,7 @@ export default function Sidebar({
             style={{ cursor: 'pointer' }}
           >
             <div className="sidebar-user-avatar">{getInitials(userName)}</div>
-            {!sidebarCollapsed && (
+            {!effectiveCollapsed && (
               <div className="sidebar-user-info" style={{ flex: 1 }}>
                 <div className="sidebar-user-name">{userName}</div>
                 <div className="sidebar-user-role">{activeStore.roleName}</div>

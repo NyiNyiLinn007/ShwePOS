@@ -879,7 +879,7 @@ export default function POSClient({
               role="tab"
               aria-selected={selectedCategory === cat.id}
             >
-              {cat.name}
+              {language === 'mm' && cat.nameMm ? cat.nameMm : cat.name}
             </button>
           ))}
         </div>
@@ -906,9 +906,13 @@ export default function POSClient({
           if (canUsePromotions) {
             void refreshActivePromotions();
           }
+          setShowMobileCart(false);
           setShowPayment(true);
         }}
-        onOpenHeldBills={() => setShowHeldBillsModal(true)}
+        onOpenHeldBills={() => {
+          setShowMobileCart(false);
+          setShowHeldBillsModal(true);
+        }}
         taxRate={taxRate}
         activePromotions={canUsePromotions ? activePromotions : []}
         canSell={canSell}

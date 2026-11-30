@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { extractProductInitials } from '@/lib/utils';
 import {
   LayoutDashboard,
   ShoppingCart,
@@ -276,13 +277,7 @@ export function ProductMonogram({
   name: string;
   size?: number;
 }) {
-  const initials = (name || 'PR')
-    .trim()
-    .split(/\s+/)
-    .map((w) => w.charAt(0))
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
+  const initials = extractProductInitials(name);
 
   return (
     <div

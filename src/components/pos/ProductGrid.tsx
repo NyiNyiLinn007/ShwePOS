@@ -32,7 +32,7 @@ interface ProductGridProps {
 
 function ProductGrid({ products }: ProductGridProps) {
   const addItem = useCartStore((state) => state.addItem);
-  const { t } = useI18n();
+  const { t, language } = useI18n();
 
   const handleAddToCart = useCallback(
     (product: ProductForGrid) => {
@@ -143,7 +143,7 @@ function ProductGrid({ products }: ProductGridProps) {
               </span>
             </div>
             <div className="pos-product-name" style={{ textAlign: 'left', width: '100%' }}>
-              {product.name}
+              {language === 'mm' && product.nameMm ? product.nameMm : product.name}
             </div>
             {product.productUnits && product.productUnits.length > 0 && (
               <div
@@ -164,19 +164,29 @@ function ProductGrid({ products }: ProductGridProps) {
             <div
               style={{
                 display: 'flex',
-                alignItems: 'baseline',
+                alignItems: 'center',
                 justifyContent: 'space-between',
+                gap: 6,
                 width: '100%',
+                minWidth: 0,
                 marginTop: 'auto',
                 paddingTop: 'var(--space-xs)',
               }}
             >
-              <div className="pos-product-price">{formatCurrency(product.sellingPrice)}</div>
+              <div className="pos-product-price" style={{ marginTop: 0, whiteSpace: 'nowrap', flexShrink: 0 }}>
+                {formatCurrency(product.sellingPrice)}
+              </div>
               <span
+                title={product.sku}
                 style={{
                   fontSize: '10px',
                   color: 'var(--text-muted)',
                   fontFamily: 'var(--font-mono)',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  minWidth: 0,
+                  textAlign: 'right',
                 }}
               >
                 {product.sku}

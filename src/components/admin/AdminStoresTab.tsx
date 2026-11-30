@@ -348,7 +348,15 @@ export function AdminStoresTab({
                         </div>
                       </td>
                       <td style={{ fontSize: 'var(--text-xs)', fontVariantNumeric: 'tabular-nums' }}>
-                        {expiry ? formatDate(expiry) : '—'}
+                        {expiry ? (
+                          formatDate(expiry)
+                        ) : s.effectivePlanCode !== 'FREE' && s.effectiveStatus === 'ACTIVE' ? (
+                          <span className="badge badge-success" style={{ fontSize: 10 }}>
+                            {t('Indefinite', 'သက်တမ်းမကန့်သတ်')}
+                          </span>
+                        ) : (
+                          '—'
+                        )}
                       </td>
                       <td style={{ fontSize: 'var(--text-xs)', fontVariantNumeric: 'tabular-nums' }}>
                         {s.usage.products} / {s.usage.users} / {s.usage.monthlySales}

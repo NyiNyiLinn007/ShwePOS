@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/contexts/ToastContext';
 import type { ActiveStoreContext, StoreSummary } from '@/lib/tenantContext';
@@ -260,70 +261,73 @@ export function StoreSwitcher({ activeStore, stores, collapsed }: StoreSwitcherP
         )}
       </div>
 
-      {showCreateModal && (
-        <div className="modal-backdrop" onClick={() => setShowCreateModal(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440 }}>
-            <div className="modal-header">
-              <span className="modal-title">{t('Create New Store Branch', 'ဆိုင်ခွဲအသစ် ဖန်တီးရန်')}</span>
-              <button
-                className="btn btn-ghost btn-icon"
-                type="button"
-                onClick={() => setShowCreateModal(false)}
-              >
-                <X size={16} strokeWidth={1.75} />
-              </button>
-            </div>
-            <form onSubmit={handleCreateBranch}>
-              <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
-                <div className="input-group">
-                  <label className="input-label">{t('Branch / Shop Name', 'ဆိုင်ခွဲအမည်')} *</label>
-                  <input
-                    type="text"
-                    className="input"
-                    required
-                    value={branchName}
-                    onChange={(e) => setBranchName(e.target.value)}
-                    placeholder={t('e.g. Shwe Mini Mart - Mandalay', 'ဥပမာ - ရွှေမီနီမတ် (မန္တလေး)')}
-                  />
-                </div>
-                <div className="input-group">
-                  <label className="input-label">{t('Phone', 'ဖုန်းနံပါတ်')}</label>
-                  <input
-                    type="text"
-                    className="input"
-                    value={branchPhone}
-                    onChange={(e) => setBranchPhone(e.target.value)}
-                    placeholder="09-xxxxxxxxx"
-                  />
-                </div>
-                <div className="input-group">
-                  <label className="input-label">{t('Address', 'လိပ်စာ')}</label>
-                  <input
-                    type="text"
-                    className="input"
-                    value={branchAddress}
-                    onChange={(e) => setBranchAddress(e.target.value)}
-                    placeholder={t('Shop address', 'ဆိုင်လိပ်စာ')}
-                  />
-                </div>
-              </div>
-              <div className="modal-footer">
+      {showCreateModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="modal-backdrop" onClick={() => setShowCreateModal(false)}>
+            <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440 }}>
+              <div className="modal-header">
+                <span className="modal-title">{t('Create New Store Branch', 'ဆိုင်ခွဲအသစ် ဖန်တီးရန်')}</span>
                 <button
+                  className="btn btn-ghost btn-icon"
                   type="button"
-                  className="btn btn-secondary"
                   onClick={() => setShowCreateModal(false)}
-                  disabled={creating}
                 >
-                  {t('Cancel', 'ပယ်ဖျက်ရန်')}
-                </button>
-                <button type="submit" className="btn btn-primary" disabled={creating}>
-                  {creating ? t('Creating...', 'ဖန်တီးနေသည်...') : t('Create Branch', 'ဆိုင်ခွဲဖန်တီးရန်')}
+                  <X size={16} strokeWidth={1.75} />
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+              <form onSubmit={handleCreateBranch}>
+                <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
+                  <div className="input-group">
+                    <label className="input-label">{t('Branch / Shop Name', 'ဆိုင်ခွဲအမည်')} *</label>
+                    <input
+                      type="text"
+                      className="input"
+                      required
+                      value={branchName}
+                      onChange={(e) => setBranchName(e.target.value)}
+                      placeholder={t('e.g. Shwe Mini Mart - Mandalay', 'ဥပမာ - ရွှေမီနီမတ် (မန္တလေး)')}
+                    />
+                  </div>
+                  <div className="input-group">
+                    <label className="input-label">{t('Phone', 'ဖုန်းနံပါတ်')}</label>
+                    <input
+                      type="text"
+                      className="input"
+                      value={branchPhone}
+                      onChange={(e) => setBranchPhone(e.target.value)}
+                      placeholder="09-xxxxxxxxx"
+                    />
+                  </div>
+                  <div className="input-group">
+                    <label className="input-label">{t('Address', 'လိပ်စာ')}</label>
+                    <input
+                      type="text"
+                      className="input"
+                      value={branchAddress}
+                      onChange={(e) => setBranchAddress(e.target.value)}
+                      placeholder={t('Shop address', 'ဆိုင်လိပ်စာ')}
+                    />
+                  </div>
+                </div>
+                <div className="modal-footer">
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setShowCreateModal(false)}
+                    disabled={creating}
+                  >
+                    {t('Cancel', 'ပယ်ဖျက်ရန်')}
+                  </button>
+                  <button type="submit" className="btn btn-primary" disabled={creating}>
+                    {creating ? t('Creating...', 'ဖန်တီးနေသည်...') : t('Create Branch', 'ဆိုင်ခွဲဖန်တီးရန်')}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
     </>
   );
 }
