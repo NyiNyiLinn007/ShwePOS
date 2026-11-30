@@ -158,6 +158,26 @@ export function ExpensesClient({
     return result;
   }, [expenses, categoryFilter, dateFilter]);
 
+  const displayedSummary = useMemo(() => {
+    if (!categoryFilter && !dateFilter) return summary;
+    const categoryTotals: Record<string, number> = {};
+    let totalAmount = 0;
+    for (const exp of filteredExpenses) {
+      const amt = Number(exp.amount) || 0;
+      categoryTotals[exp.category] = (categoryTotals[exp.category] || 0) + amt;
+      totalAmount += amt;
+    }
+    const round2 = (v: number) => Math.round(v * 100) / 100;
+    return {
+      totalAmount: round2(totalAmount),
+      categoryTotals: Object.entries(categoryTotals).map(([category, amount]) => ({
+        category,
+        amount: round2(amount),
+      })),
+      count: filteredExpenses.length,
+    };
+  }, [categoryFilter, dateFilter, filteredExpenses, summary]);
+
   const totalPages = Math.max(1, Math.ceil(filteredExpenses.length / ITEMS_PER_PAGE));
   const safePage = Math.min(currentPage, totalPages);
   const paginatedExpenses = filteredExpenses.slice(
@@ -443,11 +463,11 @@ export function ExpensesClient({
             <div className="stat-content">
               <div className="stat-label">{t('Total Expenses', 'စုစုပေါင်းကုန်ကျစရိတ်')}</div>
               <div className="stat-value" style={{ color: 'var(--danger)' }}>
-                {formatCurrency(summary.totalAmount)}
+                {formatCurrency(displayedSummary.totalAmount)}
               </div>
             </div>
           </div>
-          {[...summary.categoryTotals]
+          {[...displayedSummary.categoryTotals]
             .sort((a, b) => b.amount - a.amount)
             .slice(0, 3)
             .map((ct) => (

@@ -37,7 +37,7 @@ export default function ForgotPasswordPage() {
         return;
       }
 
-      const qs = new URLSearchParams({ email: email.trim().toLowerCase() });
+      const qs = new URLSearchParams({ email: email.trim().toLowerCase(), sent: '1' });
       if (json.devCode) qs.set('devCode', json.devCode);
       router.push(`/reset-password?${qs.toString()}`);
     } catch {

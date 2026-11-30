@@ -308,6 +308,23 @@ export function SaleDetailClient({
         {sale.taxAmount > 0 && (
           <SummaryRow label={t('Tax', 'အခွန်')} value={formatCurrency(sale.taxAmount)} />
         )}
+        {sale.status === 'PARTIALLY_REFUNDED' &&
+          sale.subtotal - sale.discountAmount + sale.taxAmount > sale.totalAmount && (
+            <SummaryRow
+              label={t('Refunded Amount', 'ပြန်အမ်းငွေ')}
+              value={`-${formatCurrency(
+                sale.subtotal - sale.discountAmount + sale.taxAmount - sale.totalAmount
+              )}`}
+              danger
+            />
+          )}
+        {sale.status === 'REFUNDED' && (
+          <SummaryRow
+            label={t('Refunded Amount', 'ပြန်အမ်းငွေ')}
+            value={`-${formatCurrency(sale.totalAmount)}`}
+            danger
+          />
+        )}
         <div
           style={{
             display: 'flex',

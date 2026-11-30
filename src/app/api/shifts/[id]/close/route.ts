@@ -53,6 +53,12 @@ export async function POST(
       const actualCash = parsed.data.actualCash;
       const variance = roundMoney(actualCash - summary.expectedCash);
 
+      const closeNote = parsed.data.notes?.trim() || '';
+      const mergedNotes =
+        current.notes && closeNote
+          ? `${current.notes} | [Close] ${closeNote}`.slice(0, 500)
+          : closeNote || current.notes;
+
       const claimed = await tx.shift.updateMany({
         where: { id, storeId: user.storeId, status: 'OPEN' },
         data: {
@@ -62,7 +68,7 @@ export async function POST(
           actualCash,
           variance,
           closedAt: new Date(),
-          notes: parsed.data.notes?.trim() || current.notes,
+          notes: mergedNotes,
         },
       });
       if (claimed.count === 0) {

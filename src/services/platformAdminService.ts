@@ -6,11 +6,13 @@ import { toNumber } from '@/lib/number';
 import { computeEffectivePlanCode, normalizePlanFeatures } from '@/lib/permissions';
 import {
   computeNextSubscriptionPeriod,
+  downgradeInheritedMultiBranchSiblings,
   getAllPlanConfigs,
   getMyanmarCurrentMonthRange,
   getPlatformConfig,
   invalidatePlanCache,
   invalidatePlatformConfigCache,
+  isUnlimitedQuota,
   syncMultiBranchSiblingStores,
 } from '@/lib/plans';
 import { getMyanmarDateCompact } from '@/lib/utils';
@@ -105,8 +107,8 @@ export async function getPlatformOverview() {
       },
       orderBy: { createdAt: 'desc' },
     }),
-    getAllPlanConfigs({ includeInactive: true }),
-    getPlatformConfig(),
+    getAllPlanConfigs({ includeInactive: true, bypassCache: true }),
+    getPlatformConfig({ bypassCache: true }),
     prisma.user.count(),
     prisma.subscriptionRequest.count({ where: { status: 'PENDING' } }),
     prisma.subscriptionInvoice.aggregate({
@@ -251,7 +253,7 @@ export async function updatePlanConfigAsAdmin(
     throw new ApiError('The FREE fallback plan cannot be deactivated', 400);
   }
   if (!input.isActive) {
-    const platformConfig = await getPlatformConfig();
+    const platformConfig = await getPlatformConfig({ bypassCache: true });
     if (
       platformConfig.defaultTrialDays > 0 &&
       platformConfig.defaultTrialPlanCode.trim().toUpperCase() === normalizedCode
@@ -262,11 +264,13 @@ export async function updatePlanConfigAsAdmin(
       );
     }
   }
+  const effectiveMonthlyPrice = normalizedCode === 'FREE' ? 0 : input.monthlyPriceMmk;
+  const effectiveYearlyPrice = normalizedCode === 'FREE' ? 0 : input.yearlyPriceMmk;
   if (
     normalizedCode !== 'FREE' &&
     input.isActive &&
     input.isPublic &&
-    (input.monthlyPriceMmk <= 0 || input.yearlyPriceMmk <= 0)
+    (effectiveMonthlyPrice <= 0 || effectiveYearlyPrice <= 0)
   ) {
     throw new ApiError(
       'Active public paid plans must have monthly and yearly prices greater than 0 MMK',
@@ -286,8 +290,8 @@ export async function updatePlanConfigAsAdmin(
         descriptionMm: input.descriptionMm?.trim() || null,
         badgeTextEn: input.badgeTextEn?.trim() || null,
         badgeTextMm: input.badgeTextMm?.trim() || null,
-        monthlyPriceMmk: input.monthlyPriceMmk,
-        yearlyPriceMmk: input.yearlyPriceMmk,
+        monthlyPriceMmk: effectiveMonthlyPrice,
+        yearlyPriceMmk: effectiveYearlyPrice,
         sortOrder: input.sortOrder,
         isPublic: input.isPublic,
         isActive: input.isActive,
@@ -305,11 +309,11 @@ export async function updatePlanConfigAsAdmin(
       {
         actorUserId,
         action: 'PLAN_UPDATED',
-        summary: `Updated plan ${normalizedCode} (${input.monthlyPriceMmk} MMK/mo, ${input.yearlyPriceMmk} MMK/yr)`,
+        summary: `Updated plan ${normalizedCode} (${effectiveMonthlyPrice} MMK/mo, ${effectiveYearlyPrice} MMK/yr)`,
         metadata: {
           planCode: normalizedCode,
-          monthlyPriceMmk: input.monthlyPriceMmk,
-          yearlyPriceMmk: input.yearlyPriceMmk,
+          monthlyPriceMmk: effectiveMonthlyPrice,
+          yearlyPriceMmk: effectiveYearlyPrice,
           quotas: {
             maxProducts: input.maxProducts,
             maxUsers: input.maxUsers,
@@ -418,7 +422,7 @@ export async function updatePlatformConfigAsAdmin(
   });
 
   invalidatePlatformConfigCache();
-  return getPlatformConfig();
+  return getPlatformConfig({ bypassCache: true });
 }
 
 export async function listAdminStores(params: {
@@ -459,11 +463,13 @@ export async function listAdminStores(params: {
 
   const now = new Date();
   const { start: monthStart, end: monthEnd } = getMyanmarCurrentMonthRange(now);
-  const platformConfig = await getPlatformConfig();
+  const platformConfig = await getPlatformConfig({ bypassCache: true });
   const hasEffectiveFilter =
     (planCode && planCode !== 'ALL') || (status && status !== 'ALL');
 
   let total = 0;
+  let totalPages = 1;
+  let safePage = page;
   let pageStoreIds: string[] | null = null;
 
   if (hasEffectiveFilter) {
@@ -496,9 +502,13 @@ export async function listAdminStores(params: {
       })
       .map((s) => s.id);
     total = matchedIds.length;
-    pageStoreIds = matchedIds.slice((page - 1) * limit, page * limit);
+    totalPages = Math.max(1, Math.ceil(total / limit));
+    safePage = Math.min(page, totalPages);
+    pageStoreIds = matchedIds.slice((safePage - 1) * limit, safePage * limit);
   } else {
     total = await prisma.store.count({ where: searchWhere });
+    totalPages = Math.max(1, Math.ceil(total / limit));
+    safePage = Math.min(page, totalPages);
   }
 
   const stores =
@@ -529,7 +539,7 @@ export async function listAdminStores(params: {
         : []
       : await prisma.store.findMany({
           where: searchWhere,
-          skip: (page - 1) * limit,
+          skip: (safePage - 1) * limit,
           take: limit,
           orderBy: { createdAt: 'desc' },
           include: {
@@ -630,10 +640,10 @@ export async function listAdminStores(params: {
   return {
     stores: items,
     pagination: {
-      page,
+      page: safePage,
       limit,
       total,
-      totalPages: Math.max(1, Math.ceil(total / limit)),
+      totalPages,
     },
   };
 }
@@ -643,183 +653,276 @@ export async function updateAdminStore(
   input: AdminUpdateStoreInput,
   actorUserId: string
 ) {
-  const existing = await prisma.store.findUnique({
-    where: { id: storeId },
-    include: {
-      members: {
-        where: { isOwner: true },
-        select: { userId: true },
-      },
-    },
-  });
-  if (!existing) {
-    throw new ApiError('Store not found', 404);
-  }
+  const platformConfig = await getPlatformConfig({ bypassCache: true });
 
-  let nextPlanCode = existing.planCode;
-  if (input.planCode) {
-    const targetCode = input.planCode.trim().toUpperCase();
-    const planExists = await prisma.planConfig.findUnique({
-      where: { code: targetCode },
-      select: { code: true, isActive: true },
-    });
-    if (!planExists || (targetCode !== 'FREE' && !planExists.isActive)) {
-      throw new ApiError(`Plan '${targetCode}' does not exist or is inactive`, 400);
-    }
-    nextPlanCode = targetCode;
-  }
-
-  const [platformConfig, targetPlanInfo] = await Promise.all([
-    getPlatformConfig(),
-    prisma.planConfig.findUnique({
-      where: { code: nextPlanCode },
-      select: { code: true, maxStores: true, sortOrder: true },
-    }),
-  ]);
-
-  const now = new Date();
-  let nextTrialEndsAt =
-    input.trialEndsAt !== undefined
-      ? input.trialEndsAt
-        ? new Date(input.trialEndsAt)
-        : null
-      : existing.trialEndsAt;
-  let nextPeriodStart = existing.currentPeriodStart;
-  let nextPeriodEnd =
-    input.currentPeriodEnd !== undefined
-      ? input.currentPeriodEnd
-        ? new Date(input.currentPeriodEnd)
-        : null
-      : existing.currentPeriodEnd;
-  let nextGraceEndsAt =
-    input.graceEndsAt !== undefined
-      ? input.graceEndsAt
-        ? new Date(input.graceEndsAt)
-        : null
-      : existing.graceEndsAt;
-
-  let nextIsActive = input.isActive !== undefined ? input.isActive : existing.isActive;
-  let nextStatus = input.subscriptionStatus ?? existing.subscriptionStatus;
-  let nextSuspendedReason =
-    input.suspendedReason !== undefined
-      ? input.suspendedReason?.trim() || null
-      : existing.suspendedReason;
-
-  // Keep Store.isActive and subscriptionStatus strictly synchronized (H-15, C-8)
-  if (input.isActive === false || nextStatus === 'SUSPENDED') {
-    nextIsActive = false;
-    nextStatus = 'SUSPENDED';
-  } else if (
-    input.isActive === true ||
-    (input.subscriptionStatus !== undefined && input.subscriptionStatus !== 'SUSPENDED')
-  ) {
-    nextIsActive = true;
-    nextSuspendedReason = null;
-    if (nextStatus === 'SUSPENDED') {
-      // Derive restored status from existing dates when unsuspending without explicit status (C-8)
-      if (nextPlanCode === 'FREE') {
-        nextStatus = nextTrialEndsAt || nextPeriodEnd ? 'EXPIRED' : 'ACTIVE';
-      } else if (nextTrialEndsAt && nextTrialEndsAt.getTime() >= now.getTime()) {
-        nextStatus = 'TRIALING';
-      } else if (nextPeriodEnd && nextPeriodEnd.getTime() >= now.getTime()) {
-        nextStatus = 'ACTIVE';
-      } else if (nextPeriodEnd && nextPeriodEnd.getTime() < now.getTime()) {
-        const safeGraceDays = Math.max(0, Math.floor(platformConfig.gracePeriodDays));
-        const graceDeadline =
-          nextGraceEndsAt ??
-          (safeGraceDays > 0
-            ? new Date(nextPeriodEnd.getTime() + safeGraceDays * 86_400_000)
-            : nextPeriodEnd);
-        if (graceDeadline.getTime() >= now.getTime()) {
-          nextStatus = 'PAST_DUE';
-          nextGraceEndsAt = graceDeadline;
-        } else {
-          nextPlanCode = 'FREE';
-          nextStatus = 'EXPIRED';
-          nextGraceEndsAt = null;
-        }
-      } else if (nextTrialEndsAt && nextTrialEndsAt.getTime() < now.getTime()) {
-        nextPlanCode = 'FREE';
-        nextStatus = 'EXPIRED';
-      } else if (!nextTrialEndsAt && !nextPeriodEnd && existing.planCode === nextPlanCode) {
-        nextStatus = 'ACTIVE';
-      } else {
-        nextPlanCode = 'FREE';
-        nextStatus = 'ACTIVE';
-      }
-    }
-  }
-
-  // Clear stale paid/trial period dates when moving a store to FREE or EXPIRED (H-15, C-8)
-  if (nextPlanCode !== 'FREE' && nextStatus === 'EXPIRED') {
-    nextPlanCode = 'FREE';
-  }
-  if (nextPlanCode === 'FREE') {
-    if (nextStatus !== 'EXPIRED') {
-      nextTrialEndsAt = null;
-      nextPeriodStart = null;
-      nextPeriodEnd = null;
-    }
-    nextGraceEndsAt = null;
-    if (nextStatus === 'TRIALING' || nextStatus === 'PAST_DUE') {
-      nextStatus = 'ACTIVE';
-    }
-  } else if (input.extendDays && input.extendDays > 0 && nextStatus !== 'SUSPENDED') {
-    const addMs = input.extendDays * 24 * 60 * 60 * 1000;
-    if (nextStatus === 'TRIALING') {
-      const base =
-        nextTrialEndsAt && nextTrialEndsAt.getTime() > now.getTime() ? nextTrialEndsAt : now;
-      nextTrialEndsAt = new Date(base.getTime() + addMs);
-      nextIsActive = true;
-      nextSuspendedReason = null;
-    } else {
-      const { periodStart, periodEnd } = computeNextSubscriptionPeriod({
-        currentPlanCode: existing.planCode,
-        currentStatus: existing.subscriptionStatus,
-        currentPeriodEnd: nextPeriodEnd,
-        trialEndsAt: existing.trialEndsAt,
-        targetPlanCode: nextPlanCode,
-        durationDays: input.extendDays,
-        now,
-      });
-      nextPeriodStart = periodStart;
-      nextPeriodEnd = periodEnd;
-      nextTrialEndsAt = null;
-      nextStatus = 'ACTIVE';
-      nextGraceEndsAt = null;
-      nextIsActive = true;
-      nextSuspendedReason = null;
-    }
-  }
-
-  // Prevent accidentally granting an indefinite paid subscription via ACTIVE, TRIALING, or PAST_DUE (H-15, C-8)
-  const wasAlreadyIndefinitePaidActive =
-    existing.planCode === nextPlanCode &&
-    (existing.subscriptionStatus === 'ACTIVE' || !existing.isActive) &&
-    existing.currentPeriodEnd === null &&
-    existing.trialEndsAt === null;
-  if (nextPlanCode !== 'FREE') {
-    if (nextStatus === 'ACTIVE' && !nextPeriodEnd && !wasAlreadyIndefinitePaidActive) {
-      throw new ApiError(
-        'Please specify extension days (e.g. +30d) when activating a paid plan',
-        400
-      );
-    }
-    if (nextStatus === 'TRIALING' && !nextTrialEndsAt) {
-      throw new ApiError(
-        'Please specify trial extension days (e.g. +14d) when setting a paid plan to TRIALING',
-        400
-      );
-    }
-    if (nextStatus === 'PAST_DUE' && !nextPeriodEnd && !nextGraceEndsAt) {
-      throw new ApiError(
-        'PAST_DUE status requires an existing billing period end or grace period end date',
-        400
-      );
-    }
-  }
+  const hasSubscriptionMutation =
+    input.planCode !== undefined ||
+    input.subscriptionStatus !== undefined ||
+    (input.extendDays !== undefined && input.extendDays > 0) ||
+    input.trialEndsAt !== undefined ||
+    input.currentPeriodEnd !== undefined ||
+    input.graceEndsAt !== undefined ||
+    input.isActive !== undefined ||
+    input.suspendedReason !== undefined;
 
   const result = await prisma.$transaction(async (tx) => {
+    const ownerMembers = await tx.storeMember.findMany({
+      where: { storeId, isOwner: true, isActive: true },
+      select: { userId: true },
+    });
+    const ownerUserIds = ownerMembers.map((m) => m.userId);
+    const siblingLinks =
+      ownerUserIds.length > 0
+        ? await tx.storeMember.findMany({
+            where: { userId: { in: ownerUserIds }, isOwner: true, isActive: true },
+            select: { storeId: true },
+          })
+        : [];
+    const orderedLockIds = [
+      ...new Set([storeId, ...siblingLinks.map((l) => l.storeId)]),
+    ].sort();
+    for (const lockId of orderedLockIds) {
+      await tx.$executeRaw`SELECT 1 FROM "Store" WHERE "id" = ${lockId} FOR UPDATE`;
+    }
+
+    const existing = await tx.store.findUnique({
+      where: { id: storeId },
+      include: {
+        plan: { select: { maxStores: true } },
+        members: {
+          where: { isOwner: true },
+          select: { userId: true },
+        },
+      },
+    });
+    if (!existing) {
+      throw new ApiError('Store not found', 404);
+    }
+
+    const now = new Date();
+
+    if (!hasSubscriptionMutation) {
+      let verifiedOwners = 0;
+      if (input.verifyOwnerEmail && existing.members.length > 0) {
+        const ownerIds = existing.members.map((m) => m.userId);
+        const res = await tx.user.updateMany({
+          where: { id: { in: ownerIds }, emailVerifiedAt: null },
+          data: { emailVerifiedAt: now },
+        });
+        verifiedOwners = res.count;
+      }
+
+      const action = verifiedOwners > 0 ? 'USER_EMAIL_VERIFIED' : 'STORE_PLAN_UPDATED';
+      await logPlatformAudit(
+        {
+          actorUserId,
+          action,
+          summary:
+            verifiedOwners > 0
+              ? `Verified owner email(s) for store "${existing.name}"`
+              : `Added admin note for store "${existing.name}"`,
+          targetStoreId: existing.id,
+          metadata: {
+            storeName: existing.name,
+            planCode: existing.planCode,
+            subscriptionStatus: existing.subscriptionStatus,
+            verifiedOwners,
+            note: input.note?.trim() || null,
+          },
+        },
+        tx
+      );
+
+      return { updatedStore: existing, verifiedOwners, grantInvoiceNumber: null as string | null };
+    }
+
+    let nextPlanCode = existing.planCode;
+    if (input.planCode) {
+      const targetCode = input.planCode.trim().toUpperCase();
+      const planExists = await tx.planConfig.findUnique({
+        where: { code: targetCode },
+        select: { code: true, isActive: true },
+      });
+      if (!planExists || (targetCode !== 'FREE' && !planExists.isActive)) {
+        throw new ApiError(`Plan '${targetCode}' does not exist or is inactive`, 400);
+      }
+      nextPlanCode = targetCode;
+    }
+
+    const targetPlanInfo = await tx.planConfig.findUnique({
+      where: { code: nextPlanCode },
+      select: { code: true, maxStores: true, sortOrder: true },
+    });
+
+    let nextTrialEndsAt =
+      input.trialEndsAt !== undefined
+        ? input.trialEndsAt
+          ? new Date(input.trialEndsAt)
+          : null
+        : existing.trialEndsAt;
+    let nextPeriodStart = existing.currentPeriodStart;
+    let nextPeriodEnd =
+      input.currentPeriodEnd !== undefined
+        ? input.currentPeriodEnd
+          ? new Date(input.currentPeriodEnd)
+          : null
+        : existing.currentPeriodEnd;
+    let nextGraceEndsAt =
+      input.graceEndsAt !== undefined
+        ? input.graceEndsAt
+          ? new Date(input.graceEndsAt)
+          : null
+        : existing.graceEndsAt;
+
+    let nextIsActive = input.isActive !== undefined ? input.isActive : existing.isActive;
+    let nextStatus = input.subscriptionStatus ?? existing.subscriptionStatus;
+    let nextSuspendedReason =
+      input.suspendedReason !== undefined
+        ? input.suspendedReason?.trim() || null
+        : existing.suspendedReason;
+
+    // Keep Store.isActive and subscriptionStatus strictly synchronized (H-15, C-8)
+    if (input.isActive === false || nextStatus === 'SUSPENDED') {
+      nextIsActive = false;
+      nextStatus = 'SUSPENDED';
+    } else if (
+      input.isActive === true ||
+      (input.subscriptionStatus !== undefined && input.subscriptionStatus !== 'SUSPENDED')
+    ) {
+      nextIsActive = true;
+      nextSuspendedReason = null;
+      if (nextStatus === 'SUSPENDED') {
+        // Derive restored status from existing dates when unsuspending without explicit status (C-8)
+        if (nextPlanCode === 'FREE') {
+          nextStatus = nextTrialEndsAt || nextPeriodEnd ? 'EXPIRED' : 'ACTIVE';
+        } else if (nextTrialEndsAt && nextTrialEndsAt.getTime() >= now.getTime()) {
+          nextStatus = 'TRIALING';
+        } else if (nextPeriodEnd && nextPeriodEnd.getTime() >= now.getTime()) {
+          nextStatus = 'ACTIVE';
+        } else if (nextPeriodEnd && nextPeriodEnd.getTime() < now.getTime()) {
+          const safeGraceDays = Math.max(0, Math.floor(platformConfig.gracePeriodDays));
+          const graceDeadline =
+            nextGraceEndsAt ??
+            (safeGraceDays > 0
+              ? new Date(nextPeriodEnd.getTime() + safeGraceDays * 86_400_000)
+              : nextPeriodEnd);
+          if (graceDeadline.getTime() >= now.getTime()) {
+            nextStatus = 'PAST_DUE';
+            nextGraceEndsAt = graceDeadline;
+          } else {
+            nextPlanCode = 'FREE';
+            nextStatus = 'EXPIRED';
+            nextGraceEndsAt = null;
+          }
+        } else if (nextTrialEndsAt && nextTrialEndsAt.getTime() < now.getTime()) {
+          nextPlanCode = 'FREE';
+          nextStatus = 'EXPIRED';
+        } else if (!nextTrialEndsAt && !nextPeriodEnd && existing.planCode === nextPlanCode) {
+          nextStatus = 'ACTIVE';
+        } else {
+          nextPlanCode = 'FREE';
+          nextStatus = 'ACTIVE';
+        }
+      }
+    }
+
+    // Clear stale paid/trial period dates when moving a store to FREE or EXPIRED (H-15, C-8)
+    if (nextPlanCode !== 'FREE' && nextStatus === 'EXPIRED') {
+      nextPlanCode = 'FREE';
+    }
+    if (nextPlanCode === 'FREE') {
+      if (nextStatus !== 'EXPIRED') {
+        nextTrialEndsAt = null;
+        nextPeriodStart = null;
+        nextPeriodEnd = null;
+      }
+      nextGraceEndsAt = null;
+      if (nextStatus === 'TRIALING' || nextStatus === 'PAST_DUE') {
+        nextStatus = 'ACTIVE';
+      }
+    } else if (input.extendDays && input.extendDays > 0 && nextStatus !== 'SUSPENDED') {
+      const addMs = input.extendDays * 24 * 60 * 60 * 1000;
+      if (nextStatus === 'TRIALING') {
+        const base =
+          nextTrialEndsAt && nextTrialEndsAt.getTime() > now.getTime() ? nextTrialEndsAt : now;
+        nextTrialEndsAt = new Date(base.getTime() + addMs);
+        nextPeriodStart = null;
+        nextPeriodEnd = null;
+        nextGraceEndsAt = null;
+        nextIsActive = true;
+        nextSuspendedReason = null;
+      } else {
+        const { periodStart, periodEnd } = computeNextSubscriptionPeriod({
+          currentPlanCode: existing.planCode,
+          currentStatus: existing.subscriptionStatus,
+          currentPeriodEnd: nextPeriodEnd,
+          trialEndsAt: existing.trialEndsAt,
+          targetPlanCode: nextPlanCode,
+          durationDays: input.extendDays,
+          now,
+        });
+        nextPeriodStart = periodStart;
+        nextPeriodEnd = periodEnd;
+        nextTrialEndsAt = null;
+        nextStatus = 'ACTIVE';
+        nextGraceEndsAt = null;
+        nextIsActive = true;
+        nextSuspendedReason = null;
+      }
+    } else if (nextStatus === 'TRIALING') {
+      nextPeriodStart = null;
+      nextPeriodEnd = null;
+      nextGraceEndsAt = null;
+    }
+
+    // Prevent granting an indefinite or already-expired paid subscription via ACTIVE, TRIALING, or PAST_DUE (H-11)
+    const wasAlreadyIndefinitePaidActive =
+      existing.planCode === nextPlanCode &&
+      (existing.subscriptionStatus === 'ACTIVE' || !existing.isActive) &&
+      existing.currentPeriodEnd === null &&
+      existing.trialEndsAt === null;
+    if (nextPlanCode !== 'FREE') {
+      if (
+        nextStatus === 'ACTIVE' &&
+        !wasAlreadyIndefinitePaidActive &&
+        (!nextPeriodEnd || nextPeriodEnd.getTime() <= now.getTime())
+      ) {
+        throw new ApiError(
+          'Please specify extension days (e.g. +30d) so the billing period ends in the future',
+          400
+        );
+      }
+      if (
+        nextStatus === 'TRIALING' &&
+        (!nextTrialEndsAt || nextTrialEndsAt.getTime() <= now.getTime())
+      ) {
+        throw new ApiError(
+          'Please specify trial extension days (e.g. +14d) so the trial ends in the future',
+          400
+        );
+      }
+      if (nextStatus === 'PAST_DUE') {
+        if (!nextPeriodEnd && !nextGraceEndsAt) {
+          throw new ApiError(
+            'PAST_DUE status requires an existing billing period end or grace period end date',
+            400
+          );
+        }
+        const safeGraceDays = Math.max(0, Math.floor(platformConfig.gracePeriodDays));
+        const effectiveGraceDeadline =
+          nextGraceEndsAt ??
+          (nextPeriodEnd && safeGraceDays > 0
+            ? new Date(nextPeriodEnd.getTime() + safeGraceDays * 86_400_000)
+            : nextPeriodEnd);
+        if (!effectiveGraceDeadline || effectiveGraceDeadline.getTime() <= now.getTime()) {
+          throw new ApiError(
+            'Grace period end date must be in the future for PAST_DUE status',
+            400
+          );
+        }
+      }
+    }
+
     const updatedStore = await tx.store.update({
       where: { id: existing.id },
       data: {
@@ -834,11 +937,20 @@ export async function updateAdminStore(
       },
     });
 
+    const wasMultiBranch =
+      existing.planCode !== 'FREE' &&
+      (isUnlimitedQuota(existing.plan.maxStores) || existing.plan.maxStores > 1);
+    const targetIsMultiBranch = Boolean(
+      targetPlanInfo &&
+        (isUnlimitedQuota(targetPlanInfo.maxStores) || targetPlanInfo.maxStores > 1)
+    );
+
     if (
       nextIsActive &&
       nextPlanCode !== 'FREE' &&
       (nextStatus === 'ACTIVE' || nextStatus === 'TRIALING') &&
-      targetPlanInfo
+      targetPlanInfo &&
+      targetIsMultiBranch
     ) {
       await syncMultiBranchSiblingStores(tx, {
         sourceStoreId: existing.id,
@@ -849,6 +961,16 @@ export async function updateAdminStore(
         periodStart: nextPeriodStart,
         periodEnd: nextPeriodEnd,
         trialEndsAt: nextTrialEndsAt,
+        now,
+      });
+    } else if (
+      wasMultiBranch &&
+      nextStatus !== 'SUSPENDED' &&
+      (nextPlanCode === 'FREE' || !targetIsMultiBranch || nextStatus === 'EXPIRED')
+    ) {
+      await downgradeInheritedMultiBranchSiblings(tx, {
+        sourceStoreId: existing.id,
+        fallbackStatus: nextStatus === 'EXPIRED' ? 'EXPIRED' : 'ACTIVE',
         now,
       });
     }
@@ -959,19 +1081,23 @@ export async function listPlatformAuditLogs(params: {
     where.targetStoreId = params.storeId;
   }
 
-  const [total, logs] = await Promise.all([
-    prisma.platformAuditLog.count({ where }),
-    prisma.platformAuditLog.findMany({
-      where,
-      skip: (page - 1) * limit,
-      take: limit,
-      orderBy: { createdAt: 'desc' },
-      include: {
-        actor: { select: { id: true, name: true, email: true } },
-        targetStore: { select: { id: true, name: true, slug: true } },
-      },
-    }),
-  ]);
+  const total = await prisma.platformAuditLog.count({ where });
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const safePage = Math.min(page, totalPages);
+
+  const logs =
+    total > 0
+      ? await prisma.platformAuditLog.findMany({
+          where,
+          skip: (safePage - 1) * limit,
+          take: limit,
+          orderBy: { createdAt: 'desc' },
+          include: {
+            actor: { select: { id: true, name: true, email: true } },
+            targetStore: { select: { id: true, name: true, slug: true } },
+          },
+        })
+      : [];
 
   return {
     logs: logs.map((l) => ({
@@ -984,10 +1110,10 @@ export async function listPlatformAuditLogs(params: {
       targetStore: l.targetStore,
     })),
     pagination: {
-      page,
+      page: safePage,
       limit,
       total,
-      totalPages: Math.max(1, Math.ceil(total / limit)),
+      totalPages,
     },
   };
 }

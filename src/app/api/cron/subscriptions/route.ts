@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { handleApiError } from '@/lib/apiAuth';
 import { evaluateLifecycleTransition, getPlatformConfig } from '@/lib/plans';
+import { pruneExpiredRateLimits } from '@/lib/rateLimit';
 import { isValidCronBearerToken } from '@/services/authTokenService';
 
 export const dynamic = 'force-dynamic';
@@ -78,16 +79,19 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // Prune expired / consumed OTP tokens older than 24h
+    // Prune expired / consumed OTP tokens older than 24h & expired rate-limit buckets (M-8)
     const cutoff24h = new Date(now.getTime() - 24 * 60 * 60 * 1000);
-    const prunedTokens = await prisma.verificationToken.deleteMany({
-      where: {
-        OR: [
-          { expiresAt: { lt: cutoff24h } },
-          { consumedAt: { lt: cutoff24h } },
-        ],
-      },
-    });
+    const [prunedTokens, prunedRateLimits] = await Promise.all([
+      prisma.verificationToken.deleteMany({
+        where: {
+          OR: [
+            { expiresAt: { lt: cutoff24h } },
+            { consumedAt: { lt: cutoff24h } },
+          ],
+        },
+      }),
+      pruneExpiredRateLimits(now),
+    ]);
 
     return NextResponse.json({
       ok: true,
@@ -99,6 +103,7 @@ export async function GET(request: NextRequest) {
       skippedConcurrent,
       failedStores,
       prunedVerificationTokens: prunedTokens.count,
+      prunedRateLimits: prunedRateLimits.count,
     });
   } catch (error) {
     return handleApiError(error, 'Subscription lifecycle cron failed');

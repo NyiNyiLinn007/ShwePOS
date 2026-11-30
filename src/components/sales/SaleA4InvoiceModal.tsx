@@ -238,6 +238,12 @@ export function SaleA4InvoiceModal({ sale, onClose }: SaleA4InvoiceModalProps) {
                   <span>{t('Paid', 'ပေးငွေ')}</span>
                   <span style={{ fontFamily: 'monospace' }}>{formatCurrency(sale.paidAmount)}</span>
                 </div>
+                {(sale.changeAmount ?? 0) > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 0' }}>
+                    <span>{t('Change', 'ပြန်အမ်းငွေ')}</span>
+                    <span style={{ fontFamily: 'monospace' }}>{formatCurrency(sale.changeAmount)}</span>
+                  </div>
+                )}
                 {(sale.dueAmount ?? 0) > 0 && (
                   <div style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 0', color: '#b91c1c', fontWeight: 700 }}>
                     <span>{t('Credit Due', 'ကြွေးကျန်')}</span>

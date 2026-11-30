@@ -78,7 +78,7 @@ export default async function CustomersPage() {
     prisma.sale.groupBy({
       by: ['customerId'],
       where: {
-        storeId,
+        ...saleScope,
         customerId: { not: null },
         status: { in: ['COMPLETED', 'PARTIALLY_REFUNDED'] },
       },
@@ -87,7 +87,7 @@ export default async function CustomersPage() {
     }),
     prisma.sale.findMany({
       where: {
-        storeId,
+        ...saleScope,
         customerId: { not: null },
         status: { in: ['COMPLETED', 'PARTIALLY_REFUNDED'] },
         dueAmount: { gt: 0 },
@@ -96,6 +96,9 @@ export default async function CustomersPage() {
       orderBy: { createdAt: 'desc' },
     }),
   ]);
+
+  const redactCustomerPii =
+    session.user.store.roleSystemKey === 'CASHIER' && !canEdit && !session.user.store.isOwner;
 
   const countByCustomer = new Map<string, number>();
   const lastPurchaseByCustomer = new Map<string, Date>();
@@ -131,8 +134,8 @@ export default async function CustomersPage() {
       id: customer.id,
       name: customer.name,
       phone: customer.phone,
-      email: customer.email,
-      address: customer.address,
+      email: redactCustomerPii ? null : customer.email,
+      address: redactCustomerPii ? null : customer.address,
       totalPurchases: toNumber(customer.totalPurchases),
       creditBalance: toNumber(customer.creditBalance),
       creditLimit:

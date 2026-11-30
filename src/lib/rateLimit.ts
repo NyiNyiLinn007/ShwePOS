@@ -53,12 +53,25 @@ export async function resetRateLimit(key: string): Promise<void> {
   await prisma.rateLimitBucket.deleteMany({ where: { key } });
 }
 
+export async function pruneExpiredRateLimits(now = new Date()): Promise<{ count: number }> {
+  return prisma.rateLimitBucket.deleteMany({
+    where: { resetAt: { lt: now } },
+  });
+}
+
 export function getClientIp(headers: Headers): string {
-  // Prefer platform-controlled headers. Do not use an arbitrary client header
-  // as an identity boundary unless the deployment proxy overwrites it.
-  const value =
-    headers.get('x-vercel-forwarded-for') ??
-    headers.get('x-real-ip') ??
-    headers.get('x-forwarded-for')?.split(',')[0];
+  // Only trust proxy-injected forwarding headers when running behind Vercel
+  // or an explicitly trusted reverse proxy (prevents header spoofing on direct Node/Docker).
+  const isVercel = process.env.VERCEL === '1';
+  const trustProxy = isVercel || process.env.TRUST_PROXY === '1';
+
+  const value = isVercel
+    ? headers.get('x-vercel-forwarded-for')?.split(',')[0] ??
+      headers.get('x-real-ip') ??
+      headers.get('x-forwarded-for')?.split(',')[0]
+    : trustProxy
+      ? headers.get('x-real-ip') ?? headers.get('x-forwarded-for')?.split(',')[0]
+      : null;
+
   return normalizeRateLimitPart(value);
 }

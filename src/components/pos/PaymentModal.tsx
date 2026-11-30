@@ -228,6 +228,10 @@ export default function PaymentModal({
   const afterCartDiscount = getTotal();
 
   const promoEval = useMemo(() => {
+    const skipAutoForQuote = Boolean(activeQuotationId && canUseQuotations) && !promoCode.trim();
+    if (skipAutoForQuote || !canUsePromotions) {
+      return { best: null, codeError: null };
+    }
     const promoLines = items.map((item) => {
       const gross = Math.round(item.unitPrice * item.quantity);
       const disc = Math.min(item.discount || 0, gross);
@@ -240,7 +244,7 @@ export default function PaymentModal({
       };
     });
     return evaluateBestPromotion(promoLines, activePromotions, promoCode, new Date(), cartDiscountAmount);
-  }, [items, activePromotions, promoCode, cartDiscountAmount]);
+  }, [items, activePromotions, promoCode, cartDiscountAmount, activeQuotationId, canUseQuotations, canUsePromotions]);
 
   const promoDiscountAmount = Math.min(
     afterCartDiscount,
@@ -458,9 +462,17 @@ export default function PaymentModal({
     (paymentMethod === 'CREDIT' && paidAmount > 0) ||
     (paymentMethod === 'SPLIT' && splitCashTotal > 0);
 
+  const creditOverLimit =
+    creditDueAmount > 0 &&
+    Boolean(selectedCustomer) &&
+    typeof selectedCustomer?.creditLimit === 'number' &&
+    selectedCustomer.creditLimit > 0 &&
+    (selectedCustomer.creditBalance ?? 0) + creditDueAmount > selectedCustomer.creditLimit;
+
   const canProcess = (() => {
     if (hasNegativePaidInput || hasNegativeSplitInput) return false;
     if (requiresOpenShift && hasOpenShift === false) return false;
+    if (creditOverLimit) return false;
     if (paymentMethod === 'CASH') return paidAmount >= grandTotal;
     if (paymentMethod === 'CARD' || paymentMethod === 'MOBILE_BANKING') {
       return paymentReference.trim().length > 0;
@@ -499,13 +511,16 @@ export default function PaymentModal({
             ? splitTotal - creditDueAmount
             : grandTotal;
 
+    const effectiveQuoteId = canUseQuotations ? activeQuotationId || null : null;
+    const skipAutoForQuote = Boolean(effectiveQuoteId) && !(canUsePromotions && promoCode.trim());
+
     const payload = {
       items: items.map((item) => ({
         productId: item.productId,
         quantity: item.quantity,
         discount: item.discount || 0,
-        ...(Boolean(activeQuotationId) ||
-        item.unitPrice !== (item.originalUnitPrice ?? item.unitPrice)
+        ...(Boolean(effectiveQuoteId) ||
+        (canOverridePrice && item.unitPrice !== (item.originalUnitPrice ?? item.unitPrice))
           ? { unitPrice: item.unitPrice }
           : {}),
         ...(item.productUnitId ? { productUnitId: item.productUnitId } : {}),
@@ -513,7 +528,8 @@ export default function PaymentModal({
       customerId: selectedCustomer?.id || null,
       cartDiscount: cartDiscountAmount,
       promotionCode: canUsePromotions ? promoCode.trim() || null : null,
-      quotationId: canUseQuotations ? activeQuotationId || null : null,
+      skipAutoPromotions: skipAutoForQuote,
+      quotationId: effectiveQuoteId,
       pointsRedeemed: loyaltyEnabled ? safePointsRedeemed : 0,
       expectedStoreId: storeId,
       expectedTotalAmount: grandTotal,
@@ -549,6 +565,9 @@ export default function PaymentModal({
 
       if (!res.ok) {
         const data = await res.json();
+        if (res.status === 409 && data?.code === 'ORDER_TOTAL_CHANGED') {
+          router.refresh();
+        }
         throw new Error(data.error || 'Failed to process payment');
       }
 
@@ -599,14 +618,12 @@ export default function PaymentModal({
           offlineSoldAt: nowIso,
           cartDiscount: cartDiscountAmount,
           promotionCode: payload.promotionCode,
-          skipAutoPromotions: false,
+          skipAutoPromotions: skipAutoForQuote,
           items: items.map((item) => ({
             productId: item.productId,
             quantity: item.quantity,
             discount: item.discount || 0,
-            ...(canOverridePrice ||
-            Boolean(activeQuotationId) ||
-            item.unitPrice !== (item.originalUnitPrice ?? item.unitPrice)
+            ...(canOverridePrice || Boolean(effectiveQuoteId)
               ? { unitPrice: item.unitPrice }
               : {}),
             ...(item.productUnitId ? { productUnitId: item.productUnitId } : {}),
@@ -1055,6 +1072,30 @@ export default function PaymentModal({
                 <span>{t('Remaining Credit Due', 'အကြွေးမှတ်မည့်ပမာဏ')}:</span>
                 <span>{formatCurrency(creditDueAmount)}</span>
               </div>
+            </div>
+          )}
+
+          {creditOverLimit && selectedCustomer && (
+            <div
+              style={{
+                padding: '8px 12px',
+                borderRadius: 'var(--radius-md)',
+                background: 'var(--danger-subtle)',
+                border: '1px solid var(--danger)',
+                color: 'var(--danger)',
+                fontSize: 'var(--text-xs)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+              }}
+            >
+              <AlertTriangle size={14} strokeWidth={1.75} />
+              <span>
+                {t(
+                  `Exceeds customer credit limit (${formatCurrency(selectedCustomer.creditLimit ?? 0)}). Current balance: ${formatCurrency(selectedCustomer.creditBalance ?? 0)}.`,
+                  `ဖောက်သည်၏ အကြွေးကန့်သတ်ချက် (${formatCurrency(selectedCustomer.creditLimit ?? 0)}) ထက် ကျော်လွန်နေပါသည်။ လက်ရှိကြွေးကျန် - ${formatCurrency(selectedCustomer.creditBalance ?? 0)}။`
+                )}
+              </span>
             </div>
           )}
 

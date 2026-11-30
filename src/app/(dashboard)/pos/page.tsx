@@ -64,6 +64,14 @@ export default async function POSPage() {
   ]);
 
   const taxRate = settings?.taxRate ?? 0;
+  const canUseMultiUnit = session.user.store.planFeatures.multiUnitPackaging;
+  const loyaltySettings = settings
+    ? {
+        loyaltyEnabled: settings.loyaltyEnabled,
+        loyaltyEarnRate: toNumber(settings.loyaltyEarnRate),
+        loyaltyRedeemRate: toNumber(settings.loyaltyRedeemRate),
+      }
+    : undefined;
 
   const serializedProducts = products.map((p) => ({
     id: p.id,
@@ -77,15 +85,17 @@ export default async function POSPage() {
     unit: p.unit,
     imageUrl: p.imageUrl,
     category: p.category,
-    productUnits: p.productUnits.map((u) => ({
-      id: u.id,
-      productId: u.productId,
-      unitName: u.unitName,
-      nameMm: u.nameMm,
-      conversionFactor: toNumber(u.conversionFactor),
-      sellingPrice: toNumber(u.sellingPrice),
-      barcode: u.barcode,
-    })),
+    productUnits: canUseMultiUnit
+      ? p.productUnits.map((u) => ({
+          id: u.id,
+          productId: u.productId,
+          unitName: u.unitName,
+          nameMm: u.nameMm,
+          conversionFactor: toNumber(u.conversionFactor),
+          sellingPrice: toNumber(u.sellingPrice),
+          barcode: u.barcode,
+        }))
+      : [],
   }));
 
   const serializedCategories = categories.map((c) => ({
@@ -102,6 +112,7 @@ export default async function POSPage() {
       initialCategories={serializedCategories}
       initialPromotions={activePromotions}
       taxRate={taxRate}
+      loyaltySettings={loyaltySettings}
       canUseOfflineQueue={session.user.store.planFeatures.offlineQueue}
       canUseCreditLedger={session.user.store.planFeatures.creditLedger}
       canUseLoyaltyPoints={session.user.store.planFeatures.loyaltyPoints}

@@ -212,6 +212,14 @@ export function parseMyanmarDateBoundary(dateStr: string, isEndOfDay: boolean): 
     const year = Number(ymdMatch[1]);
     const month = Number(ymdMatch[2]) - 1;
     const day = Number(ymdMatch[3]);
+    const calendarCheck = new Date(Date.UTC(year, month, day));
+    if (
+      calendarCheck.getUTCFullYear() !== year ||
+      calendarCheck.getUTCMonth() !== month ||
+      calendarCheck.getUTCDate() !== day
+    ) {
+      return null;
+    }
     const utcMs = isEndOfDay
       ? Date.UTC(year, month, day, 23, 59, 59, 999) - MYANMAR_OFFSET_MS
       : Date.UTC(year, month, day, 0, 0, 0, 0) - MYANMAR_OFFSET_MS;

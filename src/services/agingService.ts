@@ -106,7 +106,8 @@ function buildAgingRow(
 
 export async function generateArApAgingReport(
   storeId: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  includePayables = true
 ): Promise<AgingReport> {
   const [customers, suppliers] = await Promise.all([
     prisma.customer.findMany({
@@ -127,24 +128,26 @@ export async function generateArApAgingReport(
         },
       },
     }),
-    prisma.supplier.findMany({
-      where: { storeId, creditBalance: { gt: 0 } },
-      select: {
-        id: true,
-        name: true,
-        phone: true,
-        creditBalance: true,
-        purchaseOrders: {
-          where: {
-            storeId,
-            status: 'RECEIVED',
-            dueAmount: { gt: 0 },
+    includePayables
+      ? prisma.supplier.findMany({
+          where: { storeId, creditBalance: { gt: 0 } },
+          select: {
+            id: true,
+            name: true,
+            phone: true,
+            creditBalance: true,
+            purchaseOrders: {
+              where: {
+                storeId,
+                status: 'RECEIVED',
+                dueAmount: { gt: 0 },
+              },
+              select: { id: true, dueAmount: true, createdAt: true },
+              orderBy: { createdAt: 'desc' },
+            },
           },
-          select: { id: true, dueAmount: true, createdAt: true },
-          orderBy: { createdAt: 'desc' },
-        },
-      },
-    }),
+        })
+      : Promise.resolve([]),
   ]);
 
   const receivablesSummary = { ...emptyBuckets(), accountCount: 0 };

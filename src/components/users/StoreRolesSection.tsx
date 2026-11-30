@@ -35,6 +35,7 @@ export interface StoreRoleRecord {
 
 interface StoreRolesSectionProps {
   roles: StoreRoleRecord[];
+  currentStoreRoleId?: string;
   isStoreOwner?: boolean;
   operatorPermissions?: RolePermissions;
   canEditRoles: boolean;
@@ -54,6 +55,7 @@ const GROUP_LABELS: Record<string, { en: string; mm: string }> = {
 
 export function StoreRolesSection({
   roles,
+  currentStoreRoleId,
   isStoreOwner = true,
   operatorPermissions = OWNER_PERMISSIONS,
   canEditRoles,
@@ -69,6 +71,7 @@ export function StoreRolesSection({
   const canModifyRole = (role: StoreRoleRecord) => {
     if (role.systemKey === 'OWNER') return false;
     if (isStoreOwner) return true;
+    if (currentStoreRoleId && role.id === currentStoreRoleId) return false;
     return isPermissionSubset(normalizeRolePermissions(role.permissions), normalizedOperatorPerms);
   };
 

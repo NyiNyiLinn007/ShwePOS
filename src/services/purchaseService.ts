@@ -63,11 +63,13 @@ export async function listPurchaseOrders(
     const createdAt: Record<string, Date> = {};
     if (filters.startDate) {
       const start = parseMyanmarDateBoundary(filters.startDate, false);
-      if (start) createdAt.gte = start;
+      if (!start) throw new ApiError('Invalid startDate format', 400);
+      createdAt.gte = start;
     }
     if (filters.endDate) {
       const end = parseMyanmarDateBoundary(filters.endDate, true);
-      if (end) createdAt.lte = end;
+      if (!end) throw new ApiError('Invalid endDate format', 400);
+      createdAt.lte = end;
     }
     if (Object.keys(createdAt).length > 0) {
       where.createdAt = createdAt;
@@ -220,7 +222,11 @@ export async function createPurchaseOrder(
         },
       });
 
-      for (const item of preparedItems) {
+      // Sort updates by productId to guarantee deterministic lock order and prevent AB-BA deadlocks (H-15)
+      const sortedPreparedItems = [...preparedItems].sort((a, b) =>
+        a.productId.localeCompare(b.productId)
+      );
+      for (const item of sortedPreparedItems) {
         const updatedProduct = await tx.product.update({
           where: { id: item.productId },
           data: {
@@ -347,8 +353,14 @@ export async function cancelPurchaseOrder(id: string, user: AuthUser) {
         const initialDue = roundMoney(metaObj.dueAmount);
         repaidCreditOnPo = roundMoney(Math.max(0, initialDue - currentPoDue));
       } else if (po.paymentMethod === 'CREDIT' && currentPoPaid > 0) {
+        // Bound to repayments recorded on/after this PO's creation so upfront payments on migrated POs
+        // are not misclassified as subsequent debt repayments (H-15)
         const paymentsAgg = await tx.supplierPayment.aggregate({
-          where: { storeId: user.storeId, supplierId: po.supplierId },
+          where: {
+            storeId: user.storeId,
+            supplierId: po.supplierId,
+            createdAt: { gte: po.createdAt },
+          },
           _sum: { amount: true },
         });
         const totalSupplierPayments = roundMoney(toNumber(paymentsAgg._sum.amount));
@@ -372,7 +384,10 @@ export async function cancelPurchaseOrder(id: string, user: AuthUser) {
         throw new ApiError('Purchase order was already cancelled', 409);
       }
 
-      for (const item of po.items) {
+      const sortedPoItems = [...po.items].sort((a, b) =>
+        a.productId.localeCompare(b.productId)
+      );
+      for (const item of sortedPoItems) {
         const qty = roundQuantity(toNumber(item.quantity));
         const res = await tx.product.updateMany({
           where: { id: item.productId, storeId: user.storeId, stockQuantity: { gte: qty } },

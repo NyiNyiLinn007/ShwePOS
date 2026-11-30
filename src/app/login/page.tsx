@@ -6,7 +6,25 @@ import { signIn, signOut } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import { useAppStore } from '@/lib/store';
 import { useI18n } from '@/lib/i18n';
+import { useCartStore } from '@/store/cartStore';
+import { useOfflineQueueStore } from '@/store/offlineQueueStore';
+import { useSettingsStore } from '@/store/settingsStore';
+import { clearCustomerDisplayStorage } from '@/lib/customerDisplayChannel';
 import { CheckCircle2, ChevronLeft } from '@/components/ui/Icons';
+
+function clearResidualClientTenantState() {
+  useCartStore.getState().clearOnLogout();
+  useOfflineQueueStore.getState().detachOnLogout();
+  useSettingsStore.getState().resetForStore('');
+  clearCustomerDisplayStorage();
+  try {
+    window.localStorage.removeItem('shwepos-settings');
+    window.sessionStorage.removeItem('shwepos-prefill-po');
+  } catch {
+    // ignore storage errors
+  }
+  fetch('/api/auth/signout-cleanup', { method: 'POST' }).catch(() => {});
+}
 
 export default function LoginPage() {
   const router = useRouter();
@@ -57,6 +75,7 @@ export default function LoginPage() {
           'သင်၏ Session သက်တမ်းကုန်ဆုံးသွားပါပြီ သို့မဟုတ် အခြားစက်မှ ဝင်ရောက်ထားပါသည်။ ထပ်မံဝင်ရောက်ပါ။'
         )
       );
+      clearResidualClientTenantState();
       void signOut({ redirect: false });
       window.history.replaceState({}, '', '/login');
     } else if (params.get('reason') === 'store_suspended') {
@@ -66,6 +85,7 @@ export default function LoginPage() {
           'သင့်ဆိုင်အကောင့်ကို ယာယီရပ်ဆိုင်းထားပါသည် သို့မဟုတ် အသုံးပြုနိုင်သော ဆိုင်မရှိပါ။ ShwePOS Support သို့ ဆက်သွယ်ပါ။'
         )
       );
+      clearResidualClientTenantState();
       void signOut({ redirect: false });
       window.history.replaceState({}, '', '/login');
     } else if (params.get('verified') === '1') {

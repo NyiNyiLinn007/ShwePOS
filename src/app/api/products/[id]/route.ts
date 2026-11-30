@@ -80,6 +80,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         barcode: true,
         unit: true,
         stockQuantity: true,
+        lowStockThreshold: true,
         isActive: true,
         costPrice: true,
         sellingPrice: true,
@@ -112,14 +113,30 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
           { status: 400 }
         );
       }
-      if (
-        parsed.data.lowStockThreshold !== undefined &&
-        !Number.isInteger(parsed.data.lowStockThreshold)
-      ) {
+      const effectiveThreshold =
+        parsed.data.lowStockThreshold !== undefined
+          ? parsed.data.lowStockThreshold
+          : toNumber(existing.lowStockThreshold);
+      if (!Number.isInteger(effectiveThreshold)) {
         return NextResponse.json(
-          { error: `Fractional low-stock threshold is not allowed for unit '${effectiveUnit}'` },
+          { error: `Fractional low-stock threshold (${effectiveThreshold}) is not allowed for unit '${effectiveUnit}'` },
           { status: 400 }
         );
+      }
+      if (parsed.data.productUnits === undefined && effectiveUnit !== existing.unit) {
+        const dbUnits = await prisma.productUnit.findMany({
+          where: { storeId: user.storeId, productId: id },
+          select: { unitName: true, conversionFactor: true },
+        });
+        const badDbUnit = dbUnits.find((u) => !Number.isInteger(toNumber(u.conversionFactor)));
+        if (badDbUnit) {
+          return NextResponse.json(
+            {
+              error: `Cannot change unit to '${effectiveUnit}' while packaging unit '${badDbUnit.unitName}' has a fractional conversion factor (${toNumber(badDbUnit.conversionFactor)}). Update packaging units first.`,
+            },
+            { status: 400 }
+          );
+        }
       }
     }
 
@@ -127,7 +144,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       const existingSku = await prisma.product.findFirst({
         where: {
           storeId: user.storeId,
-          sku: parsed.data.sku,
+          sku: { equals: parsed.data.sku, mode: 'insensitive' },
           id: { not: id },
         },
       });
@@ -202,8 +219,8 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       }
     }
 
-    const payloadBarcodes = new Set<string>();
-    if (effectiveMainBarcode) payloadBarcodes.add(effectiveMainBarcode);
+    const payloadBarcodes = new Map<string, string>();
+    if (effectiveMainBarcode) payloadBarcodes.set(effectiveMainBarcode.toLowerCase(), effectiveMainBarcode);
     if (cleanUnits) {
       const unitNamesSeen = new Set<string>();
       for (const u of cleanUnits) {
@@ -216,31 +233,39 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         }
         unitNamesSeen.add(lowerName);
         if (u.barcode) {
-          if (payloadBarcodes.has(u.barcode)) {
+          const lowerBc = u.barcode.toLowerCase();
+          if (payloadBarcodes.has(lowerBc)) {
             return NextResponse.json(
               { error: `Duplicate barcode '${u.barcode}' within product and packaging units` },
               { status: 409 }
             );
           }
-          payloadBarcodes.add(u.barcode);
+          payloadBarcodes.set(lowerBc, u.barcode);
         }
       }
     }
 
     if (payloadBarcodes.size > 0) {
-      const barcodeList = Array.from(payloadBarcodes);
+      const barcodeList = Array.from(payloadBarcodes.values());
+      const ciBarcodeFilter = barcodeList.map((bc) => ({
+        barcode: { equals: bc, mode: 'insensitive' as const },
+      }));
       const [dupProd, dupUnit, dupOwnUnit] = await Promise.all([
         prisma.product.findFirst({
-          where: { storeId: user.storeId, barcode: { in: barcodeList }, id: { not: id } },
+          where: { storeId: user.storeId, OR: ciBarcodeFilter, id: { not: id } },
           select: { barcode: true },
         }),
         prisma.productUnit.findFirst({
-          where: { storeId: user.storeId, barcode: { in: barcodeList }, productId: { not: id } },
+          where: { storeId: user.storeId, OR: ciBarcodeFilter, productId: { not: id } },
           select: { barcode: true },
         }),
         cleanUnits === undefined && effectiveMainBarcode
           ? prisma.productUnit.findFirst({
-              where: { storeId: user.storeId, productId: id, barcode: effectiveMainBarcode },
+              where: {
+                storeId: user.storeId,
+                productId: id,
+                barcode: { equals: effectiveMainBarcode, mode: 'insensitive' },
+              },
               select: { barcode: true },
             })
           : Promise.resolve(null),
@@ -306,11 +331,20 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         });
       }
 
+      let prevUnitsPricingSig = '';
       if (cleanUnits !== undefined) {
         const existingUnits = await tx.productUnit.findMany({
           where: { storeId: user.storeId, productId: id },
-          select: { id: true, unitName: true },
+          select: { id: true, unitName: true, conversionFactor: true, sellingPrice: true },
+          orderBy: { conversionFactor: 'asc' },
         });
+        prevUnitsPricingSig = JSON.stringify(
+          existingUnits.map((u) => ({
+            unitName: u.unitName,
+            conversionFactor: toNumber(u.conversionFactor),
+            sellingPrice: toNumber(u.sellingPrice),
+          }))
+        );
         const existingById = new Map(existingUnits.map((u) => [u.id, u]));
         const existingByName = new Map(existingUnits.map((u) => [u.unitName.toLowerCase(), u]));
         const keptIds = new Set<string>();
@@ -403,7 +437,20 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       const oldSell = toNumber(existing.sellingPrice);
       const newCost = toNumber(updated.costPrice);
       const newSell = toNumber(updated.sellingPrice);
-      if (oldCost !== newCost || oldSell !== newSell) {
+      const nextUnitsPricingSig =
+        cleanUnits !== undefined
+          ? JSON.stringify(
+              updated.productUnits.map((u) => ({
+                unitName: u.unitName,
+                conversionFactor: toNumber(u.conversionFactor),
+                sellingPrice: toNumber(u.sellingPrice),
+              }))
+            )
+          : prevUnitsPricingSig;
+      const unitsPricingChanged =
+        cleanUnits !== undefined && prevUnitsPricingSig !== nextUnitsPricingSig;
+
+      if (oldCost !== newCost || oldSell !== newSell || unitsPricingChanged) {
         await logAudit(
           {
             storeId: user.storeId,
@@ -411,13 +458,14 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
             action: 'PRODUCT_PRICE_CHANGE',
             entityType: 'PRODUCT',
             entityId: id,
-            summary: `Updated pricing for ${updated.name} (Cost: ${oldCost} -> ${newCost} K, Selling: ${oldSell} -> ${newSell} K)`,
+            summary: `Updated pricing for ${updated.name} (Cost: ${oldCost} -> ${newCost} K, Selling: ${oldSell} -> ${newSell} K${unitsPricingChanged ? ', Packaging units updated' : ''})`,
             metadata: {
               productName: updated.name,
               oldCost,
               newCost,
               oldSell,
               newSell,
+              ...(unitsPricingChanged ? { unitsUpdated: true } : {}),
             },
           },
           tx

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { updateCategorySchema } from '@/lib/validations';
 import { requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { logAudit } from '@/services/auditService';
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -112,29 +113,69 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
 
     const target = await prisma.category.findFirst({
       where: { id, storeId: user.storeId },
-      select: { id: true },
+      select: { id: true, name: true },
     });
     if (!target) {
       return NextResponse.json({ error: 'Category not found' }, { status: 404 });
     }
 
-    const productCount = await prisma.product.count({
-      where: { storeId: user.storeId, categoryId: id },
-    });
+    await prisma.$transaction(async (tx) => {
+      const productCount = await tx.product.count({
+        where: { storeId: user.storeId, categoryId: target.id },
+      });
 
-    if (productCount > 0) {
-      return NextResponse.json(
-        { error: `Cannot delete category: ${productCount} product(s) are using this category. Reassign them first.` },
-        { status: 409 }
-      );
-    }
+      if (productCount > 0) {
+        throw Object.assign(
+          new Error(
+            `Cannot delete category: ${productCount} product(s) are using this category. Reassign them first.`
+          ),
+          { isCategoryInUse: true, productCount }
+        );
+      }
 
-    await prisma.category.delete({
-      where: { id: target.id },
+      // CRITICAL (C-1): Deactivate any active category-scoped promotions BEFORE deleting the category
+      // so PostgreSQL ON DELETE SET NULL never turns a category promotion into a store-wide discount!
+      const deactivatedPromos = await tx.promotion.updateMany({
+        where: {
+          storeId: user.storeId,
+          categoryId: target.id,
+          isActive: true,
+        },
+        data: { isActive: false },
+      });
+
+      await tx.category.delete({
+        where: { id: target.id },
+      });
+
+      if (deactivatedPromos.count > 0) {
+        await logAudit(
+          {
+            storeId: user.storeId,
+            userId: user.id,
+            action: 'PROMOTION_UPDATED',
+            entityType: 'PROMOTION',
+            entityId: target.id,
+            summary: `Deactivated ${deactivatedPromos.count} promotion(s) linked to deleted category "${target.name}"`,
+            metadata: {
+              deletedCategoryId: target.id,
+              deletedCategoryName: target.name,
+              deactivatedPromotions: deactivatedPromos.count,
+            },
+          },
+          tx
+        );
+      }
     });
 
     return NextResponse.json({ message: 'Category deleted successfully' });
   } catch (error) {
+    if (error instanceof Error && 'isCategoryInUse' in error) {
+      return NextResponse.json(
+        { error: error.message },
+        { status: 409 }
+      );
+    }
     return handleApiError(error, 'Failed to delete category');
   }
 }

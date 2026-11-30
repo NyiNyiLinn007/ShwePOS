@@ -76,6 +76,10 @@ export function isValidCsrfHeaders(params: {
   }
 
   const normalizedReqHost = normalizeHost(requestHost);
+  if (isProduction && !isLocalHost(source.host) && !source.origin.startsWith('https://')) {
+    return false;
+  }
+
   const configuredParsed = configuredUrls
     .map((val) => parseUrlOriginAndHost(val ?? null))
     .filter((entry): entry is { origin: string; host: string } => Boolean(entry));
@@ -105,6 +109,10 @@ export async function validateCsrf(request?: NextRequest): Promise<void> {
   const origin = headersList.get('origin');
   const referer = headersList.get('referer');
   const isProduction = process.env.NODE_ENV === 'production';
+  const trustProxy = process.env.VERCEL === '1' || process.env.TRUST_PROXY === '1';
+  const requestHost = trustProxy
+    ? headersList.get('x-forwarded-host') ?? headersList.get('host')
+    : headersList.get('host');
 
   if (origin === null && referer === null) {
     if (!isProduction) return;
@@ -114,7 +122,7 @@ export async function validateCsrf(request?: NextRequest): Promise<void> {
   const ok = isValidCsrfHeaders({
     origin,
     referer,
-    requestHost: headersList.get('host'),
+    requestHost,
     configuredUrls: [process.env.AUTH_URL, process.env.NEXTAUTH_URL],
     isProduction,
   });
@@ -318,6 +326,15 @@ export function handleApiError(error: unknown, fallbackMessage = 'Internal serve
       const field = Array.isArray(target) ? target.join(', ') : target || 'field';
       return NextResponse.json(
         { error: `Duplicate value for unique ${field}` },
+        { status: 409 }
+      );
+    }
+    if (prismaCode === 'P2003') {
+      return NextResponse.json(
+        {
+          error: 'Cannot complete operation because related records still reference this item',
+          code: 'FOREIGN_KEY_CONSTRAINT',
+        },
         { status: 409 }
       );
     }

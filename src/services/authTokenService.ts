@@ -93,10 +93,12 @@ export async function issueVerificationOtp(params: {
 
   if (!skipRateLimit) {
     const [ipLimit, emailLimit] = await Promise.all([
-      consumeRateLimit(`otp:ip:${purpose}:${clientIp}`, {
-        limit: 15,
-        windowMs: 60 * 60 * 1000,
-      }),
+      clientIp !== 'unknown'
+        ? consumeRateLimit(`otp:ip:${purpose}:${clientIp}`, {
+            limit: 15,
+            windowMs: 60 * 60 * 1000,
+          })
+        : Promise.resolve({ allowed: true, retryAfterSeconds: 0 }),
       consumeRateLimit(`otp:email:${purpose}:${email}`, {
         limit: 6,
         windowMs: 60 * 60 * 1000,
@@ -144,12 +146,12 @@ export async function issueVerificationOtp(params: {
   const tokenHash = hashOtpToken(email, purpose, code);
   const expiresAt = new Date(now.getTime() + OTP_EXPIRY_MINUTES * 60 * 1000);
 
-  await prisma.$transaction(async (tx) => {
+  const createdToken = await prisma.$transaction(async (tx) => {
     await tx.verificationToken.updateMany({
       where: { email, purpose, consumedAt: null },
       data: { consumedAt: now },
     });
-    await tx.verificationToken.create({
+    return tx.verificationToken.create({
       data: {
         email,
         purpose,
@@ -158,6 +160,7 @@ export async function issueVerificationOtp(params: {
         maxAttempts: OTP_MAX_ATTEMPTS,
         expiresAt,
       },
+      select: { id: true },
     });
   });
 
@@ -176,6 +179,8 @@ export async function issueVerificationOtp(params: {
       text: template.text,
     });
   } catch (err) {
+    // Roll back the undelivered token so transient SMTP failures do not trigger a 60s silent cooldown (M-4)
+    await prisma.verificationToken.deleteMany({ where: { id: createdToken.id } }).catch(() => {});
     console.error(`[AuthToken] Failed to send ${purpose} email to ${maskEmailAddress(email)}:`, err);
     throw new ApiError(
       'Unable to deliver verification email right now. Please try again shortly or contact support.',

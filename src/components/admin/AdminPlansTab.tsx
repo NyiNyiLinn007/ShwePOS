@@ -25,12 +25,14 @@ export function AdminPlansTab({ initialPlans, onPlansUpdated }: AdminPlansTabPro
 
   const [plans, setPlans] = useState<PlanConfigDTO[]>(initialPlans);
   const [selectedCode, setSelectedCode] = useState<string>(initialPlans[0]?.code ?? 'FREE');
+  const [quotaDrafts, setQuotaDrafts] = useState<Partial<Record<QuotaKey, string>>>({});
   const [saving, setSaving] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
 
   // Sync local editor state when parent refreshes plan configs from server (L-6)
   useEffect(() => {
     setPlans(initialPlans);
+    setQuotaDrafts({});
   }, [initialPlans]);
 
   const activePlan = plans.find((p) => p.code === selectedCode) ?? plans[0];
@@ -78,16 +80,20 @@ export function AdminPlansTab({ initialPlans, onPlansUpdated }: AdminPlansTabPro
           descriptionMm: activePlan.descriptionMm ?? '',
           badgeTextEn: activePlan.badgeTextEn ?? '',
           badgeTextMm: activePlan.badgeTextMm ?? '',
-          monthlyPriceMmk: Number(activePlan.monthlyPriceMmk) || 0,
-          yearlyPriceMmk: Number(activePlan.yearlyPriceMmk) || 0,
+          monthlyPriceMmk: activePlan.code === 'FREE' ? 0 : Number(activePlan.monthlyPriceMmk) || 0,
+          yearlyPriceMmk: activePlan.code === 'FREE' ? 0 : Number(activePlan.yearlyPriceMmk) || 0,
           sortOrder: Number(activePlan.sortOrder) || 0,
           isPublic: activePlan.isPublic,
           isActive: activePlan.isActive,
-          maxProducts: activePlan.maxProducts,
-          maxUsers: activePlan.maxUsers,
-          maxMonthlySales: activePlan.maxMonthlySales,
-          maxStores: activePlan.maxStores,
-          reportHistoryDays: activePlan.reportHistoryDays,
+          maxProducts: isUnlimitedQuota(activePlan.maxProducts) ? -1 : Math.max(1, activePlan.maxProducts),
+          maxUsers: isUnlimitedQuota(activePlan.maxUsers) ? -1 : Math.max(1, activePlan.maxUsers),
+          maxMonthlySales: isUnlimitedQuota(activePlan.maxMonthlySales)
+            ? -1
+            : Math.max(1, activePlan.maxMonthlySales),
+          maxStores: isUnlimitedQuota(activePlan.maxStores) ? -1 : Math.max(1, activePlan.maxStores),
+          reportHistoryDays: isUnlimitedQuota(activePlan.reportHistoryDays)
+            ? -1
+            : Math.max(1, activePlan.reportHistoryDays),
           features: activePlan.features,
         }),
       });
@@ -133,7 +139,10 @@ export function AdminPlansTab({ initialPlans, onPlansUpdated }: AdminPlansTabPro
               key={plan.code}
               type="button"
               className={`btn btn-sm ${selectedCode === plan.code ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={() => setSelectedCode(plan.code)}
+              onClick={() => {
+                setSelectedCode(plan.code);
+                setQuotaDrafts({});
+              }}
             >
               {plan.code} — {language === 'mm' ? plan.nameMm : plan.nameEn}
             </button>
@@ -237,8 +246,9 @@ export function AdminPlansTab({ initialPlans, onPlansUpdated }: AdminPlansTabPro
                 min={0}
                 step={500}
                 className="input"
+                disabled={activePlan.code === 'FREE'}
                 style={{ fontFamily: 'var(--font-mono)' }}
-                value={activePlan.monthlyPriceMmk}
+                value={activePlan.code === 'FREE' ? 0 : activePlan.monthlyPriceMmk}
                 onChange={(e) => updateLocalField('monthlyPriceMmk', Math.max(0, Number(e.target.value) || 0))}
               />
             </div>
@@ -250,8 +260,9 @@ export function AdminPlansTab({ initialPlans, onPlansUpdated }: AdminPlansTabPro
                 min={0}
                 step={1000}
                 className="input"
+                disabled={activePlan.code === 'FREE'}
                 style={{ fontFamily: 'var(--font-mono)' }}
-                value={activePlan.yearlyPriceMmk}
+                value={activePlan.code === 'FREE' ? 0 : activePlan.yearlyPriceMmk}
                 onChange={(e) => updateLocalField('yearlyPriceMmk', Math.max(0, Number(e.target.value) || 0))}
               />
             </div>
@@ -361,7 +372,14 @@ export function AdminPlansTab({ initialPlans, onPlansUpdated }: AdminPlansTabPro
                       <input
                         type="checkbox"
                         checked={unlimited}
-                        onChange={(e) => updateQuota(q.key, e.target.checked ? -1 : 100)}
+                        onChange={(e) => {
+                          setQuotaDrafts((prev) => {
+                            const next = { ...prev };
+                            delete next[q.key];
+                            return next;
+                          });
+                          updateQuota(q.key, e.target.checked ? -1 : 100);
+                        }}
                       />
                       {t('Unlimited', 'အကန့်အသတ်မရှိ')}
                     </label>
@@ -371,12 +389,28 @@ export function AdminPlansTab({ initialPlans, onPlansUpdated }: AdminPlansTabPro
                     min={1}
                     className="input"
                     disabled={unlimited}
-                    value={unlimited ? '' : val}
+                    value={unlimited ? '' : (quotaDrafts[q.key] ?? String(val))}
                     placeholder={unlimited ? t('Unlimited (-1)', 'အကန့်အသတ်မရှိ (-1)') : ''}
                     style={{ fontFamily: 'var(--font-mono)' }}
                     onChange={(e) => {
-                      const parsed = Number.parseInt(e.target.value, 10);
-                      updateQuota(q.key, Number.isFinite(parsed) && parsed >= 1 ? parsed : 1);
+                      const raw = e.target.value;
+                      setQuotaDrafts((prev) => ({ ...prev, [q.key]: raw }));
+                      const parsed = Number.parseInt(raw, 10);
+                      if (Number.isFinite(parsed) && parsed >= 1) {
+                        updateQuota(q.key, parsed);
+                      }
+                    }}
+                    onBlur={() => {
+                      const raw = quotaDrafts[q.key];
+                      if (raw !== undefined) {
+                        const parsed = Number.parseInt(raw, 10);
+                        updateQuota(q.key, Number.isFinite(parsed) && parsed >= 1 ? parsed : Math.max(1, val > 0 ? val : 1));
+                        setQuotaDrafts((prev) => {
+                          const next = { ...prev };
+                          delete next[q.key];
+                          return next;
+                        });
+                      }
                     }}
                   />
                 </div>

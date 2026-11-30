@@ -22,6 +22,7 @@ export interface CustomerDisplayPayload {
   qrLabel?: string | null;
   qrPayableAmount?: number;
   paidAmount?: number;
+  dueAmount?: number;
   changeAmount?: number;
   invoiceNumber?: string;
   updatedAt: number;

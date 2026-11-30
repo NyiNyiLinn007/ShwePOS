@@ -44,6 +44,24 @@ export function SaleRefundModal({
 
   if (!sale) return null;
 
+  const currentDue = Math.max(0, Number(sale.dueAmount ?? 0));
+  const checkoutCashPaid = (sale.payments ?? [])
+    .filter((p) => p.method === 'CASH')
+    .reduce((sum, p) => sum + Math.max(0, Number(p.amount || 0)), 0);
+  const estimatedRefundAmount =
+    actionType === 'PARTIALLY_REFUNDED'
+      ? (sale.items ?? []).reduce((sum, item) => {
+          const qty = Math.max(0, parseFloat(refundQuantities[item.id] ?? '0') || 0);
+          const origQty = Number(item.quantity) || 1;
+          const unitEff = origQty > 0 ? Number(item.total) / origQty : Number(item.unitPrice);
+          return sum + Math.round(unitEff * qty);
+        }, 0)
+      : Number(sale.totalAmount || 0);
+  const hasUnaccountedRepaidCredit =
+    (sale.paymentMethod === 'CREDIT' || sale.paymentMethod === 'SPLIT') &&
+    refundMethod === 'ORIGINAL' &&
+    estimatedRefundAmount > currentDue + checkoutCashPaid + 0.5;
+
   async function handleSubmit() {
     if (!sale) return;
     const trimmedReason = reason.trim();
@@ -254,26 +272,24 @@ export function SaleRefundModal({
             </p>
           )}
 
-          {sale.paymentMethod === 'CREDIT' &&
-            Number(sale.dueAmount ?? 0) <= 0 &&
-            refundMethod === 'ORIGINAL' && (
-              <div
-                style={{
-                  marginTop: 'var(--space-md)',
-                  padding: 'var(--space-sm) var(--space-md)',
-                  borderRadius: 'var(--radius-md)',
-                  background: 'var(--warning-light)',
-                  color: 'var(--warning)',
-                  fontSize: 'var(--text-xs)',
-                  lineHeight: 1.5,
-                }}
-              >
-                {t(
-                  'Note: This credit invoice has already been repaid (0 K due). Selecting "Original Payment Method" will not reduce customer credit balance or deduct from the cash drawer. Choose "Refund as Cash" if returning cash to the customer.',
-                  'သတိပြုရန် - ဤအကြွေးဘောင်ချာသည် အကြွေးအပြည့်ဆပ်ပြီး (ကြွေးကျန် 0 K) ဖြစ်ပါသည်။ မူလငွေပေးချေမှုနည်းလမ်း ရွေးချယ်ပါက ကြွေးကျန် သို့မဟုတ် အံဆွဲငွေမှ နှုတ်မည်မဟုတ်ပါ။ ဖောက်သည်အား ငွေသားပြန်အမ်းလိုပါက "ငွေသားဖြင့် ပြန်အမ်းမည်" ကို ရွေးပါ။'
-                )}
-              </div>
-            )}
+          {hasUnaccountedRepaidCredit && (
+            <div
+              style={{
+                marginTop: 'var(--space-md)',
+                padding: 'var(--space-sm) var(--space-md)',
+                borderRadius: 'var(--radius-md)',
+                background: 'var(--warning-light)',
+                color: 'var(--warning)',
+                fontSize: 'var(--text-xs)',
+                lineHeight: 1.5,
+              }}
+            >
+              {t(
+                'Note: Part or all of this credit invoice has already been repaid. Selecting "Original Payment Method" only reduces remaining unpaid credit and upfront checkout cash — choose "Refund as Cash" if returning repaid cash from the drawer.',
+                'သတိပြုရန် - ဤအကြွေးဘောင်ချာသည် တစ်စိတ်တစ်ပိုင်း သို့မဟုတ် အပြည့်ဆပ်ပြီးဖြစ်ပါသည်။ မူလငွေပေးချေမှုနည်းလမ်း ရွေးချယ်ပါက ကျန်ရှိအကြွေးနှင့် လက်ငင်းပေးငွေသာ နှုတ်မည်ဖြစ်၍ ဖောက်သည်အား အံဆွဲမှ ငွေသားပြန်အမ်းလိုပါက "ငွေသားဖြင့် ပြန်အမ်းမည်" ကို ရွေးပါ။'
+              )}
+            </div>
+          )}
 
           <div className="input-group" style={{ marginTop: 'var(--space-md)' }}>
             <label className="input-label">

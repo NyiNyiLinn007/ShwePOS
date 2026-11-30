@@ -55,6 +55,9 @@ export function AdminAuditLogsTab() {
       }
       setLogs(json.logs ?? []);
       setTotalPages(json.pagination?.totalPages ?? 1);
+      if (typeof json.pagination?.page === 'number' && json.pagination.page !== page) {
+        setPage(json.pagination.page);
+      }
     } catch {
       addToast(t('Network error loading audit logs', 'မှတ်တမ်းဖတ်စဉ် ကွန်ရက်ချို့ယွင်းမှု ဖြစ်ပွားပါသည်'), 'error');
     } finally {

@@ -6,13 +6,17 @@ import { EXPENSE_CATEGORY_VALUES } from '@/lib/constants';
 
 const moneySchema = z.number().finite().min(0).max(1_000_000_000_000);
 const quantitySchema = z.number().finite().min(0).max(1_000_000_000);
-const positiveQuantitySchema = z.number().finite().positive('Quantity must be greater than zero').max(1_000_000_000);
+const positiveQuantitySchema = z
+  .number()
+  .finite()
+  .min(0.001, 'Quantity must be at least 0.001')
+  .max(1_000_000_000);
 const dateStringSchema = z.string().max(40).refine(
   (value) => !Number.isNaN(Date.parse(value)),
   'Date must be a valid ISO/date string'
 );
 
-const SAFE_RASTER_DATA_URL_REGEX = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+export const SAFE_RASTER_DATA_URL_REGEX = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
 
 export function isSafeImageUrl(value: string): boolean {
   const trimmed = value.trim();
@@ -21,7 +25,16 @@ export function isSafeImageUrl(value: string): boolean {
   if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
   try {
     const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    if (parsed.protocol === 'https:') return true;
+    if (parsed.protocol === 'http:') {
+      if (process.env.NODE_ENV !== 'production') return true;
+      return (
+        parsed.hostname === 'localhost' ||
+        parsed.hostname === '127.0.0.1' ||
+        parsed.hostname === '[::1]'
+      );
+    }
+    return false;
   } catch {
     return false;
   }
@@ -232,6 +245,10 @@ export const strongPasswordSchema = z
   .string()
   .min(8, 'Password must be at least 8 characters')
   .max(72, 'Password must not exceed 72 characters')
+  .refine(
+    (value) => new TextEncoder().encode(value).length <= 72,
+    'Password must not exceed 72 UTF-8 bytes'
+  )
   .refine((value) => value.trim().length > 0, 'Password cannot be whitespace only')
   .regex(/[A-Za-z]/, 'Password must contain at least one letter')
   .regex(/[0-9]/, 'Password must contain at least one number');
@@ -261,7 +278,7 @@ export const updateUserSchema = z.object({
 export const createStoreSchema = z.object({
   name: z.string().trim().min(1, 'Store name is required').max(120),
   businessType: z.string().trim().min(1).max(60).optional().default('RETAIL'),
-  phone: z.string().trim().max(30).optional().nullable(),
+  phone: z.string().trim().max(40).optional().nullable(),
   address: z.string().trim().max(300).optional().nullable(),
 });
 
@@ -269,16 +286,23 @@ export const switchStoreSchema = z.object({
   storeId: z.string().trim().min(1, 'Store ID is required').max(64),
 });
 
+const rolePermissionsInputSchema = z
+  .object({
+    modules: z.record(z.string(), z.unknown()).optional(),
+    capabilities: z.record(z.string(), z.unknown()).optional(),
+  })
+  .strict();
+
 export const createStoreRoleSchema = z.object({
   name: z.string().trim().min(1, 'Role name is required').max(60),
   description: z.string().trim().max(250).optional().nullable(),
-  permissions: z.unknown(),
+  permissions: rolePermissionsInputSchema,
 });
 
 export const updateStoreRoleSchema = z.object({
   name: z.string().trim().min(1, 'Role name is required').max(60).optional(),
   description: z.string().trim().max(250).optional().nullable(),
-  permissions: z.unknown().optional(),
+  permissions: rolePermissionsInputSchema.optional(),
 });
 
 export type CreateUserInput = z.infer<typeof createUserSchema>;
@@ -298,7 +322,7 @@ export const updateSettingsSchema = z.object({
   phone: z.string().trim().max(40).optional().nullable(),
   email: z.string().trim().email().max(200).optional().nullable(),
   taxRate: z.number().min(0).max(100).optional(),
-  currencySymbol: z.string().trim().max(10).optional(),
+  currencySymbol: z.string().trim().min(1, 'Currency symbol cannot be empty').max(10).optional(),
   logo: safeImageUrlSchema.optional().nullable(),
   receiptFooter: z.string().trim().max(500).optional().nullable(),
   loyaltyEnabled: z.boolean().optional(),
@@ -318,7 +342,7 @@ export const SupplierRepaymentMethodEnum = z.enum(['CASH', 'BANK_TRANSFER', 'MOB
 const baseSupplierSchema = z.object({
   name: z.string().trim().min(1, 'Supplier name is required').max(200),
   contactPerson: z.string().trim().max(120).optional().nullable(),
-  phone: z.string().trim().max(30).optional().nullable(),
+  phone: z.string().trim().max(40).optional().nullable(),
   email: z.string().trim().email('Invalid email').max(200).optional().nullable(),
   address: z.string().trim().max(500).optional().nullable(),
   notes: z.string().trim().max(500).optional().nullable(),
@@ -451,7 +475,7 @@ export const quotationItemInputSchema = z.object({
 export const createQuotationSchema = z.object({
   customerId: z.string().optional().nullable(),
   customerName: z.string().max(200).optional().nullable(),
-  customerPhone: z.string().max(30).optional().nullable(),
+  customerPhone: z.string().max(40).optional().nullable(),
   items: z.array(quotationItemInputSchema).min(1, 'At least one item is required'),
   discountAmount: moneySchema.default(0),
   taxRate: z.number().min(0).max(100).optional(),
@@ -610,6 +634,14 @@ export type RegisterAccountInput = z.infer<typeof registerAccountSchema>;
 
 // ---- Billing, Payment Slips, Vouchers & Onboarding Schemas ----
 
+const slipDataUrlSchema = z
+  .string()
+  .max(350_000, 'Payment slip image must not exceed 350 KB')
+  .refine(
+    (value) => !value.trim() || SAFE_RASTER_DATA_URL_REGEX.test(value.trim()),
+    'Payment slip must be an uploaded PNG/JPEG/WebP/GIF image'
+  );
+
 export const submitSubscriptionRequestSchema = z.object({
   targetPlanCode: z.string().trim().min(1, 'Plan is required').max(30),
   billingCycle: z.enum(['MONTHLY', 'YEARLY']),
@@ -620,7 +652,7 @@ export const submitSubscriptionRequestSchema = z.object({
     .min(4, 'Transaction reference must be at least 4 characters')
     .max(80),
   payerPhone: z.string().trim().max(40).optional().nullable(),
-  slipImage: safeImageUrlSchema.optional().nullable(),
+  slipImage: slipDataUrlSchema.optional().nullable(),
   notes: z.string().trim().max(400).optional().nullable(),
 });
 

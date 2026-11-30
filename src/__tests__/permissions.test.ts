@@ -33,6 +33,7 @@ import {
 } from '@/lib/planHelpers';
 import {
   createSaleSchema,
+  createStoreRoleSchema,
   createUserSchema,
   generateVouchersSchema,
   registerAccountSchema,
@@ -809,6 +810,55 @@ describe('Audit v4 Lifecycle, Trial Sync, Promo Scaling & Password Hardening Inv
         items: [{ productId: 'prod_1', quantity: 1 }],
         paymentMethod: 'CASH',
         paidAmount: 5000,
+      }).success,
+      true
+    );
+  });
+
+  it('enforces Audit v5 UTF-8 72-byte password ceiling, strict role permission payload, and raster-only slip data URLs (L-2, M-5, M-2)', () => {
+    // 2 ASCII bytes ('a1') + 24 Myanmar chars * 3 UTF-8 bytes ('က') = 74 UTF-8 bytes (> 72 bcrypt limit) despite length 26
+    const multibyte74Bytes = 'a1' + 'က'.repeat(24);
+    assert.equal(multibyte74Bytes.length, 26);
+    assert.equal(
+      createUserSchema.safeParse({
+        name: 'Staff',
+        email: 'staff@shop.com',
+        password: multibyte74Bytes,
+      }).success,
+      false
+    );
+
+    // Reject arbitrary unknown root keys in createStoreRoleSchema.permissions
+    assert.equal(
+      createStoreRoleSchema.safeParse({
+        name: 'Supervisor',
+        permissions: {
+          modules: { pos: { view: true, edit: true, delete: false } },
+          injectedPayload: 'bad',
+        },
+      }).success,
+      false
+    );
+
+    // Reject external HTTP/HTTPS tracking URLs in submitSubscriptionRequestSchema.slipImage; allow raster data URL
+    assert.equal(
+      submitSubscriptionRequestSchema.safeParse({
+        targetPlanCode: 'PRO',
+        billingCycle: 'MONTHLY',
+        paymentProvider: 'KBZPAY',
+        transactionRef: '010099887766',
+        slipImage: 'https://evil.example/pixel.png',
+      }).success,
+      false
+    );
+    assert.equal(
+      submitSubscriptionRequestSchema.safeParse({
+        targetPlanCode: 'PRO',
+        billingCycle: 'MONTHLY',
+        paymentProvider: 'KBZPAY',
+        transactionRef: '010099887766',
+        slipImage:
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
       }).success,
       true
     );

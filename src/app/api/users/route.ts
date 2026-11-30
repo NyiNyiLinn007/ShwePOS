@@ -119,7 +119,11 @@ export async function POST(request: NextRequest) {
       where: { email },
       include: {
         storeMemberships: {
-          select: { storeId: true },
+          select: {
+            storeId: true,
+            isActive: true,
+            store: { select: { isActive: true } },
+          },
         },
       },
     });
@@ -135,18 +139,35 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      // Only allow attaching an existing account across branches owned by the same operator
-      // so one tenant can never attach or inspect another tenant's users.
+      // Cross-branch staff attachment requires active Store Owner authority on the current store
+      // and active membership in another active store owned by the same operator (H-2).
+      if (!operator.store.isOwner) {
+        return NextResponse.json(
+          { error: 'A user with this email already exists' },
+          { status: 409 }
+        );
+      }
+
       const operatorOwnedStores = await prisma.storeMember.findMany({
-        where: { userId: operator.id, isOwner: true, isActive: true },
+        where: {
+          userId: operator.id,
+          isOwner: true,
+          isActive: true,
+          store: { isActive: true },
+        },
         select: { storeId: true },
       });
       const operatorOwnedSet = new Set(operatorOwnedStores.map((s) => s.storeId));
-      const worksInOperatorBranch = existingUser.storeMemberships.some((m) =>
-        operatorOwnedSet.has(m.storeId)
+      const worksInOperatorBranch =
+        operatorOwnedSet.has(operator.storeId) &&
+        existingUser.storeMemberships.some(
+          (m) => m.isActive && m.store.isActive && operatorOwnedSet.has(m.storeId)
+        );
+      const belongsToUnrelatedStore = existingUser.storeMemberships.some(
+        (m) => !operatorOwnedSet.has(m.storeId)
       );
 
-      if (!worksInOperatorBranch) {
+      if (!worksInOperatorBranch || belongsToUnrelatedStore) {
         return NextResponse.json(
           { error: 'A user with this email already exists' },
           { status: 409 }
@@ -163,7 +184,12 @@ export async function POST(request: NextRequest) {
             lockStore: true,
           });
         }
-        if (isActive !== false && !existingUser.isActive && !existingUser.isPlatformAdmin) {
+        if (
+          isActive !== false &&
+          !existingUser.isActive &&
+          !existingUser.isPlatformAdmin &&
+          !belongsToUnrelatedStore
+        ) {
           await tx.user.update({
             where: { id: existingUser.id },
             data: { isActive: true },

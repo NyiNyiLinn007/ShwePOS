@@ -44,12 +44,20 @@ const emptyForm: CategoryFormData = {
 };
 
 function slugify(text: string): string {
-  return text
+  const ascii = text
     .toLowerCase()
     .trim()
     .replace(/[^\w\s-]/g, '')
     .replace(/[\s_-]+/g, '-')
     .replace(/^-+|-+$/g, '');
+  if (ascii) return ascii;
+  const trimmed = text.trim();
+  if (!trimmed) return '';
+  const codePart = Array.from(trimmed)
+    .slice(0, 8)
+    .map((ch) => (ch.codePointAt(0) ?? 0).toString(36))
+    .join('');
+  return `cat-${codePart}`.slice(0, 60);
 }
 
 interface CategoriesClientProps {

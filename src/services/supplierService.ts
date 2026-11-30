@@ -12,7 +12,8 @@ import { logAudit } from '@/services/auditService';
 export async function listSuppliers(
   storeId: string,
   search?: string | null,
-  includeInactive = false
+  includeInactive = false,
+  canViewCost = true
 ) {
   const where: Record<string, unknown> = { storeId };
   if (!includeInactive) {
@@ -31,26 +32,30 @@ export async function listSuppliers(
     prisma.supplier.findMany({
       where,
       include: {
-        purchaseOrders: {
-          where: { storeId, status: 'RECEIVED' },
-          select: {
-            id: true,
-            poNumber: true,
-            totalAmount: true,
-            dueAmount: true,
-            createdAt: true,
-          },
-          orderBy: { createdAt: 'desc' },
-          take: 10,
-        },
-        payments: {
-          where: { storeId },
-          include: {
-            user: { select: { id: true, name: true } },
-          },
-          orderBy: { createdAt: 'desc' },
-          take: 10,
-        },
+        purchaseOrders: canViewCost
+          ? {
+              where: { storeId, status: 'RECEIVED' },
+              select: {
+                id: true,
+                poNumber: true,
+                totalAmount: true,
+                dueAmount: true,
+                createdAt: true,
+              },
+              orderBy: { createdAt: 'desc' },
+              take: 10,
+            }
+          : false,
+        payments: canViewCost
+          ? {
+              where: { storeId },
+              include: {
+                user: { select: { id: true, name: true } },
+              },
+              orderBy: { createdAt: 'desc' },
+              take: 10,
+            }
+          : false,
       },
       orderBy: { createdAt: 'desc' },
     }),
@@ -66,7 +71,7 @@ export async function listSuppliers(
     poAggs.map((row) => [
       row.supplierId,
       {
-        totalPurchased: roundMoney(toNumber(row._sum.totalAmount)),
+        totalPurchased: canViewCost ? roundMoney(toNumber(row._sum.totalAmount)) : 0,
         purchaseOrderCount: row._count._all,
       },
     ])
@@ -76,7 +81,9 @@ export async function listSuppliers(
     const stats = poStatsMap.get(s.id);
     return {
       ...s,
-      creditBalance: toNumber(s.creditBalance),
+      purchaseOrders: canViewCost ? s.purchaseOrders : [],
+      payments: canViewCost ? s.payments : [],
+      creditBalance: canViewCost ? toNumber(s.creditBalance) : 0,
       purchaseOrderCount: stats?.purchaseOrderCount ?? 0,
       totalPurchased: stats?.totalPurchased ?? 0,
     };

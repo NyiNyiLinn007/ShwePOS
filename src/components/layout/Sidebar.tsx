@@ -97,14 +97,20 @@ export default function Sidebar({
     return () => clearInterval(interval);
   }, [lowStockRefreshKey, canViewInventory, activeStore.id]);
 
-  const filteredItems = NAV_ITEMS.filter((item) =>
-    hasModulePermission(
+  const filteredItems = NAV_ITEMS.filter((item) => {
+    if (item.key === 'users') {
+      return (
+        hasModulePermission(activeStore.permissions, 'users', 'view', activeStore.isOwner) ||
+        hasModulePermission(activeStore.permissions, 'roles', 'view', activeStore.isOwner)
+      );
+    }
+    return hasModulePermission(
       activeStore.permissions,
       item.key as ModuleKey,
       'view',
       activeStore.isOwner
-    )
-  );
+    );
+  });
 
   const sections = ['main', 'management', 'analytics'] as const;
 

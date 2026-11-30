@@ -247,6 +247,23 @@ export async function updateQuotation(
 ) {
   const existing = await prisma.quotation.findFirst({
     where: { id, storeId: user.storeId },
+    include: {
+      items: {
+        include: {
+          product: {
+            select: {
+              id: true,
+              name: true,
+              unit: true,
+              sellingPrice: true,
+              productUnits: {
+                select: { unitName: true, conversionFactor: true, sellingPrice: true },
+              },
+            },
+          },
+        },
+      },
+    },
   });
   if (!existing) throw new ApiError('Quotation not found', 404);
   const canManageAll = canManageAllQuotations(
@@ -260,12 +277,59 @@ export async function updateQuotation(
   if (existing.status === 'CONVERTED') {
     throw new ApiError('Converted quotations cannot be modified', 409);
   }
+  if (existing.status === 'CANCELLED') {
+    throw new ApiError('Cancelled quotations cannot be modified or reopened', 409);
+  }
+
+  const canOverridePrice = hasCapability(
+    user.store.permissions,
+    'posPriceOverride',
+    user.store.isOwner
+  );
+  const nextValidUntil =
+    input.validUntil !== undefined ? parseValidUntil(input.validUntil) : undefined;
+  const now = new Date();
+  const isExtendingValidity =
+    nextValidUntil !== undefined && nextValidUntil.getTime() > existing.validUntil.getTime();
+  const wasExpired = existing.validUntil.getTime() < now.getTime();
+
+  if (!canOverridePrice && (isExtendingValidity || wasExpired)) {
+    const hasOverallDiscount = roundMmk(toNumber(existing.discountAmount)) > 0;
+    const hasCustomPriceOrDiscount =
+      hasOverallDiscount ||
+      existing.items.some((qItem) => {
+        if (roundMmk(toNumber(qItem.discount)) > 0) return true;
+        const factor = roundQuantity(toNumber(qItem.unitFactor));
+        const activeLabel = qItem.unitName?.trim() || qItem.product.unit;
+        const isAltUnit =
+          Boolean(qItem.unitName && qItem.unitName.trim() !== qItem.product.unit) || factor !== 1;
+        let catalogPrice = roundMmk(toNumber(qItem.product.sellingPrice));
+        if (isAltUnit) {
+          const matchedUnit = qItem.product.productUnits.find(
+            (u) =>
+              u.unitName === activeLabel &&
+              Math.abs(roundQuantity(toNumber(u.conversionFactor)) - factor) <= 1e-6
+          );
+          if (!matchedUnit) return true;
+          catalogPrice = roundMmk(toNumber(matchedUnit.sellingPrice));
+        }
+        return roundMmk(toNumber(qItem.unitPrice)) !== catalogPrice;
+      });
+
+    if (hasCustomPriceOrDiscount) {
+      throw new ApiError(
+        'Your role does not permit extending or reviving discounted/custom-priced quotations',
+        403,
+        'CAPABILITY_DENIED'
+      );
+    }
+  }
 
   const updated = await prisma.quotation.update({
     where: { id: existing.id },
     data: {
       ...(input.status !== undefined && { status: input.status }),
-      ...(input.validUntil !== undefined && { validUntil: parseValidUntil(input.validUntil) }),
+      ...(nextValidUntil !== undefined && { validUntil: nextValidUntil }),
       ...(input.notes !== undefined && { notes: input.notes?.trim() || null }),
     },
     include: quotationInclude,

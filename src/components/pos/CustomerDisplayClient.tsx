@@ -196,6 +196,14 @@ export function CustomerDisplayClient({
                 </div>
               </div>
             )}
+            {(state.dueAmount ?? 0) > 0 && (
+              <div className="kpi-card" style={{ textAlign: 'center', borderColor: 'var(--warning)' }}>
+                <div className="kpi-label">{t('Credit Due', 'ကြွေးကျန်')}</div>
+                <div className="kpi-value" style={{ fontSize: 28, color: 'var(--warning)' }}>
+                  {formatCurrency(state.dueAmount ?? 0)}
+                </div>
+              </div>
+            )}
           </div>
         </main>
       )}

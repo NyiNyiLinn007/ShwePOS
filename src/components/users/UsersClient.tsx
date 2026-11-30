@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
+import { signOut } from 'next-auth/react';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/contexts/ToastContext';
 import { formatDate } from '@/lib/utils';
@@ -50,8 +51,10 @@ const emptyUserForm: UserFormData = {
 
 interface UsersClientProps {
   currentUserId: string;
+  currentStoreRoleId?: string;
   isStoreOwner?: boolean;
   operatorPermissions?: RolePermissions;
+  canViewUsers?: boolean;
   canEditUsers?: boolean;
   canDeleteUsers?: boolean;
   canManageRoles?: boolean;
@@ -63,8 +66,10 @@ interface UsersClientProps {
 
 export function UsersClient({
   currentUserId,
+  currentStoreRoleId,
   isStoreOwner = true,
   operatorPermissions = OWNER_PERMISSIONS,
+  canViewUsers = true,
   canEditUsers = true,
   canDeleteUsers = true,
   canManageRoles = true,
@@ -76,7 +81,9 @@ export function UsersClient({
   const { t } = useI18n();
   const { addToast } = useToast();
 
-  const [activeTab, setActiveTab] = useState<'users' | 'roles'>('users');
+  const [activeTab, setActiveTab] = useState<'users' | 'roles'>(
+    canViewUsers ? 'users' : 'roles'
+  );
   const [users, setUsers] = useState<UserRecord[]>([]);
   const [roles, setRoles] = useState<StoreRoleRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -92,13 +99,15 @@ export function UsersClient({
   const fetchData = useCallback(async () => {
     try {
       const [usersRes, rolesRes] = await Promise.all([
-        fetch('/api/users', { cache: 'no-store' }),
-        fetch('/api/roles', { cache: 'no-store' }),
+        canViewUsers ? fetch('/api/users', { cache: 'no-store' }) : Promise.resolve(null),
+        canManageRoles || canViewUsers
+          ? fetch('/api/roles', { cache: 'no-store' })
+          : Promise.resolve(null),
       ]);
-      if (usersRes.ok) {
+      if (usersRes?.ok) {
         setUsers(await usersRes.json());
       }
-      if (rolesRes.ok) {
+      if (rolesRes?.ok) {
         setRoles(await rolesRes.json());
       }
     } catch {
@@ -106,7 +115,7 @@ export function UsersClient({
     } finally {
       setLoading(false);
     }
-  }, [addToast, t]);
+  }, [addToast, canManageRoles, canViewUsers, t]);
 
   useEffect(() => {
     void fetchData();
@@ -246,6 +255,10 @@ export function UsersClient({
       );
 
       closeModal();
+      if (data.reauthRequired) {
+        await signOut({ callbackUrl: '/login?reason=session_expired' });
+        return;
+      }
       await fetchData();
     } catch {
       addToast(t('networkError'), 'error');
@@ -346,7 +359,7 @@ export function UsersClient({
       </div>
 
       <div className="page-body">
-        {canManageRoles && (
+        {canManageRoles && canViewUsers && (
           <div style={{ display: 'flex', gap: 8, marginBottom: 'var(--space-lg)' }}>
             <button
               type="button"
@@ -369,9 +382,10 @@ export function UsersClient({
           </div>
         )}
 
-        {activeTab === 'roles' && canManageRoles ? (
+        {(activeTab === 'roles' || !canViewUsers) && canManageRoles ? (
           <StoreRolesSection
             roles={roles}
+            currentStoreRoleId={currentStoreRoleId}
             isStoreOwner={isStoreOwner}
             operatorPermissions={operatorPermissions}
             canEditRoles={canEditRoles && canUseCustomRoles}

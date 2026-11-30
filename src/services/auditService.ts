@@ -6,6 +6,7 @@ export type AuditAction =
   | 'SALE_VOID'
   | 'SALE_REFUND'
   | 'SALE_PARTIAL_REFUND'
+  | 'OFFLINE_SALE_SYNCED'
   | 'PRICE_OVERRIDE'
   | 'PRODUCT_PRICE_CHANGE'
   | 'STOCK_ADJUSTMENT'
@@ -102,6 +103,7 @@ export interface ListAuditLogsFilters {
   search?: string | null;
   page?: number;
   limit?: number;
+  viewerIsPlatformAdmin?: boolean;
 }
 
 export async function listAuditLogs(filters: ListAuditLogsFilters) {
@@ -149,6 +151,7 @@ export async function listAuditLogs(filters: ListAuditLogsFilters) {
             name: true,
             email: true,
             role: true,
+            isPlatformAdmin: true,
             storeMemberships: {
               where: { storeId: filters.storeId },
               select: { storeRole: { select: { name: true } } },
@@ -165,18 +168,26 @@ export async function listAuditLogs(filters: ListAuditLogsFilters) {
   ]);
 
   return {
-    logs: logs.map((l) => ({
-      ...l,
-      user: l.user
-        ? {
-            id: l.user.id,
-            name: l.user.name,
-            email: l.user.email,
-            role: l.user.storeMemberships[0]?.storeRole.name || l.user.role,
-          }
-        : l.user,
-      createdAt: l.createdAt.toISOString(),
-    })),
+    logs: logs.map((l) => {
+      const isExternalPlatformAdmin =
+        Boolean(l.user?.isPlatformAdmin) &&
+        (l.user?.storeMemberships.length ?? 0) === 0 &&
+        !filters.viewerIsPlatformAdmin;
+      return {
+        ...l,
+        user: l.user
+          ? {
+              id: l.user.id,
+              name: isExternalPlatformAdmin ? 'ShwePOS Platform Support' : l.user.name,
+              email: isExternalPlatformAdmin ? 'support@shwepos.com' : l.user.email,
+              role: isExternalPlatformAdmin
+                ? 'PLATFORM_ADMIN'
+                : l.user.storeMemberships[0]?.storeRole.name || l.user.role,
+            }
+          : l.user,
+        createdAt: l.createdAt.toISOString(),
+      };
+    }),
     pagination: {
       page,
       limit,

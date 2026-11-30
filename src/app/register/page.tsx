@@ -31,6 +31,7 @@ export default function RegisterPage() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState('');
+  const [pendingVerifyEmail, setPendingVerifyEmail] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [trialOffer, setTrialOffer] = useState<{
     planCode: string;
@@ -109,12 +110,13 @@ export default function RegisterPage() {
 
       const json = await res.json();
       if (!res.ok) {
+        setPendingVerifyEmail(json.code === 'EMAIL_PENDING_VERIFICATION');
         setError(json.error || t('Registration failed. Please try again.', 'အကောင့်ဖွင့်မှု မအောင်မြင်ပါ။'));
         return;
       }
 
       if (json.requiresVerification) {
-        const qs = new URLSearchParams({ email: json.email });
+        const qs = new URLSearchParams({ email: json.email, sent: '1' });
         if (json.devCode) qs.set('devCode', json.devCode);
         router.push(`/verify-email?${qs.toString()}`);
       } else {
@@ -189,7 +191,23 @@ export default function RegisterPage() {
 
         {error && (
           <div className="login-error animate-fade-in" role="alert">
-            {error}
+            <div>{error}</div>
+            {pendingVerifyEmail && email.trim() && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+                <Link
+                  href={`/verify-email?email=${encodeURIComponent(email.trim().toLowerCase())}`}
+                  className="btn btn-secondary btn-sm"
+                >
+                  {t('Verify Email OTP', 'အီးမေးလ် OTP အတည်ပြုရန်')}
+                </Link>
+                <Link
+                  href="/forgot-password"
+                  className="btn btn-ghost btn-sm"
+                >
+                  {t('Claim via Forgot Password', 'စကားဝှက်ပြန်သတ်မှတ်၍ အကောင့်ယူရန်')}
+                </Link>
+              </div>
+            )}
           </div>
         )}
 

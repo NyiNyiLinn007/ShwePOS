@@ -6,6 +6,7 @@ import {
   canViewAllStoreSales,
   hasCapability,
 } from '@/lib/permissions';
+import { assertPlanFeature } from '@/lib/plans';
 import { updateCustomerSchema } from '@/lib/validations';
 import { serializePrismaData, toNumber } from '@/lib/number';
 
@@ -149,6 +150,14 @@ export async function PUT(
         403,
         'ROLE_PERMISSION_DENIED'
       );
+    }
+    if (
+      nextCreditLimit !== undefined &&
+      nextCreditLimit !== null &&
+      nextCreditLimit > 0 &&
+      nextCreditLimit !== existingCreditLimit
+    ) {
+      assertPlanFeature(user.store.planFeatures, 'creditLedger');
     }
 
     const customer = await prisma.customer.update({

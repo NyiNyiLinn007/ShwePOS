@@ -7,7 +7,7 @@ import { updatePlatformConfigAsAdmin } from '@/services/platformAdminService';
 export async function GET() {
   try {
     await requirePlatformAdmin();
-    const config = await getPlatformConfig();
+    const config = await getPlatformConfig({ bypassCache: true });
     return NextResponse.json(config, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     return handleApiError(error, 'Failed to load platform configuration');

@@ -1,10 +1,11 @@
 import prisma from '@/lib/prisma';
 import { ApiError, AuthUser } from '@/lib/apiAuth';
-import { canViewAllStoreSales, hasCapability } from '@/lib/permissions';
+import { canOverrideOtherShifts, canViewAllStoreSales, hasCapability } from '@/lib/permissions';
 import { assertPlanFeature, assertStoreQuota } from '@/lib/plans';
 import { CreateSaleInput, UpdateSaleStatusInput } from '@/lib/validations';
 import { roundMoney, serializePrismaData, toNumber } from '@/lib/number';
 import { calculateLineAmounts, calculateOrderTotals, roundMmk } from '@/lib/saleCalculator';
+import { summarizeShiftCash } from '@/lib/shiftUtils';
 import { logAudit } from '@/services/auditService';
 import { evaluateBestPromotion, type EvaluablePromotion } from '@/lib/promotionEngine';
 import {
@@ -258,11 +259,24 @@ export async function createSale(
   if (clientSaleId) {
     const existingSale = await findExistingSaleByClientSaleId(user.storeId, clientSaleId);
     if (existingSale) {
+      if (existingSale.userId !== user.id) {
+        throw new ApiError(
+          'Idempotency key belongs to another staff member',
+          409,
+          'CLIENT_SALE_ID_CONFLICT'
+        );
+      }
       return { sale: stripSaleCostFields(serializePrismaData(existingSale), canViewCost), created: false };
     }
   }
 
   // Enforce plan feature flags before opening transaction
+  if (clientSaleId && input.offlineSoldAt) {
+    assertPlanFeature(user.store.planFeatures, 'offlineQueue');
+  }
+  if (items.some((i) => Boolean(i.productUnitId))) {
+    assertPlanFeature(user.store.planFeatures, 'multiUnitPackaging');
+  }
   if (quotationId) {
     assertPlanFeature(user.store.planFeatures, 'quotations');
   }
@@ -388,16 +402,21 @@ export async function createSale(
 
           const nowTs = new Date();
           let effectiveEvalTs = nowTs;
+          let offlineLagMinutes = 0;
           if (clientSaleId && input.offlineSoldAt) {
             const parsedOfflineTs = new Date(input.offlineSoldAt);
             if (!Number.isNaN(parsedOfflineTs.getTime())) {
-              const minAllowed = nowTs.getTime() - 30 * 86_400_000;
+              // Bound offline evaluation clock to at most 72 hours back (prevents 30-day expired promo resurrection, H-7)
+              const minAllowed = nowTs.getTime() - 72 * 3_600_000;
               const maxAllowed = nowTs.getTime() + 5 * 60_000;
               const clampedMs = Math.min(
                 maxAllowed,
                 Math.max(minAllowed, parsedOfflineTs.getTime())
               );
               effectiveEvalTs = new Date(clampedMs);
+              offlineLagMinutes = Math.round(
+                Math.max(0, nowTs.getTime() - effectiveEvalTs.getTime()) / 60_000
+              );
             }
           }
 
@@ -408,7 +427,8 @@ export async function createSale(
             lineDiscount: number;
           }
           let approvedQuotationBuckets: Map<string, QuotedLineBucket[]> | null = null;
-          let approvedQuotationDiscount = 0;
+          let rawQuoteOverallDiscount = 0;
+          let origQuoteNetSubtotal = 0;
 
           if (quotationId) {
             const approvedQuote = await tx.quotation.findFirst({
@@ -416,6 +436,7 @@ export async function createSale(
                 id: quotationId,
                 storeId: user.storeId,
                 status: { in: ['DRAFT', 'SENT', 'ACCEPTED'] },
+                createdAt: { lte: effectiveEvalTs },
                 validUntil: { gte: effectiveEvalTs },
               },
               select: {
@@ -438,17 +459,23 @@ export async function createSale(
                 409
               );
             }
-            approvedQuotationDiscount = roundMmk(toNumber(approvedQuote.discountAmount));
+            rawQuoteOverallDiscount = roundMmk(toNumber(approvedQuote.discountAmount));
             approvedQuotationBuckets = new Map<string, QuotedLineBucket[]>();
             for (const qItem of approvedQuote.items) {
               const qKey = `${qItem.productId}:${roundQuantity(toNumber(qItem.unitFactor))}`;
               const origQty = roundQuantity(toNumber(qItem.quantity));
+              const qUnitPrice = roundMmk(toNumber(qItem.unitPrice));
+              const qLineDiscount = roundMmk(toNumber(qItem.discount));
+              origQuoteNetSubtotal += Math.max(
+                0,
+                roundMmk(qUnitPrice * origQty) - qLineDiscount
+              );
               const list = approvedQuotationBuckets.get(qKey) ?? [];
               list.push({
                 origQty,
                 remainingQty: origQty,
-                unitPrice: roundMmk(toNumber(qItem.unitPrice)),
-                lineDiscount: roundMmk(toNumber(qItem.discount)),
+                unitPrice: qUnitPrice,
+                lineDiscount: qLineDiscount,
               });
               approvedQuotationBuckets.set(qKey, list);
             }
@@ -456,6 +483,8 @@ export async function createSale(
 
           let subtotal = 0;
           let totalDiscount = 0;
+          let matchedQuoteLines = 0;
+          let matchedQuoteNetSubtotal = 0;
           const stockDeductions = new Map<string, number>();
           const priceOverrides: Array<{
             productId: string;
@@ -570,6 +599,13 @@ export async function createSale(
             }
             const { gross: itemSubtotal, discount: itemDiscount, total: itemTotal } =
               calculateLineAmounts(sellingPrice, qty, item.discount || 0);
+            if (matchesApprovedQuotePrice) {
+              matchedQuoteLines += 1;
+              matchedQuoteNetSubtotal += Math.max(
+                0,
+                itemSubtotal - Math.min(itemDiscount, allowedQuoteLineDisc)
+              );
+            }
             if (itemDiscount > allowedQuoteLineDisc) {
               manualItemDiscounts.push({
                 productId: product.id,
@@ -598,6 +634,21 @@ export async function createSale(
             );
           }
 
+          if (quotationId && matchedQuoteLines === 0) {
+            throw new ApiError(
+              'Cart does not contain any items matching the attached quotation',
+              400,
+              'QUOTATION_MISMATCH'
+            );
+          }
+          const approvedQuotationDiscount =
+            quotationId && origQuoteNetSubtotal > 0
+              ? roundMmk(
+                  rawQuoteOverallDiscount *
+                    Math.min(1, matchedQuoteNetSubtotal / origQuoteNetSubtotal)
+                )
+              : 0;
+
           const totalItemDiscount = totalDiscount;
           const maxRemainingAfterItem = Math.max(0, subtotal - totalItemDiscount);
           const cartDiscountAmount = roundMmk(Math.min(cartDiscount || 0, maxRemainingAfterItem));
@@ -611,8 +662,13 @@ export async function createSale(
           const maxRemainingAfterCart = Math.max(0, maxRemainingAfterItem - cartDiscountAmount);
 
           // Server-side Best Single Promotion evaluation (integer MMK rounding)
+          // Skip automatic store-wide promotions on proforma quotation conversions unless an explicit promo code is entered (M-12)
+          const hasExplicitPromoCode = Boolean(promotionCode && promotionCode.trim().length > 0);
+          const effectiveSkipPromos =
+            Boolean(skipAutoPromotions) || (Boolean(quotationId) && !hasExplicitPromoCode);
+
           const activePromosRaw =
-            skipAutoPromotions || !user.store.planFeatures.promotions
+            effectiveSkipPromos || !user.store.planFeatures.promotions
               ? []
               : await tx.promotion.findMany({
                   where: {
@@ -647,7 +703,7 @@ export async function createSale(
             unitPrice: si.unitPrice,
             lineTotal: si.total,
           }));
-          const promoEval = skipAutoPromotions
+          const promoEval = effectiveSkipPromos
             ? { best: null, codeError: null }
             : evaluateBestPromotion(
                 promoLines,
@@ -1038,6 +1094,7 @@ export async function createSale(
                 id: quotationId,
                 storeId: user.storeId,
                 status: { in: ['DRAFT', 'SENT', 'ACCEPTED'] },
+                createdAt: { lte: effectiveEvalTs },
                 validUntil: { gte: effectiveEvalTs },
               },
               data: { status: 'CONVERTED', convertedSaleId: newSale.id },
@@ -1048,6 +1105,26 @@ export async function createSale(
                 409
               );
             }
+          }
+
+          if (offlineLagMinutes > 15) {
+            await logAudit(
+              {
+                storeId: user.storeId,
+                userId: user.id,
+                action: 'OFFLINE_SALE_SYNCED',
+                entityType: 'SALE',
+                entityId: newSale.id,
+                summary: `Delayed offline sale synced (${offlineLagMinutes}m lag): ${invoiceNumber}`,
+                metadata: {
+                  invoiceNumber,
+                  offlineSoldAt: effectiveEvalTs.toISOString(),
+                  offlineLagMinutes,
+                  totalAmount: newSale.totalAmount.toString(),
+                },
+              },
+              tx
+            );
           }
 
           const manualCartDiscount = Math.max(0, cartDiscountAmount - approvedQuotationDiscount);
@@ -1086,6 +1163,13 @@ export async function createSale(
         if (clientSaleId) {
           const existingSale = await findExistingSaleByClientSaleId(user.storeId, clientSaleId);
           if (existingSale) {
+            if (existingSale.userId !== user.id) {
+              throw new ApiError(
+                'Idempotency key belongs to another staff member',
+                409,
+                'CLIENT_SALE_ID_CONFLICT'
+              );
+            }
             return { sale: stripSaleCostFields(serializePrismaData(existingSale), canViewCost), created: false };
           }
         }
@@ -1106,6 +1190,16 @@ export async function refundOrVoidSale(
   user: AuthUser
 ) {
   const { status: requestedStatus, reason, refundMethod, items: requestedItems } = input;
+  const canViewCost = hasCapability(
+    user.store.permissions,
+    'viewCostAndProfit',
+    user.store.isOwner
+  );
+  const canOverrideShift = canOverrideOtherShifts(
+    user.store.permissions,
+    user.store.isOwner,
+    user.store.roleSystemKey
+  );
 
   if (
     requestedStatus === 'PARTIALLY_REFUNDED' &&
@@ -1289,39 +1383,61 @@ export async function refundOrVoidSale(
 
       let targetShiftId: string | null = null;
       if (cashRefundOut > 0) {
+        const ownOpenShift = await tx.shift.findFirst({
+          where: { storeId: user.storeId, userId: user.id, status: 'OPEN' },
+          select: { id: true },
+          orderBy: { openedAt: 'desc' },
+        });
         const openShift =
-          (await tx.shift.findFirst({
-            where: { storeId: user.storeId, userId: user.id, status: 'OPEN' },
-            select: { id: true },
-            orderBy: { openedAt: 'desc' },
-          })) ??
-          (await tx.shift.findFirst({
-            where: { storeId: user.storeId, userId: existingSale.userId, status: 'OPEN' },
-            select: { id: true },
-            orderBy: { openedAt: 'desc' },
-          })) ??
-          (await tx.shift.findFirst({
-            where: { storeId: user.storeId, status: 'OPEN' },
-            select: { id: true },
-            orderBy: { openedAt: 'desc' },
-          }));
+          ownOpenShift ??
+          (canOverrideShift
+            ? (await tx.shift.findFirst({
+                where: { storeId: user.storeId, userId: existingSale.userId, status: 'OPEN' },
+                select: { id: true },
+                orderBy: { openedAt: 'desc' },
+              })) ??
+              (await tx.shift.findFirst({
+                where: { storeId: user.storeId, status: 'OPEN' },
+                select: { id: true },
+                orderBy: { openedAt: 'desc' },
+              }))
+            : null);
 
         if (!openShift) {
           throw new ApiError(
-            'Open a cashier or manager shift before processing a cash refund/void',
+            'Open your own cash drawer shift before processing a cash refund/void',
             409
           );
         }
-        const lockedShift = await tx.$queryRaw<Array<{ status: string }>>`
-          SELECT "status" FROM "Shift" WHERE "id" = ${openShift.id} AND "storeId" = ${user.storeId} FOR UPDATE
+        await tx.$executeRaw`
+          SELECT 1 FROM "Shift" WHERE "id" = ${openShift.id} AND "storeId" = ${user.storeId} FOR UPDATE
         `;
-        if (!lockedShift[0] || lockedShift[0].status !== 'OPEN') {
+        const shiftWithMovements = await tx.shift.findFirst({
+          where: { id: openShift.id, storeId: user.storeId },
+          include: {
+            cashDrawerMovements: {
+              select: { type: true, amount: true },
+            },
+          },
+        });
+        if (!shiftWithMovements || shiftWithMovements.status !== 'OPEN') {
           throw new ApiError(
-            'Open a cashier or manager shift before processing a cash refund/void',
+            'Open your own cash drawer shift before processing a cash refund/void',
             409
           );
         }
-        targetShiftId = openShift.id;
+        const drawerSummary = summarizeShiftCash(
+          shiftWithMovements.openingCash,
+          shiftWithMovements.cashDrawerMovements
+        );
+        if (cashRefundOut > drawerSummary.expectedCash) {
+          throw new ApiError(
+            `Cash refund (${cashRefundOut} K) exceeds available cash in drawer (${drawerSummary.expectedCash} K). Record a Paid-In first or use Original Payment Method.`,
+            409,
+            'INSUFFICIENT_DRAWER_CASH'
+          );
+        }
+        targetShiftId = shiftWithMovements.id;
       }
 
       const updatedNotes = existingSale.notes
@@ -1409,9 +1525,11 @@ export async function refundOrVoidSale(
               ? 'CREDIT'
               : cashRefundOut === refundAmount && refundAmount > 0
                 ? 'CASH'
-                : refundMethod === 'CASH' && cashRefundOut > 0 && debtReduction === 0
-                  ? 'CASH'
-                  : existingSale.paymentMethod,
+                : cashRefundOut > 0 && debtReduction > 0
+                  ? 'SPLIT'
+                  : refundMethod === 'CASH' && cashRefundOut > 0
+                    ? 'CASH'
+                    : existingSale.paymentMethod,
           paymentReversalStatus: 'COMPLETED',
         },
       });
@@ -1559,5 +1677,5 @@ export async function refundOrVoidSale(
     { maxWait: 10000, timeout: 15000 }
   );
 
-  return serializePrismaData(updatedSale);
+  return stripSaleCostFields(serializePrismaData(updatedSale), canViewCost);
 }

@@ -77,10 +77,11 @@ export function invalidatePlatformConfigCache(): void {
 export async function getAllPlanConfigs(options?: {
   includeInactive?: boolean;
   publicOnly?: boolean;
+  bypassCache?: boolean;
 }): Promise<PlanConfigDTO[]> {
   const now = Date.now();
   let list: PlanConfigDTO[];
-  if (allPlansCache && allPlansCache.expiresAt > now) {
+  if (!options?.bypassCache && allPlansCache && allPlansCache.expiresAt > now) {
     list = allPlansCache.value;
   } else {
     const rows = await prisma.planConfig.findMany({
@@ -100,11 +101,14 @@ export async function getAllPlanConfigs(options?: {
   });
 }
 
-export async function getPlanConfig(code: string): Promise<PlanConfigDTO | null> {
+export async function getPlanConfig(
+  code: string,
+  options?: { bypassCache?: boolean }
+): Promise<PlanConfigDTO | null> {
   const normalized = code.trim().toUpperCase();
   const now = Date.now();
   const cached = planCache.get(normalized);
-  if (cached && cached.expiresAt > now) {
+  if (!options?.bypassCache && cached && cached.expiresAt > now) {
     return cached.value;
   }
 
@@ -138,9 +142,11 @@ const DEFAULT_PLATFORM_CONFIG: PlatformConfigDTO = {
   updatedAt: new Date(0).toISOString(),
 };
 
-export async function getPlatformConfig(): Promise<PlatformConfigDTO> {
+export async function getPlatformConfig(options?: {
+  bypassCache?: boolean;
+}): Promise<PlatformConfigDTO> {
   const now = Date.now();
-  if (platformConfigCache && platformConfigCache.expiresAt > now) {
+  if (!options?.bypassCache && platformConfigCache && platformConfigCache.expiresAt > now) {
     return platformConfigCache.value;
   }
 

@@ -35,21 +35,17 @@ export default async function SettingsPage() {
     session.user.store.isOwner
   );
 
-  let settings = await prisma.settings.findUnique({
+  const settings = await prisma.settings.upsert({
     where: { storeId },
+    update: {},
+    create: {
+      storeId,
+      businessName: session.user.store.name || 'ShwePOS',
+      businessNameMm: session.user.store.name || 'ရွှေPOS',
+      taxRate: 0,
+      currencySymbol: 'K',
+    },
   });
-
-  if (!settings) {
-    settings = await prisma.settings.create({
-      data: {
-        storeId,
-        businessName: session.user.store.name || 'ShwePOS',
-        businessNameMm: session.user.store.name || 'ရွှေPOS',
-        taxRate: 0,
-        currencySymbol: 'K',
-      },
-    });
-  }
 
   const members = canViewUsers
     ? await prisma.storeMember.findMany({

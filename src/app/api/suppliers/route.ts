@@ -1,14 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { hasCapability } from '@/lib/permissions';
 import { createSupplierSchema } from '@/lib/validations';
 import { createSupplier, listSuppliers } from '@/services/supplierService';
 
 export async function GET(request: NextRequest) {
   try {
     const user = await requirePermission('suppliers', 'view');
+    const canViewCost = hasCapability(
+      user.store.permissions,
+      'viewCostAndProfit',
+      user.store.isOwner
+    );
     const search = request.nextUrl.searchParams.get('search');
     const includeInactive = request.nextUrl.searchParams.get('includeInactive') === 'true';
-    const suppliers = await listSuppliers(user.storeId, search, includeInactive);
+    const suppliers = await listSuppliers(user.storeId, search, includeInactive, canViewCost);
     return NextResponse.json(suppliers);
   } catch (error) {
     return handleApiError(error, 'Failed to fetch suppliers');

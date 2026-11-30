@@ -1,7 +1,9 @@
 import prisma from '@/lib/prisma';
 import { ApiError } from '@/lib/apiAuth';
 import { roundMoney, toNumber } from '@/lib/number';
-import { getTodayRange, parseMyanmarDateBoundary } from '@/lib/utils';
+import { getMyanmarDateKey, getTodayRange, parseMyanmarDateBoundary } from '@/lib/utils';
+
+const MAX_ANALYTICS_ROWS = 10_000;
 
 export interface CashierPerformanceRow {
   userId: string;
@@ -85,9 +87,12 @@ export async function generateCashierPerformanceReport(params: {
       select: {
         userId: true,
         status: true,
+        subtotal: true,
+        taxAmount: true,
         totalAmount: true,
         discountAmount: true,
       },
+      take: MAX_ANALYTICS_ROWS + 1,
     }),
     prisma.saleAdjustment.findMany({
       where: { storeId, createdAt: { gte: start, lte: end } },
@@ -96,6 +101,7 @@ export async function generateCashierPerformanceReport(params: {
         approverUserId: true,
         sale: { select: { userId: true } },
       },
+      take: MAX_ANALYTICS_ROWS + 1,
     }),
     prisma.auditLog.findMany({
       where: {
@@ -104,6 +110,7 @@ export async function generateCashierPerformanceReport(params: {
         createdAt: { gte: start, lte: end },
       },
       select: { userId: true },
+      take: MAX_ANALYTICS_ROWS + 1,
     }),
     prisma.shift.findMany({
       where: {
@@ -112,8 +119,16 @@ export async function generateCashierPerformanceReport(params: {
         closedAt: { gte: start, lte: end },
       },
       select: { userId: true, variance: true },
+      take: MAX_ANALYTICS_ROWS + 1,
     }),
   ]);
+
+  if (sales.length > MAX_ANALYTICS_ROWS) {
+    throw new ApiError(
+      `Selected date range exceeds ${MAX_ANALYTICS_ROWS.toLocaleString()} invoices. Please narrow the date range.`,
+      422
+    );
+  }
 
   const map = new Map<string, CashierPerformanceRow>();
   for (const m of members) {
@@ -143,8 +158,18 @@ export async function generateCashierPerformanceReport(params: {
     if (!row) continue;
     if (s.status === 'COMPLETED' || s.status === 'PARTIALLY_REFUNDED') {
       row.invoiceCount += 1;
-      row.netSales = roundMoney(row.netSales + toNumber(s.totalAmount));
-      row.totalDiscounts = roundMoney(row.totalDiscounts + toNumber(s.discountAmount));
+      const netSaleAmt = toNumber(s.totalAmount);
+      const rawDiscount = toNumber(s.discountAmount);
+      const origTotal = Math.max(
+        0,
+        toNumber(s.subtotal) - rawDiscount + toNumber(s.taxAmount)
+      );
+      const effectiveDiscount =
+        s.status === 'PARTIALLY_REFUNDED' && origTotal > 0
+          ? roundMoney(rawDiscount * Math.min(1, netSaleAmt / origTotal))
+          : rawDiscount;
+      row.netSales = roundMoney(row.netSales + netSaleAmt);
+      row.totalDiscounts = roundMoney(row.totalDiscounts + effectiveDiscount);
     }
   }
 
@@ -207,8 +232,8 @@ export async function generateCashierPerformanceReport(params: {
   };
 
   return {
-    startDate: start.toISOString(),
-    endDate: end.toISOString(),
+    startDate: getMyanmarDateKey(start),
+    endDate: getMyanmarDateKey(end),
     totals,
     cashiers,
   };

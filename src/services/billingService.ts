@@ -144,8 +144,8 @@ export async function getStoreBillingSummary(user: AuthUser) {
       ownerUserId: resolvedOwnerUserId,
       planQuotas: user.store.planQuotas,
     }),
-    getAllPlanConfigs({ publicOnly: true }),
-    getPlatformConfig(),
+    getAllPlanConfigs({ publicOnly: true, bypassCache: true }),
+    getPlatformConfig({ bypassCache: true }),
     prisma.subscriptionRequest.findMany({
       where: { storeId: user.storeId },
       orderBy: { createdAt: 'desc' },
@@ -227,42 +227,21 @@ export async function submitSubscriptionPaymentRequest(
     throw new ApiError('No payment is required for the Free plan', 400);
   }
 
-  // Always read authoritative pricing & status directly from DB on billing mutations (M-11)
-  const [targetPlan, currentStore] = await Promise.all([
-    prisma.planConfig.findUnique({
-      where: { code: targetPlanCode },
-      select: {
-        code: true,
-        isActive: true,
-        sortOrder: true,
-        monthlyPriceMmk: true,
-        yearlyPriceMmk: true,
-      },
-    }),
-    prisma.store.findUniqueOrThrow({
-      where: { id: user.storeId },
-      select: {
-        planCode: true,
-        subscriptionStatus: true,
-        currentPeriodEnd: true,
-        plan: { select: { sortOrder: true } },
-      },
-    }),
-  ]);
+  // Always read authoritative pricing & status directly from DB under row lock on billing mutations (M-1, M-11)
+  const targetPlan = await prisma.planConfig.findUnique({
+    where: { code: targetPlanCode },
+    select: {
+      code: true,
+      isActive: true,
+      sortOrder: true,
+      monthlyPriceMmk: true,
+      yearlyPriceMmk: true,
+    },
+  });
 
   if (!targetPlan || !targetPlan.isActive) {
     throw new ApiError(`Plan '${targetPlanCode}' is not available`, 400);
   }
-
-  assertNotActivePlanDowngrade({
-    currentPlanCode: currentStore.planCode,
-    currentStatus: currentStore.subscriptionStatus,
-    currentPeriodEnd: currentStore.currentPeriodEnd,
-    currentSortOrder: currentStore.plan.sortOrder,
-    targetPlanCode: targetPlan.code,
-    targetSortOrder: targetPlan.sortOrder,
-    now: new Date(),
-  });
 
   const expectedAmount =
     input.billingCycle === 'YEARLY'
@@ -274,38 +253,66 @@ export async function submitSubscriptionPaymentRequest(
 
   const normalizedRef = input.transactionRef.trim().toUpperCase();
 
-  // Anti-fraud check: unique (paymentProvider, transactionRef) among PENDING/APPROVED requests
-  // so previously REJECTED typos can be corrected and resubmitted (H-11)
-  const duplicateRef = await prisma.subscriptionRequest.findFirst({
-    where: {
-      paymentProvider: input.paymentProvider,
-      transactionRef: normalizedRef,
-      status: { in: ['PENDING', 'APPROVED'] },
-    },
-    select: { id: true },
-  });
-  if (duplicateRef) {
-    throw new ApiError(
-      'This transaction reference has already been submitted. Please verify your payment reference.',
-      409,
-      'DUPLICATE_TRANSACTION_REF'
-    );
-  }
-
-  const pendingCount = await prisma.subscriptionRequest.count({
-    where: { storeId: user.storeId, status: 'PENDING' },
-  });
-  if (pendingCount >= 2) {
-    throw new ApiError(
-      'You already have pending payment requests under review. Please wait for approval.',
-      409,
-      'TOO_MANY_PENDING_REQUESTS'
-    );
-  }
-
   let created;
   try {
     created = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT 1 FROM "Store" WHERE "id" = ${user.storeId} FOR UPDATE`;
+      const currentStore = await tx.store.findUniqueOrThrow({
+        where: { id: user.storeId },
+        select: {
+          isActive: true,
+          planCode: true,
+          subscriptionStatus: true,
+          currentPeriodEnd: true,
+          plan: { select: { sortOrder: true } },
+        },
+      });
+
+      if (!currentStore.isActive || currentStore.subscriptionStatus === 'SUSPENDED') {
+        throw new ApiError(
+          'Your store is currently suspended. Please contact ShwePOS support.',
+          403,
+          'STORE_SUSPENDED'
+        );
+      }
+
+      assertNotActivePlanDowngrade({
+        currentPlanCode: currentStore.planCode,
+        currentStatus: currentStore.subscriptionStatus,
+        currentPeriodEnd: currentStore.currentPeriodEnd,
+        currentSortOrder: currentStore.plan.sortOrder,
+        targetPlanCode: targetPlan.code,
+        targetSortOrder: targetPlan.sortOrder,
+        now: new Date(),
+      });
+
+      const duplicateRef = await tx.subscriptionRequest.findFirst({
+        where: {
+          paymentProvider: input.paymentProvider,
+          transactionRef: normalizedRef,
+          status: { in: ['PENDING', 'APPROVED'] },
+        },
+        select: { id: true },
+      });
+      if (duplicateRef) {
+        throw new ApiError(
+          'This transaction reference has already been submitted. Please verify your payment reference.',
+          409,
+          'DUPLICATE_TRANSACTION_REF'
+        );
+      }
+
+      const pendingCount = await tx.subscriptionRequest.count({
+        where: { storeId: user.storeId, status: 'PENDING' },
+      });
+      if (pendingCount >= 2) {
+        throw new ApiError(
+          'You already have pending payment requests under review. Please wait for approval.',
+          409,
+          'TOO_MANY_PENDING_REQUESTS'
+        );
+      }
+
       const req = await tx.subscriptionRequest.create({
         data: {
           storeId: user.storeId,
@@ -418,6 +425,7 @@ export async function redeemVoucherForStore(codeInput: string, user: AuthUser) {
       select: {
         id: true,
         name: true,
+        isActive: true,
         planCode: true,
         subscriptionStatus: true,
         trialEndsAt: true,
@@ -425,6 +433,14 @@ export async function redeemVoucherForStore(codeInput: string, user: AuthUser) {
         plan: { select: { sortOrder: true } },
       },
     });
+
+    if (!store.isActive || store.subscriptionStatus === 'SUSPENDED') {
+      throw new ApiError(
+        'Your store is currently suspended and cannot redeem vouchers. Please contact ShwePOS support.',
+        403,
+        'STORE_SUSPENDED'
+      );
+    }
 
     assertNotActivePlanDowngrade({
       currentPlanCode: store.planCode,
@@ -464,8 +480,6 @@ export async function redeemVoucherForStore(codeInput: string, user: AuthUser) {
         currentPeriodStart: periodStart,
         currentPeriodEnd: periodEnd,
         graceEndsAt: null,
-        isActive: true,
-        suspendedReason: null,
       },
     });
 
@@ -541,32 +555,34 @@ export async function listAdminSubscriptionRequests(params: {
   const where: Prisma.SubscriptionRequestWhereInput =
     status !== 'ALL' ? { status } : {};
 
-  const [total, pendingCount, items] = await Promise.all([
+  const [total, pendingCount] = await Promise.all([
     prisma.subscriptionRequest.count({ where }),
     prisma.subscriptionRequest.count({ where: { status: 'PENDING' } }),
-    prisma.subscriptionRequest.findMany({
-      where,
-      skip: (page - 1) * limit,
-      take: limit,
-      orderBy: [{ status: 'desc' }, { createdAt: 'desc' }],
-      include: {
-        store: {
-          select: {
-            id: true,
-            name: true,
-            slug: true,
-            planCode: true,
-            subscriptionStatus: true,
-            currentPeriodEnd: true,
-            isActive: true,
-            suspendedReason: true,
-          },
-        },
-        submittedBy: { select: { id: true, name: true, email: true } },
-        reviewedBy: { select: { id: true, name: true, email: true } },
-      },
-    }),
   ]);
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const safePage = Math.min(page, totalPages);
+  const items = await prisma.subscriptionRequest.findMany({
+    where,
+    skip: (safePage - 1) * limit,
+    take: limit,
+    orderBy: [{ status: 'desc' }, { createdAt: 'desc' }],
+    include: {
+      store: {
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          planCode: true,
+          subscriptionStatus: true,
+          currentPeriodEnd: true,
+          isActive: true,
+          suspendedReason: true,
+        },
+      },
+      submittedBy: { select: { id: true, name: true, email: true } },
+      reviewedBy: { select: { id: true, name: true, email: true } },
+    },
+  });
 
   return {
     pendingCount,
@@ -595,10 +611,10 @@ export async function listAdminSubscriptionRequests(params: {
       reviewedBy: r.reviewedBy,
     })),
     pagination: {
-      page,
+      page: safePage,
       limit,
       total,
-      totalPages: Math.max(1, Math.ceil(total / limit)),
+      totalPages,
     },
   };
 }
@@ -824,19 +840,19 @@ export async function listAdminVouchers(params: {
     where.isActive = true;
   }
 
-  const [total, rows] = await Promise.all([
-    prisma.voucherCode.count({ where }),
-    prisma.voucherCode.findMany({
-      where,
-      skip: (page - 1) * limit,
-      take: limit,
-      orderBy: { createdAt: 'desc' },
-      include: {
-        redeemedByStore: { select: { id: true, name: true, slug: true } },
-        createdBy: { select: { id: true, name: true } },
-      },
-    }),
-  ]);
+  const total = await prisma.voucherCode.count({ where });
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const safePage = Math.min(page, totalPages);
+  const rows = await prisma.voucherCode.findMany({
+    where,
+    skip: (safePage - 1) * limit,
+    take: limit,
+    orderBy: { createdAt: 'desc' },
+    include: {
+      redeemedByStore: { select: { id: true, name: true, slug: true } },
+      createdBy: { select: { id: true, name: true } },
+    },
+  });
 
   const voucherIds = rows.map((v) => v.id);
   const voucherInvoices = voucherIds.length
@@ -885,10 +901,10 @@ export async function listAdminVouchers(params: {
       };
     }),
     pagination: {
-      page,
+      page: safePage,
       limit,
       total,
-      totalPages: Math.max(1, Math.ceil(total / limit)),
+      totalPages,
     },
   };
 }

@@ -25,6 +25,10 @@ export function resizeImageToDataUrl(
         };
 
   return new Promise((resolve, reject) => {
+    if (file.size > 10 * 1024 * 1024) {
+      reject(new Error('Image file must be 10 MB or smaller'));
+      return;
+    }
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Failed to read image'));
     reader.onload = () => {
@@ -56,6 +60,8 @@ export function resizeImageToDataUrl(
             { mime: 'image/webp', quality: 0.76 },
             { mime: 'image/jpeg', quality: 0.85 },
             { mime: 'image/jpeg', quality: 0.72 },
+            { mime: 'image/jpeg', quality: 0.58 },
+            { mime: 'image/jpeg', quality: 0.45 },
           ];
           for (const attempt of fallbackFormats) {
             if (attempt.mime === 'image/jpeg') {
@@ -69,6 +75,10 @@ export function resizeImageToDataUrl(
             }
             if (result.length <= resolved.maxChars) break;
           }
+        }
+        if (result.length > resolved.maxChars) {
+          reject(new Error('Compressed image still exceeds maximum allowed size'));
+          return;
         }
         resolve(result);
       };

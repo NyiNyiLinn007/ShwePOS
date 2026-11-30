@@ -326,17 +326,17 @@ export async function completeStocktakeSession(
 
         const snapshotSystemQty = roundQuantity(toNumber(item.systemQty));
         const liveStock = roundQuantity(toNumber(live.stockQuantity));
-        const countDelta = roundQuantity(effectiveCounted - snapshotSystemQty);
-        const targetLiveStock = roundQuantity(Math.max(0, liveStock + countDelta));
-        if (
-          !isFractionalUnit(live.unit) &&
-          (!Number.isInteger(effectiveCounted) || !Number.isInteger(targetLiveStock))
-        ) {
+        if (!isFractionalUnit(live.unit) && !Number.isInteger(effectiveCounted)) {
           throw new ApiError(
             `Fractional stock count (${effectiveCounted}) is not allowed for unit '${live.unit}' on ${live.name}`,
             400
           );
         }
+        const countDelta = roundQuantity(effectiveCounted - snapshotSystemQty);
+        const rawTargetLiveStock = roundQuantity(Math.max(0, liveStock + countDelta));
+        const targetLiveStock = !isFractionalUnit(live.unit)
+          ? Math.max(0, Math.round(rawTargetLiveStock))
+          : rawTargetLiveStock;
         const actualAdjustment = roundQuantity(targetLiveStock - liveStock);
         const unitCost = roundMoney(toNumber(item.unitCost) || toNumber(live.costPrice));
         const varianceValue = roundMoney(actualAdjustment * unitCost);

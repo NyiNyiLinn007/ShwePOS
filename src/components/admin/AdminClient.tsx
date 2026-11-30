@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/contexts/ToastContext';
 import type { PlanConfigDTO, PlatformConfigDTO } from '@/lib/planHelpers';
@@ -36,6 +37,7 @@ export function AdminClient({
   initialPlans,
   initialPlatformConfig,
 }: AdminClientProps) {
+  const router = useRouter();
   const { t } = useI18n();
   const { addToast } = useToast();
 
@@ -57,6 +59,7 @@ export function AdminClient({
       if (ovRes.ok) setOverview(await ovRes.json());
       if (plRes.ok) setPlans(await plRes.json());
       if (cfgRes.ok) setPlatformConfig(await cfgRes.json());
+      router.refresh();
     } catch {
       addToast(t('Failed to refresh platform data', 'ပလက်ဖောင်းဒေတာ ပြန်ဖတ်မရပါ'), 'error');
     } finally {
@@ -166,7 +169,10 @@ export function AdminClient({
           <AdminPlatformConfigTab
             initialConfig={platformConfig}
             plans={plans}
-            onConfigUpdated={setPlatformConfig}
+            onConfigUpdated={(updated) => {
+              setPlatformConfig(updated);
+              router.refresh();
+            }}
           />
         )}
 

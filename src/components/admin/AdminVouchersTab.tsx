@@ -33,8 +33,11 @@ export function AdminVouchersTab({ plans }: AdminVouchersTabProps) {
   const { t } = useI18n();
   const { addToast } = useToast();
 
-  const paidPlans = plans.filter((p) => p.code !== 'FREE');
+  const paidPlans = plans.filter((p) => p.code !== 'FREE' && p.isActive);
   const [planCode, setPlanCode] = useState(paidPlans[0]?.code ?? 'PRO');
+  const resolvedPlanCode = paidPlans.some((p) => p.code === planCode)
+    ? planCode
+    : (paidPlans[0]?.code ?? '');
   const [durationDays, setDurationDays] = useState(30);
   const [quantity, setQuantity] = useState(5);
   const [maxUses, setMaxUses] = useState(1);
@@ -63,6 +66,9 @@ export function AdminVouchersTab({ plans }: AdminVouchersTabProps) {
       }
       setVouchers(json.vouchers ?? []);
       setTotalPages(json.pagination?.totalPages ?? 1);
+      if (typeof json.pagination?.page === 'number' && json.pagination.page !== page) {
+        setPage(json.pagination.page);
+      }
     } catch {
       addToast(t('Network error loading vouchers', 'ကွန်ရက်ချို့ယွင်းမှု ဖြစ်ပွားပါသည်'), 'error');
     } finally {
@@ -85,7 +91,7 @@ export function AdminVouchersTab({ plans }: AdminVouchersTabProps) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          planCode,
+          planCode: resolvedPlanCode,
           durationDays: Number(durationDays) || 30,
           quantity: Number(quantity) || 1,
           maxUses: Number(maxUses) || 1,
@@ -190,7 +196,12 @@ export function AdminVouchersTab({ plans }: AdminVouchersTabProps) {
         >
           <div className="input-group">
             <label className="input-label">{t('Target Plan', 'Plan အမျိုးအစား')}</label>
-            <select className="input" value={planCode} onChange={(e) => setPlanCode(e.target.value)}>
+            <select
+              className="input"
+              value={resolvedPlanCode}
+              onChange={(e) => setPlanCode(e.target.value)}
+              disabled={paidPlans.length === 0}
+            >
               {paidPlans.map((p) => (
                 <option key={p.code} value={p.code}>
                   {p.code} ({p.nameEn})
@@ -289,7 +300,7 @@ export function AdminVouchersTab({ plans }: AdminVouchersTabProps) {
           <button
             type="submit"
             className="btn btn-primary"
-            disabled={generating}
+            disabled={generating || paidPlans.length === 0}
             style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
           >
             <Plus size={15} />

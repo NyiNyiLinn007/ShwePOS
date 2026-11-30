@@ -70,6 +70,12 @@ export function PurchaseFormModal({
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
+    if (suppliers.length > 0 && (!supplierId || !suppliers.some((s) => s.id === supplierId))) {
+      setSupplierId(suppliers[0].id);
+    }
+  }, [suppliers, supplierId]);
+
+  useEffect(() => {
     if (isOpen && prefillItems && prefillItems.length > 0) {
       setRows(
         prefillItems.map((item) => ({

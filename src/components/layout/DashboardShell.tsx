@@ -7,9 +7,31 @@ import { SubscriptionBanner } from '@/components/plan/SubscriptionBanner';
 import { OnboardingModal } from '@/components/onboarding/OnboardingModal';
 import { SettingsInitializer } from '@/components/SettingsInitializer';
 import { useRefreshOnFocus } from '@/hooks/useRefreshOnFocus';
+import { useCartStore } from '@/store/cartStore';
+import { useOfflineQueueStore } from '@/store/offlineQueueStore';
+import { useSettingsStore } from '@/store/settingsStore';
+import { clearCustomerDisplayStorage } from '@/lib/customerDisplayChannel';
 import type { VerifiedPageSession } from '@/lib/pageAuth';
 
 const SESSION_CHECK_THROTTLE_MS = 30_000;
+
+async function cleanupClientStateBeforeForcedSignOut() {
+  useCartStore.getState().clearOnLogout();
+  useOfflineQueueStore.getState().detachOnLogout();
+  useSettingsStore.getState().resetForStore('');
+  clearCustomerDisplayStorage();
+  try {
+    window.localStorage.removeItem('shwepos-settings');
+    window.sessionStorage.removeItem('shwepos-prefill-po');
+  } catch {
+    // ignore storage errors
+  }
+  try {
+    await fetch('/api/auth/signout-cleanup', { method: 'POST' });
+  } catch {
+    // ignore network errors
+  }
+}
 
 interface DashboardShellProps {
   session: VerifiedPageSession;
@@ -40,8 +62,10 @@ function DashboardShellInner({
     try {
       const res = await fetch('/api/auth/validate-session');
       if (res.status === 401) {
+        await cleanupClientStateBeforeForcedSignOut();
         await signOut({ redirectTo: '/login?reason=session_expired' });
       } else if (res.status === 403) {
+        await cleanupClientStateBeforeForcedSignOut();
         await signOut({ redirectTo: '/login?reason=store_suspended' });
       }
     } catch {

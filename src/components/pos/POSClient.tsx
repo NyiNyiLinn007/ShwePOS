@@ -69,6 +69,11 @@ interface POSClientProps {
   initialCategories: Category[];
   initialPromotions?: EvaluablePromotion[];
   taxRate: number;
+  loyaltySettings?: {
+    loyaltyEnabled: boolean;
+    loyaltyEarnRate: number;
+    loyaltyRedeemRate: number;
+  };
   canUseOfflineQueue?: boolean;
   canUseCreditLedger?: boolean;
   canUseLoyaltyPoints?: boolean;
@@ -85,6 +90,7 @@ export default function POSClient({
   initialCategories,
   initialPromotions = [],
   taxRate,
+  loyaltySettings,
   canUseOfflineQueue = true,
   canUseCreditLedger = true,
   canUseLoyaltyPoints = true,
@@ -106,9 +112,14 @@ export default function POSClient({
   const [showFailedQueueModal, setShowFailedQueueModal] = useState(false);
   const [isOnline, setIsOnline] = useState(true);
 
-  // Sync when server re-renders with fresh data (e.g., inventory adjustments)
+  // Sync when server re-renders with fresh data (e.g., inventory adjustments & loyalty settings)
   useEffect(() => { setProducts(initialProducts); }, [initialProducts]);
   useEffect(() => { setActivePromotions(initialPromotions); }, [initialPromotions]);
+  useEffect(() => {
+    if (loyaltySettings) {
+      useSettingsStore.getState().updateSettings(loyaltySettings, storeId);
+    }
+  }, [loyaltySettings, storeId]);
 
   const refreshActivePromotions = useCallback(async () => {
     try {
@@ -139,6 +150,7 @@ export default function POSClient({
   const cartDiscount = useCartStore((s) => s.discount);
   const cartDiscountType = useCartStore((s) => s.discountType);
   const cartPromoCode = useCartStore((s) => s.promoCode);
+  const activeQuotationId = useCartStore((s) => s.activeQuotationId);
   const clearCart = useCartStore((s) => s.clearCart);
   const cartItemCount = useCartStore((s) => s.getItemCount());
   const heldBills = useCartStore((s) => s.heldBills);
@@ -307,6 +319,7 @@ export default function POSClient({
           taxAmount: receiptData.taxAmount,
           grandTotal: receiptData.totalAmount,
           paidAmount: receiptData.paidAmount,
+          dueAmount: receiptData.dueAmount,
           changeAmount: receiptData.changeAmount,
           invoiceNumber: receiptData.invoiceNumber,
           updatedAt: Date.now(),
@@ -338,6 +351,8 @@ export default function POSClient({
     const subtotal = store.getSubtotal();
     const itemDisc = store.getItemDiscountTotal();
     const cartDisc = store.getCartDiscountAmount();
+    const skipAutoForQuote =
+      Boolean(activeQuotationId && canUseQuotations) && !cartPromoCode.trim();
     const promoLines = cartItems.map((item) => {
       const gross = Math.round(item.unitPrice * item.quantity);
       return {
@@ -348,13 +363,16 @@ export default function POSClient({
         lineTotal: Math.max(0, gross - (item.discount || 0)),
       };
     });
-    const promoEval = evaluateBestPromotion(
-      promoLines,
-      canUsePromotions ? activePromotions : [],
-      canUsePromotions ? cartPromoCode : '',
-      new Date(),
-      cartDisc
-    );
+    const promoEval =
+      skipAutoForQuote || !canUsePromotions
+        ? { best: null, codeError: null }
+        : evaluateBestPromotion(
+            promoLines,
+            activePromotions,
+            cartPromoCode,
+            new Date(),
+            cartDisc
+          );
     const afterCartDisc = store.getTotal();
     const promoDisc = Math.min(afterCartDisc, Math.round(promoEval.best?.discountAmount ?? 0));
     const netBeforeTax = Math.max(0, afterCartDisc - promoDisc);
@@ -393,8 +411,10 @@ export default function POSClient({
     cartDiscount,
     cartDiscountType,
     cartPromoCode,
+    activeQuotationId,
     activePromotions,
     canUsePromotions,
+    canUseQuotations,
     canUseCustomerDisplay,
     taxRate,
     receiptData,
@@ -598,7 +618,10 @@ export default function POSClient({
       createdAt: saleData.createdAt,
       cashierName: saleData.user.name,
       items: saleData.items.map((item) => ({
-        name: item.product.name,
+        name:
+          language === 'mm' && item.product.nameMm
+            ? item.product.nameMm
+            : item.product.name,
         quantity: item.quantity,
         unitPrice: item.unitPrice,
         discount: item.discount,

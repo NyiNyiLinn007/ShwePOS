@@ -149,11 +149,13 @@ export async function resolveUserStoreBranchEntitlement(
 ) {
   const [ownedMemberships, freePlan, platformConfig] = await Promise.all([
     tx.storeMember.findMany({
-      where: { userId, isOwner: true, isActive: true, store: { isActive: true } },
+      // Count ALL owned stores (including suspended) so suspended branches cannot be bypassed by creating new ones (H-13)
+      where: { userId, isOwner: true, isActive: true },
       include: {
         store: {
           select: {
             id: true,
+            isActive: true,
             planCode: true,
             subscriptionStatus: true,
             trialEndsAt: true,
@@ -180,6 +182,8 @@ export async function resolveUserStoreBranchEntitlement(
   let bestExpiryMs = -1;
 
   for (const membership of ownedMemberships) {
+    if (!membership.store.isActive) continue;
+
     const { effectivePlanCode, effectiveStatus } = computeEffectivePlanCode(
       membership.store,
       now,
@@ -204,14 +208,16 @@ export async function resolveUserStoreBranchEntitlement(
 
     if (supportsMultiBranch && isEligibleStatus && effectivePlanCode !== 'FREE') {
       const sortOrder = membership.store.plan.sortOrder;
+      const computedGraceEnd =
+        membership.store.graceEndsAt ??
+        (membership.store.currentPeriodEnd
+          ? new Date(membership.store.currentPeriodEnd.getTime() + safeGraceMs)
+          : null);
       const expiryMs =
         effectiveStatus === 'TRIALING'
           ? (membership.store.trialEndsAt?.getTime() ?? 0)
           : effectiveStatus === 'PAST_DUE'
-            ? (membership.store.graceEndsAt?.getTime() ??
-              (membership.store.currentPeriodEnd
-                ? membership.store.currentPeriodEnd.getTime() + safeGraceMs
-                : 0))
+            ? (computedGraceEnd?.getTime() ?? 0)
             : (membership.store.currentPeriodEnd?.getTime() ?? Number.MAX_SAFE_INTEGER);
 
       if (
@@ -222,6 +228,8 @@ export async function resolveUserStoreBranchEntitlement(
         qualifyingStore = {
           ...membership.store,
           subscriptionStatus: effectiveStatus,
+          graceEndsAt:
+            effectiveStatus === 'PAST_DUE' ? computedGraceEnd : membership.store.graceEndsAt,
         };
         bestSortOrder = sortOrder;
         bestExpiryMs = expiryMs;
@@ -229,8 +237,32 @@ export async function resolveUserStoreBranchEntitlement(
     }
   }
 
+  let ownedCount = ownedMemberships.length;
+  // Prevent finite maxStores multiplication across co-owners of the same qualifyingStore (H-13)
+  if (qualifyingStore && !hasUnlimited) {
+    const coOwners = await tx.storeMember.findMany({
+      where: { storeId: qualifyingStore.id, isOwner: true, isActive: true },
+      select: { userId: true },
+    });
+    const groupOwnerIds = [...new Set([userId, ...coOwners.map((c) => c.userId)])].sort();
+    if (groupOwnerIds.length > 1) {
+      if (tx !== prisma) {
+        for (const ownerId of groupOwnerIds) {
+          if (ownerId === userId) continue;
+          await tx.$executeRaw`SELECT 1 FROM "User" WHERE "id" = ${ownerId} FOR UPDATE`;
+        }
+      }
+      const groupStores = await tx.storeMember.findMany({
+        where: { userId: { in: groupOwnerIds }, isOwner: true, isActive: true },
+        select: { storeId: true },
+        distinct: ['storeId'],
+      });
+      ownedCount = Math.max(ownedCount, groupStores.length);
+    }
+  }
+
   return {
-    ownedCount: ownedMemberships.length,
+    ownedCount,
     hasUnlimited,
     maxAllowed,
     qualifyingStore,
@@ -267,7 +299,7 @@ export async function getStoreUsageSummary(params: {
     }),
     ownerUserId
       ? prisma.storeMember.count({
-          where: { userId: ownerUserId, isOwner: true, isActive: true, store: { isActive: true } },
+          where: { userId: ownerUserId, isOwner: true, isActive: true },
         })
       : Promise.resolve(1),
   ]);
@@ -343,8 +375,10 @@ export async function syncMultiBranchSiblingStores(
   const siblingIds = [...new Set(candidateLinks.map((l) => l.storeId))].sort();
   if (siblingIds.length === 0) return 0;
 
-  for (const sibId of siblingIds) {
-    await tx.$executeRaw`SELECT 1 FROM "Store" WHERE "id" = ${sibId} FOR UPDATE`;
+  // Lock source + sibling stores in deterministic sorted ID order to eliminate AB-BA deadlocks (M-1)
+  const orderedIdsToLock = [...new Set([sourceStoreId, ...siblingIds])].sort();
+  for (const lockId of orderedIdsToLock) {
+    await tx.$executeRaw`SELECT 1 FROM "Store" WHERE "id" = ${lockId} FOR UPDATE`;
   }
 
   const siblings = await tx.store.findMany({
@@ -411,4 +445,96 @@ export async function syncMultiBranchSiblingStores(
   }
 
   return synced;
+}
+
+/**
+ * Downgrades inherited multi-branch sibling stores when a source store is downgraded
+ * from a multi-branch plan to FREE, EXPIRED, or a single-store tier, unless the sibling
+ * holds its own active multi-branch SubscriptionInvoice (H-12).
+ */
+export async function downgradeInheritedMultiBranchSiblings(
+  tx: Prisma.TransactionClient,
+  params: {
+    sourceStoreId: string;
+    fallbackStatus: 'ACTIVE' | 'EXPIRED';
+    now: Date;
+  }
+): Promise<number> {
+  const { sourceStoreId, fallbackStatus, now } = params;
+
+  const ownerMembers = await tx.storeMember.findMany({
+    where: {
+      storeId: sourceStoreId,
+      isOwner: true,
+      isActive: true,
+    },
+    select: { userId: true },
+  });
+  if (ownerMembers.length === 0) return 0;
+
+  const ownerIds = ownerMembers.map((m) => m.userId);
+  const candidateLinks = await tx.storeMember.findMany({
+    where: {
+      userId: { in: ownerIds },
+      isOwner: true,
+      isActive: true,
+      storeId: { not: sourceStoreId },
+      store: { isActive: true, subscriptionStatus: { not: 'SUSPENDED' } },
+    },
+    select: { storeId: true },
+  });
+  const siblingIds = [...new Set(candidateLinks.map((l) => l.storeId))].sort();
+  if (siblingIds.length === 0) return 0;
+
+  const orderedIdsToLock = [...new Set([sourceStoreId, ...siblingIds])].sort();
+  for (const lockId of orderedIdsToLock) {
+    await tx.$executeRaw`SELECT 1 FROM "Store" WHERE "id" = ${lockId} FOR UPDATE`;
+  }
+
+  const siblings = await tx.store.findMany({
+    where: {
+      id: { in: siblingIds },
+      isActive: true,
+      planCode: { not: 'FREE' },
+      subscriptionStatus: { not: 'SUSPENDED' },
+    },
+    select: {
+      id: true,
+      planCode: true,
+      plan: { select: { maxStores: true } },
+    },
+  });
+
+  let downgraded = 0;
+  for (const sib of siblings) {
+    const isMultiBranchTier =
+      isUnlimitedQuota(sib.plan.maxStores) || sib.plan.maxStores > 1;
+    if (!isMultiBranchTier) continue;
+
+    // Preserve sibling if it paid for or redeemed its own active multi-branch subscription invoice
+    const ownActiveInvoice = await tx.subscriptionInvoice.findFirst({
+      where: {
+        storeId: sib.id,
+        planCode: sib.planCode,
+        periodEnd: { gt: now },
+      },
+      select: { id: true },
+    });
+    if (ownActiveInvoice) continue;
+
+    await tx.store.update({
+      where: { id: sib.id },
+      data: {
+        planCode: 'FREE',
+        subscriptionStatus: fallbackStatus,
+        trialEndsAt: null,
+        currentPeriodStart: null,
+        currentPeriodEnd: null,
+        graceEndsAt: null,
+      },
+    });
+    downgraded += 1;
+  }
+
+  return downgraded;
 }

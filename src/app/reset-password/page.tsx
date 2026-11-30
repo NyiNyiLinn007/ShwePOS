@@ -22,7 +22,7 @@ function ResetPasswordForm() {
   const [notice, setNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [resending, setResending] = useState(false);
-  const [cooldown, setCooldown] = useState(60);
+  const [cooldown, setCooldown] = useState(() => (searchParams.get('sent') === '1' ? 60 : 0));
 
   useEffect(() => {
     if (cooldown <= 0) return;

@@ -14,8 +14,8 @@ export default async function SuperAdminPage() {
 
   const [overview, plans, platformConfig] = await Promise.all([
     getPlatformOverview(),
-    getAllPlanConfigs({ includeInactive: true }),
-    getPlatformConfig(),
+    getAllPlanConfigs({ includeInactive: true, bypassCache: true }),
+    getPlatformConfig({ bypassCache: true }),
   ]);
 
   return (

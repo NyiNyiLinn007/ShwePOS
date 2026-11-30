@@ -116,6 +116,9 @@ export function AdminStoresTab({
       setRows(json.stores ?? []);
       setTotal(json.pagination?.total ?? 0);
       setTotalPages(json.pagination?.totalPages ?? 1);
+      if (typeof json.pagination?.page === 'number' && json.pagination.page !== page) {
+        setPage(json.pagination.page);
+      }
     } catch {
       addToast(t('Network error loading stores', 'ဆိုင်စာရင်း ဖတ်စဉ် ကွန်ရက်ချို့ယွင်းမှု ဖြစ်ပွားပါသည်'), 'error');
     } finally {
@@ -132,8 +135,8 @@ export function AdminStoresTab({
 
   function openManage(store: AdminStoreRow) {
     setEditing(store);
-    setEditPlan(store.planCode);
-    setEditStatus(store.isActive ? store.subscriptionStatus : 'SUSPENDED');
+    setEditPlan(store.effectivePlanCode);
+    setEditStatus(store.isActive ? store.effectiveStatus : 'SUSPENDED');
     setExtendDays('');
     setCreateGrantInvoice(true);
     setSuspendedReason(store.suspendedReason ?? '');
@@ -163,11 +166,14 @@ export function AdminStoresTab({
         // Standalone Unsuspend: restore active flag cleanly so updateAdminStore derives status from dates (C-8)
         payload.isActive = true;
       } else {
-        const currentStatus = editing.isActive ? editing.subscriptionStatus : 'SUSPENDED';
-        if (editPlan !== editing.planCode) {
+        const currentEffectiveStatus = editing.isActive ? editing.effectiveStatus : 'SUSPENDED';
+        if (editPlan !== editing.effectivePlanCode || editing.effectivePlanCode !== editing.planCode) {
           payload.planCode = editPlan;
         }
-        if (editStatus !== currentStatus) {
+        if (
+          editStatus !== currentEffectiveStatus ||
+          editing.effectiveStatus !== editing.subscriptionStatus
+        ) {
           payload.subscriptionStatus = editStatus;
         }
         if (editStatus === 'SUSPENDED') {
@@ -256,6 +262,7 @@ export function AdminStoresTab({
           {plans.map((p) => (
             <option key={p.code} value={p.code}>
               {p.code}
+              {!p.isActive ? ` (${t('Inactive', 'ပိတ်ထား')})` : ''}
             </option>
           ))}
         </select>
@@ -424,8 +431,12 @@ export function AdminStoresTab({
                     onChange={(e) => setEditPlan(e.target.value)}
                   >
                     {plans.map((p) => (
-                      <option key={p.code} value={p.code}>
-                        {p.code} ({p.nameEn})
+                      <option
+                        key={p.code}
+                        value={p.code}
+                        disabled={p.code !== 'FREE' && !p.isActive && p.code !== editPlan}
+                      >
+                        {p.code} ({p.nameEn}){!p.isActive ? ` — ${t('Inactive', 'ပိတ်ထား')}` : ''}
                       </option>
                     ))}
                   </select>

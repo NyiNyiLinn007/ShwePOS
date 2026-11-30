@@ -9,11 +9,42 @@ import { maskEmailAddress } from '@/lib/mailer';
 import { issueVerificationOtp, verifyAndConsumeOtp } from '@/services/authTokenService';
 import type { RegisterAccountInput } from '@/lib/validations';
 
+const STALE_UNVERIFIED_SIGNUP_MS = 24 * 60 * 60 * 1000;
+
+async function activateFreshTrialWindowOnFirstVerify(userId: string): Promise<void> {
+  const platform = await getPlatformConfig({ bypassCache: true });
+  const trialDays = Math.max(0, platform.defaultTrialDays);
+  if (trialDays <= 0) return;
+
+  const trialPlanCodeCandidate = platform.defaultTrialPlanCode || 'PRO';
+  const trialPlanRow = await getPlanConfig(trialPlanCodeCandidate, { bypassCache: true });
+  if (!trialPlanRow || !trialPlanRow.isActive || trialPlanRow.code === 'FREE') return;
+
+  const freshTrialEndsAt = new Date(Date.now() + trialDays * 24 * 60 * 60 * 1000);
+  await prisma.store.updateMany({
+    where: {
+      subscriptionStatus: 'TRIALING',
+      members: {
+        some: {
+          userId,
+          isOwner: true,
+          isActive: true,
+        },
+      },
+      subscriptionInvoices: { none: {} },
+    },
+    data: {
+      planCode: trialPlanRow.code,
+      trialEndsAt: freshTrialEndsAt,
+    },
+  });
+}
+
 export async function registerSelfServiceAccount(
   input: RegisterAccountInput,
   clientIp: string
 ) {
-  const platform = await getPlatformConfig();
+  const platform = await getPlatformConfig({ bypassCache: true });
   if (platform.maintenanceMode) {
     throw new ApiError(
       'ShwePOS is currently undergoing scheduled maintenance. New signups are temporarily paused.',
@@ -29,28 +60,61 @@ export async function registerSelfServiceAccount(
     );
   }
 
-  const ipLimit = await consumeRateLimit(`register:ip:${clientIp}`, {
-    limit: 6,
-    windowMs: 60 * 60 * 1000,
-  });
-  if (!ipLimit.allowed) {
+  const email = normalizeRateLimitPart(input.email);
+  const [ipLimit, emailRegLimit] = await Promise.all([
+    clientIp !== 'unknown'
+      ? consumeRateLimit(`register:ip:${clientIp}`, {
+          limit: 6,
+          windowMs: 60 * 60 * 1000,
+        })
+      : Promise.resolve({ allowed: true, retryAfterSeconds: 0 }),
+    consumeRateLimit(`register:email:${email}`, {
+      limit: 4,
+      windowMs: 60 * 60 * 1000,
+    }),
+  ]);
+  if (!ipLimit.allowed || !emailRegLimit.allowed) {
     throw new ApiError(
-      'Too many registration attempts from this network. Please try again later.',
+      'Too many registration attempts. Please try again later.',
       429,
       'RATE_LIMITED'
     );
   }
 
-  const email = normalizeRateLimitPart(input.email);
   const fullName = input.name.trim();
   const shopName = input.shopName.trim();
   const businessType = input.businessType || 'RETAIL';
   const phone = input.phone?.trim() || null;
   const hashedPassword = await bcrypt.hash(input.password, 10);
+  const now = new Date();
 
   const existingUser = await prisma.user.findUnique({
     where: { email },
-    select: { id: true, emailVerifiedAt: true },
+    select: {
+      id: true,
+      emailVerifiedAt: true,
+      lastLoginAt: true,
+      isPlatformAdmin: true,
+      createdAt: true,
+      storeMemberships: {
+        select: {
+          store: {
+            select: {
+              id: true,
+              _count: {
+                select: {
+                  members: true,
+                  sales: true,
+                  products: true,
+                  subscriptionInvoices: true,
+                  subscriptionRequests: true,
+                },
+              },
+            },
+          },
+        },
+      },
+    },
   });
 
   if (existingUser) {
@@ -61,19 +125,48 @@ export async function registerSelfServiceAccount(
         'EMAIL_ALREADY_EXISTS'
       );
     }
-    // Never overwrite password, isActive, or Store fields of an existing unverified account
-    // from an unauthenticated registration call (prevents pre-account takeover & trial resets).
-    throw new ApiError(
-      'An unverified account with this email already exists. Please verify your email with your OTP code or use Forgot Password.',
-      409,
-      'EMAIL_PENDING_VERIFICATION'
-    );
+
+    // Reclaim abandoned/squatted unverified signups older than 24h that have zero logins or store activity (H-3)
+    const isStaleUntouchedSignup =
+      !existingUser.isPlatformAdmin &&
+      existingUser.lastLoginAt === null &&
+      now.getTime() - existingUser.createdAt.getTime() >= STALE_UNVERIFIED_SIGNUP_MS &&
+      existingUser.storeMemberships.every(
+        (m) =>
+          m.store._count.members <= 1 &&
+          m.store._count.sales === 0 &&
+          m.store._count.products === 0 &&
+          m.store._count.subscriptionInvoices === 0 &&
+          m.store._count.subscriptionRequests === 0
+      );
+
+    if (!isStaleUntouchedSignup) {
+      throw new ApiError(
+        'An unverified account with this email already exists. Please verify your email with your OTP code or use Forgot Password to claim it.',
+        409,
+        'EMAIL_PENDING_VERIFICATION'
+      );
+    }
+
+    const staleStoreIds = existingUser.storeMemberships.map((m) => m.store.id);
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: existingUser.id },
+        data: { defaultStoreId: null },
+      });
+      await tx.storeMember.deleteMany({ where: { userId: existingUser.id } });
+      if (staleStoreIds.length > 0) {
+        await tx.settings.deleteMany({ where: { storeId: { in: staleStoreIds } } });
+        await tx.storeRole.deleteMany({ where: { storeId: { in: staleStoreIds } } });
+        await tx.store.deleteMany({ where: { id: { in: staleStoreIds } } });
+      }
+      await tx.user.delete({ where: { id: existingUser.id } });
+    });
   }
 
   const trialPlanCodeCandidate = platform.defaultTrialPlanCode || 'PRO';
-  const trialPlanRow = await getPlanConfig(trialPlanCodeCandidate);
+  const trialPlanRow = await getPlanConfig(trialPlanCodeCandidate, { bypassCache: true });
   const trialDays = Math.max(0, platform.defaultTrialDays);
-  const now = new Date();
   const hasTrial = Boolean(
     trialPlanRow &&
       trialPlanRow.isActive &&
@@ -216,7 +309,7 @@ export async function verifyAccountEmail(params: {
 
   const user = await prisma.user.findUnique({
     where: { email },
-    select: { id: true, emailVerifiedAt: true },
+    select: { id: true, emailVerifiedAt: true, lastLoginAt: true },
   });
   if (!user) {
     throw new ApiError('Account not found', 404);
@@ -227,6 +320,9 @@ export async function verifyAccountEmail(params: {
       where: { id: user.id },
       data: { emailVerifiedAt: new Date() },
     });
+    if (!user.lastLoginAt) {
+      await activateFreshTrialWindowOnFirstVerify(user.id);
+    }
   }
 
   return { verified: true, email };
@@ -241,10 +337,12 @@ export async function resendVerificationOtp(params: {
 
   // Enforce IP & email rate limits unconditionally BEFORE querying DB (prevents enumeration & lookup amplification)
   const [ipLimit, emailLimit] = await Promise.all([
-    consumeRateLimit(`otp:ip:${params.purpose}:${params.clientIp}`, {
-      limit: 15,
-      windowMs: 60 * 60 * 1000,
-    }),
+    params.clientIp !== 'unknown'
+      ? consumeRateLimit(`otp:ip:${params.purpose}:${params.clientIp}`, {
+          limit: 15,
+          windowMs: 60 * 60 * 1000,
+        })
+      : Promise.resolve({ allowed: true, retryAfterSeconds: 0 }),
     consumeRateLimit(`otp:email:${params.purpose}:${email}`, {
       limit: 6,
       windowMs: 60 * 60 * 1000,
@@ -322,21 +420,26 @@ export async function completePasswordReset(params: {
 
   const user = await prisma.user.findUnique({
     where: { email },
-    select: { id: true, isActive: true, emailVerifiedAt: true },
+    select: { id: true, isActive: true, emailVerifiedAt: true, lastLoginAt: true },
   });
   if (!user || !user.isActive) {
     throw new ApiError('Unable to reset password for this account', 400);
   }
 
+  const wasUnverified = !user.emailVerifiedAt;
   const hashedPassword = await bcrypt.hash(params.newPassword, 10);
   await prisma.user.update({
     where: { id: user.id },
     data: {
       password: hashedPassword,
       sessionVersion: { increment: 1 },
-      ...(user.emailVerifiedAt ? {} : { emailVerifiedAt: new Date() }),
+      ...(wasUnverified ? { emailVerifiedAt: new Date() } : {}),
     },
   });
+
+  if (wasUnverified && !user.lastLoginAt) {
+    await activateFreshTrialWindowOnFirstVerify(user.id);
+  }
 
   return { reset: true, email };
 }

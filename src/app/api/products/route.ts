@@ -90,8 +90,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const existingSku = await prisma.product.findUnique({
-      where: { storeId_sku: { storeId: user.storeId, sku: parsed.data.sku } },
+    const existingSku = await prisma.product.findFirst({
+      where: {
+        storeId: user.storeId,
+        sku: { equals: parsed.data.sku, mode: 'insensitive' },
+      },
     });
 
     if (existingSku) {
@@ -146,8 +149,8 @@ export async function POST(request: NextRequest) {
     }
 
     const unitNamesSeen = new Set<string>();
-    const payloadBarcodes = new Set<string>();
-    if (normalizedBarcode) payloadBarcodes.add(normalizedBarcode);
+    const payloadBarcodes = new Map<string, string>();
+    if (normalizedBarcode) payloadBarcodes.set(normalizedBarcode.toLowerCase(), normalizedBarcode);
     for (const u of cleanUnits) {
       const lowerName = u.unitName.toLowerCase();
       if (unitNamesSeen.has(lowerName)) {
@@ -158,25 +161,29 @@ export async function POST(request: NextRequest) {
       }
       unitNamesSeen.add(lowerName);
       if (u.barcode) {
-        if (payloadBarcodes.has(u.barcode)) {
+        const lowerBc = u.barcode.toLowerCase();
+        if (payloadBarcodes.has(lowerBc)) {
           return NextResponse.json(
             { error: `Duplicate barcode '${u.barcode}' within product and packaging units` },
             { status: 409 }
           );
         }
-        payloadBarcodes.add(u.barcode);
+        payloadBarcodes.set(lowerBc, u.barcode);
       }
     }
 
     if (payloadBarcodes.size > 0) {
-      const barcodeList = Array.from(payloadBarcodes);
+      const barcodeList = Array.from(payloadBarcodes.values());
+      const ciBarcodeFilter = barcodeList.map((bc) => ({
+        barcode: { equals: bc, mode: 'insensitive' as const },
+      }));
       const [dupProd, dupUnit] = await Promise.all([
         prisma.product.findFirst({
-          where: { storeId: user.storeId, barcode: { in: barcodeList } },
+          where: { storeId: user.storeId, OR: ciBarcodeFilter },
           select: { barcode: true },
         }),
         prisma.productUnit.findFirst({
-          where: { storeId: user.storeId, barcode: { in: barcodeList } },
+          where: { storeId: user.storeId, OR: ciBarcodeFilter },
           select: { barcode: true },
         }),
       ]);

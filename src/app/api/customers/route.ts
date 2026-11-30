@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { ApiError, requireAuth, handleApiError, validateCsrf } from '@/lib/apiAuth';
 import { canManageCustomerCredit, hasModulePermission } from '@/lib/permissions';
+import { assertPlanFeature } from '@/lib/plans';
 import { createCustomerSchema } from '@/lib/validations';
 
 const MAX_SEARCH_LENGTH = 100;
@@ -179,6 +180,11 @@ export async function POST(request: NextRequest) {
       user.store.isOwner,
       user.store.roleSystemKey
     );
+    const wantsPositiveCreditLimit =
+      parsed.creditLimit !== undefined && parsed.creditLimit !== null && parsed.creditLimit > 0;
+    if (wantsPositiveCreditLimit && canSetCreditLimit) {
+      assertPlanFeature(user.store.planFeatures, 'creditLedger');
+    }
 
     const customer = await prisma.customer.create({
       data: {
@@ -188,7 +194,7 @@ export async function POST(request: NextRequest) {
         email: parsed.email?.trim() || null,
         address: parsed.address?.trim() || null,
         creditLimit:
-          canSetCreditLimit && parsed.creditLimit !== undefined && parsed.creditLimit !== null && parsed.creditLimit > 0
+          canSetCreditLimit && wantsPositiveCreditLimit
             ? parsed.creditLimit
             : null,
       },

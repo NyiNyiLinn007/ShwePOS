@@ -10,21 +10,17 @@ export async function GET() {
   try {
     const user = await requireAuth();
 
-    let settings = await prisma.settings.findUnique({
+    const settings = await prisma.settings.upsert({
       where: { storeId: user.storeId },
+      update: {},
+      create: {
+        storeId: user.storeId,
+        businessName: user.store.name || 'ShwePOS',
+        businessNameMm: user.store.name || 'ရွှေPOS',
+        taxRate: 0,
+        currencySymbol: 'K',
+      },
     });
-
-    if (!settings) {
-      settings = await prisma.settings.create({
-        data: {
-          storeId: user.storeId,
-          businessName: user.store.name || 'ShwePOS',
-          businessNameMm: user.store.name || 'ရွှေPOS',
-          taxRate: 0,
-          currencySymbol: 'K',
-        },
-      });
-    }
 
     return NextResponse.json(serializePrismaData(settings));
   } catch (error) {

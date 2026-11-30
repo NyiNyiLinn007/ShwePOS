@@ -963,5 +963,112 @@ describe('Audit v2 Critical & High Regressions', () => {
       }),
       true
     );
+
+    // Audit v5 (L-1): Reject non-localhost HTTP origins in production even when configuredUrls is empty
+    assert.equal(
+      isValidCsrfHeaders({
+        origin: 'http://shwepos.vercel.app',
+        referer: null,
+        requestHost: 'shwepos.vercel.app',
+        configuredUrls: [],
+        isProduction: true,
+      }),
+      false
+    );
+  });
+
+  it('rejects overflow calendar dates in parseMyanmarDateBoundary and scales/clears quoted cart discounts (M-14, H-6, M-12)', () => {
+    assert.equal(parseMyanmarDateBoundary('2026-02-31', false), null);
+    assert.equal(parseMyanmarDateBoundary('2026-04-31', true), null);
+    assert.ok(parseMyanmarDateBoundary('2026-02-28', false));
+
+    useCartStore.getState().clearCart();
+    useCartStore.getState().loadQuotationItems(
+      'qt-partial',
+      [
+        {
+          productId: 'p-a',
+          lineKey: 'p-a:base:q',
+          name: 'Item A',
+          nameMm: null,
+          sku: 'A-1',
+          unitPrice: 5000,
+          quantity: 1,
+          discount: 0,
+          maxStock: 10,
+          unit: 'pcs',
+          baseUnit: 'pcs',
+          unitFactor: 1,
+          imageUrl: null,
+        },
+        {
+          productId: 'p-b',
+          lineKey: 'p-b:base:q',
+          name: 'Item B',
+          nameMm: null,
+          sku: 'B-1',
+          unitPrice: 5000,
+          quantity: 1,
+          discount: 0,
+          maxStock: 10,
+          unit: 'pcs',
+          baseUnit: 'pcs',
+          unitFactor: 1,
+          imageUrl: null,
+        },
+      ],
+      1000,
+      null
+    );
+
+    // Removing half of the quoted items scales the fixed quotation cart discount from 1,000 K -> 500 K
+    useCartStore.getState().removeItem('p-a:base:q');
+    assert.equal(useCartStore.getState().activeQuotationId, 'qt-partial');
+    assert.equal(useCartStore.getState().discount, 500);
+
+    // Removing the last quoted item clears activeQuotationId and resets cart discount to 0
+    useCartStore.getState().removeItem('p-b:base:q');
+    assert.equal(useCartStore.getState().activeQuotationId, null);
+    assert.equal(useCartStore.getState().discount, 0);
+  });
+
+  it('validates real .xlsx Local File Headers and rejects spoofed >128MB Local Header zip bombs (H-1)', async () => {
+    const workbook = createDataMigrationWorkbook({
+      Categories: [],
+      Products: [],
+      ProductUnits: [],
+      Customers: [],
+      Suppliers: [],
+      Users: [],
+      Settings: [],
+      Shifts: [],
+      Sales: [],
+      SaleItems: [],
+      SalePayments: [],
+      CashDrawerMovements: [],
+      SaleAdjustments: [],
+      StockMovements: [],
+      Expenses: [],
+      PurchaseOrders: [],
+      PurchaseItems: [],
+      SupplierPayments: [],
+      StocktakeSessions: [],
+      StocktakeItems: [],
+      Promotions: [],
+      Quotations: [],
+      QuotationItems: [],
+      InvoiceCounters: [],
+    });
+    const validBuffer = await workbookBuffer(workbook);
+    assert.doesNotThrow(() => validateXlsxContainer(validBuffer));
+
+    // Mutate the first Local File Header's uncompressed size (offset 22) to 200 MB while Central Directory stays small
+    const tampered = Buffer.from(validBuffer);
+    assert.equal(tampered.readUInt32LE(0), 0x04034b50);
+    tampered.writeUInt32LE(200 * 1024 * 1024, 22);
+    assert.throws(
+      () => validateXlsxContainer(tampered),
+      /invalid or oversized ZIP local entry/i
+    );
   });
 });

@@ -81,6 +81,16 @@ export default function Cart({
   const cartDiscountAmount = getCartDiscountAmount();
 
   const promoEval = useMemo(() => {
+    const skipAutoForQuote = Boolean(activeQuotationId && canUseQuotations) && !promoCode.trim();
+    if (skipAutoForQuote || !canUsePromotions) {
+      return {
+        best: null,
+        codeMatched: false,
+        matchedPromo: null,
+        matchedPromoDiscount: 0,
+        codeFailureReason: null,
+      };
+    }
     const promoLines = items.map((item) => {
       const lineGross = Math.round(item.unitPrice * item.quantity);
       const lineDisc = Math.min(item.discount || 0, lineGross);
@@ -93,7 +103,7 @@ export default function Cart({
       };
     });
     return evaluateBestPromotion(promoLines, activePromotions, promoCode, new Date(), cartDiscountAmount);
-  }, [items, activePromotions, promoCode, cartDiscountAmount]);
+  }, [items, activePromotions, promoCode, cartDiscountAmount, activeQuotationId, canUseQuotations, canUsePromotions]);
 
   const afterCartDiscount = getTotal();
   const promoDiscountAmount = Math.min(

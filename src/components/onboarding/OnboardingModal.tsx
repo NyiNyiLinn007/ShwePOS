@@ -125,6 +125,9 @@ export function OnboardingModal({ activeStore }: OnboardingModalProps) {
       });
       if (!res.ok) {
         const json = await res.json().catch(() => ({}));
+        if (res.status === 400) {
+          setStep(1);
+        }
         addToast(json.error || t('Failed to save store profile', 'ဆိုင်အချက်အလက် သိမ်းမရပါ'), 'error');
         return;
       }
@@ -196,6 +199,7 @@ export function OnboardingModal({ activeStore }: OnboardingModalProps) {
                 <label className="input-label">{t('Shop Name (English)', 'ဆိုင်အမည် (EN)')}</label>
                 <input
                   type="text"
+                  maxLength={120}
                   className="input"
                   value={businessName}
                   onChange={(e) => setBusinessName(e.target.value)}
@@ -205,6 +209,7 @@ export function OnboardingModal({ activeStore }: OnboardingModalProps) {
                 <label className="input-label">{t('Shop Name (Myanmar)', 'ဆိုင်အမည် (MM)')}</label>
                 <input
                   type="text"
+                  maxLength={120}
                   className="input"
                   value={businessNameMm}
                   onChange={(e) => setBusinessNameMm(e.target.value)}
@@ -217,6 +222,7 @@ export function OnboardingModal({ activeStore }: OnboardingModalProps) {
                 <label className="input-label">{t('Shop Phone', 'ဆိုင်ဖုန်းနံပါတ်')}</label>
                 <input
                   type="tel"
+                  maxLength={40}
                   className="input"
                   placeholder="09-xxxxxxxxx"
                   value={phone}
@@ -227,6 +233,7 @@ export function OnboardingModal({ activeStore }: OnboardingModalProps) {
                 <label className="input-label">{t('Currency', 'ငွေကြေး')}</label>
                 <input
                   type="text"
+                  maxLength={10}
                   className="input"
                   value={currencySymbol}
                   onChange={(e) => setCurrencySymbol(e.target.value)}
@@ -238,6 +245,7 @@ export function OnboardingModal({ activeStore }: OnboardingModalProps) {
               <label className="input-label">{t('Shop Address (Optional)', 'ဆိုင်လိပ်စာ')}</label>
               <input
                 type="text"
+                maxLength={300}
                 className="input"
                 placeholder={t('e.g. No. 12, Pyay Road, Yangon', 'ဥပမာ- အမှတ် ၁၂၊ ပြည်လမ်း၊ ရန်ကုန်')}
                 value={address}
@@ -351,6 +359,14 @@ export function OnboardingModal({ activeStore }: OnboardingModalProps) {
             </div>
 
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center', marginTop: 8 }}>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={finishing}
+                onClick={() => setStep(2)}
+              >
+                {t('Back', 'နောက်သို့')}
+              </button>
               <button
                 type="button"
                 className="btn btn-secondary"

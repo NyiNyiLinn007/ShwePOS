@@ -130,19 +130,15 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
             failedSales: nextBucket.failedSales,
           });
         } else if (!prevScopeKey) {
-          // On fresh hydration/login, restore this store+user's saved offline bucket if active list is empty
-          if (state.queuedSales.length === 0 && state.failedSales.length === 0) {
-            const nextBucket = readStoreQueueBucket(nextScopeKey);
-            set({
-              storeId: nextStoreId,
-              scopeKey: nextScopeKey,
-              queuedSales: nextBucket.queuedSales,
-              failedSales: nextBucket.failedSales,
-            });
-          } else {
-            syncStoreQueueBucket(nextScopeKey, state.queuedSales, state.failedSales);
-            set({ storeId: nextStoreId, scopeKey: nextScopeKey });
-          }
+          // On fresh hydration/login, always load only this store+user's own bucket
+          // and never adopt residual unscoped in-memory items from a prior session (H-10)
+          const nextBucket = readStoreQueueBucket(nextScopeKey);
+          set({
+            storeId: nextStoreId,
+            scopeKey: nextScopeKey,
+            queuedSales: nextBucket.queuedSales,
+            failedSales: nextBucket.failedSales,
+          });
         } else {
           syncStoreQueueBucket(nextScopeKey, state.queuedSales, state.failedSales);
           set({ storeId: nextStoreId, scopeKey: nextScopeKey });
@@ -220,6 +216,39 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
           };
         }
 
+        const syncScopeKey = state.scopeKey ?? state.storeId;
+        const syncStoreId = state.storeId;
+
+        const mutateSyncScope = (
+          updater: (curr: {
+            queuedSales: QueuedSalePayload[];
+            failedSales: FailedQueuedSale[];
+          }) => {
+            queuedSales: QueuedSalePayload[];
+            failedSales: FailedQueuedSale[];
+          }
+        ): boolean => {
+          const current = get();
+          const currentScopeKey = current.scopeKey ?? current.storeId;
+          if (syncScopeKey && currentScopeKey === syncScopeKey) {
+            const next = updater({
+              queuedSales: current.queuedSales,
+              failedSales: current.failedSales,
+            });
+            syncStoreQueueBucket(syncScopeKey, next.queuedSales, next.failedSales);
+            set({ queuedSales: next.queuedSales, failedSales: next.failedSales });
+            return true;
+          }
+          // Active user logged out or switched store mid-flight — persist directly to the
+          // originating scope bucket without polluting the active Zustand state (H-10)
+          if (syncScopeKey) {
+            const savedBucket = readStoreQueueBucket(syncScopeKey);
+            const next = updater(savedBucket);
+            syncStoreQueueBucket(syncScopeKey, next.queuedSales, next.failedSales);
+          }
+          return false;
+        };
+
         set({ isSyncing: true });
         let synced = 0;
         let failed = 0;
@@ -227,12 +256,15 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
         let lastError: string | null = null;
 
         try {
-          const activeStoreId = get().storeId;
           for (const item of [...state.queuedSales]) {
+            const liveScopeKey = get().scopeKey ?? get().storeId;
+            if (syncScopeKey && liveScopeKey !== syncScopeKey) {
+              break;
+            }
             try {
               const payloadWithStore =
-                activeStoreId && !item.payload.expectedStoreId
-                  ? { ...item.payload, expectedStoreId: activeStoreId }
+                syncStoreId && !item.payload.expectedStoreId
+                  ? { ...item.payload, expectedStoreId: syncStoreId }
                   : item.payload;
               const res = await fetch('/api/sales', {
                 method: 'POST',
@@ -248,8 +280,12 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
                 break;
               }
               if (res.ok) {
-                get().removeQueuedSale(item.clientSaleId);
+                const stillActive = mutateSyncScope((curr) => ({
+                  queuedSales: curr.queuedSales.filter((q) => q.clientSaleId !== item.clientSaleId),
+                  failedSales: curr.failedSales,
+                }));
                 synced += 1;
+                if (!stillActive) break;
               } else {
                 let errMsg = `HTTP ${res.status}`;
                 let errCode = '';
@@ -266,6 +302,7 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
                   res.status === 409 &&
                   errCode !== 'STORE_MISMATCH' &&
                   (errCode === 'ORDER_TOTAL_CHANGED' ||
+                    errCode === 'CLIENT_SALE_ID_CONFLICT' ||
                     /quotation/i.test(errMsg) ||
                     /order total changed/i.test(errMsg) ||
                     /usage limit/i.test(errMsg));
@@ -279,17 +316,18 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
                   // Non-auth 403 (plan quota, plan feature lock, role/capability denial):
                   // NEVER misclassify as session expired; record lastError and avoid head-of-line blocking valid bills
                   if (errCode === 'PLAN_LIMIT_REACHED') {
-                    set((prev) => ({
-                      queuedSales: prev.queuedSales.map((q) =>
+                    mutateSyncScope((curr) => ({
+                      queuedSales: curr.queuedSales.map((q) =>
                         q.clientSaleId === item.clientSaleId ? { ...q, lastError: errMsg } : q
                       ),
+                      failedSales: curr.failedSales,
                     }));
                     failed += 1;
                     break;
                   }
                   if (errCode === 'CAPABILITY_DENIED' || errCode === 'ROLE_PERMISSION_DENIED') {
-                    set((prev) => ({
-                      queuedSales: prev.queuedSales.filter(
+                    const stillActive = mutateSyncScope((curr) => ({
+                      queuedSales: curr.queuedSales.filter(
                         (q) => q.clientSaleId !== item.clientSaleId
                       ),
                       failedSales: [
@@ -299,19 +337,22 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
                           errorMessage: errMsg,
                           failedAt: new Date().toISOString(),
                         },
-                        ...prev.failedSales.filter((f) => f.clientSaleId !== item.clientSaleId),
+                        ...curr.failedSales.filter((f) => f.clientSaleId !== item.clientSaleId),
                       ].slice(0, 50),
                     }));
                     failed += 1;
+                    if (!stillActive) break;
                     continue;
                   }
                   // PLAN_FEATURE_LOCKED or store-specific 403 — keep safely in queue with error message and continue syncing other bills
-                  set((prev) => ({
-                    queuedSales: prev.queuedSales.map((q) =>
+                  const stillActive = mutateSyncScope((curr) => ({
+                    queuedSales: curr.queuedSales.map((q) =>
                       q.clientSaleId === item.clientSaleId ? { ...q, lastError: errMsg } : q
                     ),
+                    failedSales: curr.failedSales,
                   }));
                   failed += 1;
+                  if (!stillActive) break;
                   continue;
                 } else if (
                   errCode === 'STORE_MISMATCH' ||
@@ -321,19 +362,20 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
                 ) {
                   // Recoverable conflict (store switched in another tab / open shift required / stock restock / transient 5xx)
                   // KEEP in queuedSales and record lastError so user can inspect, resolve, retry, or discard
-                  set((prev) => ({
-                    queuedSales: prev.queuedSales.map((q) =>
+                  const stillActive = mutateSyncScope((curr) => ({
+                    queuedSales: curr.queuedSales.map((q) =>
                       q.clientSaleId === item.clientSaleId ? { ...q, lastError: errMsg } : q
                     ),
+                    failedSales: curr.failedSales,
                   }));
                   failed += 1;
-                  if (errCode === 'STORE_MISMATCH') {
+                  if (!stillActive || errCode === 'STORE_MISMATCH') {
                     break;
                   }
                 } else {
                   // 400/422 validation or permanent 409 conflict — move to persistent failedSales review list
-                  set((prev) => ({
-                    queuedSales: prev.queuedSales.filter(
+                  const stillActive = mutateSyncScope((curr) => ({
+                    queuedSales: curr.queuedSales.filter(
                       (q) => q.clientSaleId !== item.clientSaleId
                     ),
                     failedSales: [
@@ -343,10 +385,11 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
                         errorMessage: errMsg,
                         failedAt: new Date().toISOString(),
                       },
-                      ...prev.failedSales.filter((f) => f.clientSaleId !== item.clientSaleId),
+                      ...curr.failedSales.filter((f) => f.clientSaleId !== item.clientSaleId),
                     ].slice(0, 50),
                   }));
                   failed += 1;
+                  if (!stillActive) break;
                 }
               }
             } catch {
@@ -356,11 +399,10 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
           }
         } finally {
           const latest = get();
-          syncStoreQueueBucket(
-            latest.scopeKey ?? latest.storeId,
-            latest.queuedSales,
-            latest.failedSales
-          );
+          const latestScopeKey = latest.scopeKey ?? latest.storeId;
+          if (syncScopeKey && latestScopeKey === syncScopeKey) {
+            syncStoreQueueBucket(syncScopeKey, latest.queuedSales, latest.failedSales);
+          }
           set({ isSyncing: false });
         }
 

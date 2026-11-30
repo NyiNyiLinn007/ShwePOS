@@ -1,6 +1,6 @@
 import prisma from '@/lib/prisma';
 import { requirePagePermission } from '@/lib/pageAuth';
-import { hasModulePermission } from '@/lib/permissions';
+import { hasCapability, hasModulePermission } from '@/lib/permissions';
 import { listSuppliers } from '@/services/supplierService';
 import { SuppliersClient } from '@/components/suppliers/SuppliersClient';
 import { PlanUpgradeGate } from '@/components/plan/PlanUpgradeGate';
@@ -39,7 +39,12 @@ export default async function SuppliersPage() {
     );
   }
 
-  const suppliers = await listSuppliers(storeId, null, true);
+  const canViewCost = hasCapability(
+    session.user.store.permissions,
+    'viewCostAndProfit',
+    session.user.store.isOwner
+  );
+  const suppliers = await listSuppliers(storeId, null, true, canViewCost);
 
   return (
     <SuppliersClient

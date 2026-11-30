@@ -119,7 +119,12 @@ export async function PUT(
         select: { storeId: true },
       }),
       prisma.storeMember.findMany({
-        where: { userId: operator.id, isOwner: true, isActive: true },
+        where: {
+          userId: operator.id,
+          isOwner: true,
+          isActive: true,
+          store: { isActive: true },
+        },
         select: { storeId: true },
       }),
     ]);
@@ -167,8 +172,8 @@ export async function PUT(
         }
       }
     }
-    if (!isProtectedPlatformAdmin && nextMemberActive && !existing.isActive) {
-      // Re-enable global User.isActive when reactivating any store member whose account was disabled (M-3)
+    if (!hasUnrelatedStore && !isProtectedPlatformAdmin && nextMemberActive && !existing.isActive) {
+      // Re-enable global User.isActive only when account does not belong to unrelated tenants (H-2)
       userUpdateData.isActive = true;
     }
 
@@ -182,7 +187,12 @@ export async function PUT(
     const demotingOrDeactivatingOwner =
       membership.isOwner &&
       membership.isActive &&
-      (!nextIsOwner || !nextMemberActive);
+      (!nextIsOwner || !nextMemberActive || !nextUserActive);
+
+    const selfCredentialsChanged =
+      id === operator.id &&
+      ((email !== undefined && email !== existing.email) ||
+        Boolean(parsed.password && parsed.password.trim().length > 0));
 
     if (
       roleChanged ||
@@ -194,6 +204,7 @@ export async function PUT(
     }
 
     const updated = await prisma.$transaction(async (tx) => {
+      let storeLocked = false;
       if (!wasEffectivelyActive && willBeEffectivelyActive) {
         await assertStoreQuota({
           storeId: operator.storeId,
@@ -202,14 +213,20 @@ export async function PUT(
           tx,
           lockStore: true,
         });
+        storeLocked = true;
       }
 
       if (demotingOrDeactivatingOwner) {
+        // Serialize concurrent owner demotions/deactivations to prevent zero-owner write skew (H-4)
+        if (!storeLocked) {
+          await tx.$executeRaw`SELECT 1 FROM "Store" WHERE "id" = ${operator.storeId} FOR UPDATE`;
+        }
         const remainingOwners = await tx.storeMember.count({
           where: {
             storeId: operator.storeId,
             isOwner: true,
             isActive: true,
+            user: { isActive: true },
             userId: { not: id },
           },
         });
@@ -290,6 +307,7 @@ export async function PUT(
       isActive: updated.updatedMember.isActive && updated.updatedUser.isActive,
       createdAt: updated.updatedUser.createdAt,
       updatedAt: updated.updatedUser.updatedAt,
+      ...(selfCredentialsChanged ? { reauthRequired: true } : {}),
     });
   } catch (error) {
     return handleApiError(error, 'Failed to update user');
@@ -331,11 +349,13 @@ export async function DELETE(
 
     await prisma.$transaction(async (tx) => {
       if (membership.isOwner && membership.isActive) {
+        await tx.$executeRaw`SELECT 1 FROM "Store" WHERE "id" = ${operator.storeId} FOR UPDATE`;
         const remainingOwners = await tx.storeMember.count({
           where: {
             storeId: operator.storeId,
             isOwner: true,
             isActive: true,
+            user: { isActive: true },
             userId: { not: id },
           },
         });

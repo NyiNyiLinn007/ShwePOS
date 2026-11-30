@@ -323,6 +323,36 @@ export const useCartStore = create<CartState>()(
               activeCustomer: null,
             };
           }
+          if (state.activeQuotationId) {
+            const quotedRemaining = nextItems.filter((it) => getCartLineKey(it).includes(':q'));
+            if (quotedRemaining.length === 0) {
+              return {
+                items: nextItems,
+                activeQuotationId: null,
+                discount: 0,
+                discountType: 'PERCENT',
+              };
+            }
+            if (state.discountType === 'FIXED' && state.discount > 0) {
+              const prevQuotedNet = state.items
+                .filter((it) => getCartLineKey(it).includes(':q'))
+                .reduce(
+                  (sum, it) =>
+                    sum + Math.max(0, roundMmk(it.unitPrice * it.quantity) - (it.discount || 0)),
+                  0
+                );
+              const nextQuotedNet = quotedRemaining.reduce(
+                (sum, it) =>
+                  sum + Math.max(0, roundMmk(it.unitPrice * it.quantity) - (it.discount || 0)),
+                0
+              );
+              const scaledDiscount =
+                prevQuotedNet > 0
+                  ? roundMmk((state.discount * nextQuotedNet) / prevQuotedNet)
+                  : 0;
+              return { items: nextItems, discount: scaledDiscount };
+            }
+          }
           return { items: nextItems };
         });
       },
@@ -342,8 +372,48 @@ export const useCartStore = create<CartState>()(
                 activeCustomer: null,
               };
             }
+            if (state.activeQuotationId) {
+              const quotedRemaining = nextItems.filter((it) => getCartLineKey(it).includes(':q'));
+              if (quotedRemaining.length === 0) {
+                return {
+                  items: nextItems,
+                  activeQuotationId: null,
+                  discount: 0,
+                  discountType: 'PERCENT',
+                };
+              }
+              if (state.discountType === 'FIXED' && state.discount > 0) {
+                const prevQuotedNet = state.items
+                  .filter((it) => getCartLineKey(it).includes(':q'))
+                  .reduce(
+                    (sum, it) =>
+                      sum + Math.max(0, roundMmk(it.unitPrice * it.quantity) - (it.discount || 0)),
+                    0
+                  );
+                const nextQuotedNet = quotedRemaining.reduce(
+                  (sum, it) =>
+                    sum + Math.max(0, roundMmk(it.unitPrice * it.quantity) - (it.discount || 0)),
+                  0
+                );
+                const scaledDiscount =
+                  prevQuotedNet > 0
+                    ? roundMmk((state.discount * nextQuotedNet) / prevQuotedNet)
+                    : 0;
+                return { items: nextItems, discount: scaledDiscount };
+              }
+            }
             return { items: nextItems };
           }
+
+          const prevQuotedNet = state.activeQuotationId
+            ? state.items
+                .filter((it) => getCartLineKey(it).includes(':q'))
+                .reduce(
+                  (sum, it) =>
+                    sum + Math.max(0, roundMmk(it.unitPrice * it.quantity) - (it.discount || 0)),
+                  0
+                )
+            : 0;
 
           const updatedItems = state.items
             .map((item) => {
@@ -357,10 +427,15 @@ export const useCartStore = create<CartState>()(
               const maxForUnit = getMaxQtyForUnit(availBase, item.unit, item.unitFactor ?? 1);
               const clampedQty = roundQuantity(Math.min(normalizedQty, Math.max(0, maxForUnit)));
               const maxLineTotal = roundMmk(item.unitPrice * clampedQty);
+              const isQuoted = Boolean(state.activeQuotationId) && currentKey.includes(':q');
+              const nextLineDiscount =
+                isQuoted && item.quantity > 0 && clampedQty < item.quantity && (item.discount || 0) > 0
+                  ? Math.min(maxLineTotal, roundMmk(((item.discount || 0) * clampedQty) / item.quantity))
+                  : Math.min(item.discount || 0, maxLineTotal);
               return {
                 ...item,
                 quantity: clampedQty,
-                discount: Math.min(item.discount || 0, maxLineTotal),
+                discount: nextLineDiscount,
               };
             })
             .filter((item) => item.quantity > 0);
@@ -374,6 +449,30 @@ export const useCartStore = create<CartState>()(
               activeQuotationId: null,
               activeCustomer: null,
             };
+          }
+          if (state.activeQuotationId) {
+            const quotedRemaining = updatedItems.filter((it) => getCartLineKey(it).includes(':q'));
+            if (quotedRemaining.length === 0) {
+              return {
+                items: updatedItems,
+                activeQuotationId: null,
+                discount: 0,
+                discountType: 'PERCENT',
+              };
+            }
+            if (state.discountType === 'FIXED' && state.discount > 0 && prevQuotedNet > 0) {
+              const nextQuotedNet = quotedRemaining.reduce(
+                (sum, it) =>
+                  sum + Math.max(0, roundMmk(it.unitPrice * it.quantity) - (it.discount || 0)),
+                0
+              );
+              if (nextQuotedNet < prevQuotedNet) {
+                return {
+                  items: updatedItems,
+                  discount: roundMmk((state.discount * nextQuotedNet) / prevQuotedNet),
+                };
+              }
+            }
           }
           return { items: updatedItems };
         });

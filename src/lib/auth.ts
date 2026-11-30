@@ -27,6 +27,8 @@ import {
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_IP_EMAIL_LIMIT = 10;
 const LOGIN_IP_LIMIT = 40;
+// Pre-computed cost-10 bcrypt hash equalizes response timing when an email is unknown or inactive (L-1)
+const DUMMY_PASSWORD_HASH = '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   ...authConfig,
@@ -54,13 +56,17 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         // Per-IP quota blocks credential stuffing/password spraying across emails,
         // while composite IP+email quota prevents attackers from locking out an
         // admin logging in from a different network/store IP.
+        // When clientIp is 'unknown' (no trusted reverse proxy), skip the shared pure-IP
+        // bucket so one bad actor cannot lock out every user globally (H-5).
         const ipKey = `login:ip:${clientIp}`;
         const ipEmailKey = `login:ip-email:${clientIp}:${email}`;
         const [ipLimit, ipEmailLimit] = await Promise.all([
-          consumeRateLimit(ipKey, {
-            limit: LOGIN_IP_LIMIT,
-            windowMs: LOGIN_WINDOW_MS,
-          }),
+          clientIp !== 'unknown'
+            ? consumeRateLimit(ipKey, {
+                limit: LOGIN_IP_LIMIT,
+                windowMs: LOGIN_WINDOW_MS,
+              })
+            : Promise.resolve({ allowed: true, retryAfterSeconds: 0 }),
           consumeRateLimit(ipEmailKey, {
             limit: LOGIN_IP_EMAIL_LIMIT,
             windowMs: LOGIN_WINDOW_MS,
@@ -77,13 +83,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             storeMemberships: {
               where: { isActive: true, store: { isActive: true } },
               orderBy: [{ isOwner: 'desc' }, { joinedAt: 'asc' }],
-              take: 5,
               select: { storeId: true },
             },
           },
         });
 
         if (!user || !user.isActive) {
+          await compare(password, DUMMY_PASSWORD_HASH);
           return null;
         }
 

@@ -9,6 +9,7 @@ import {
   validateXlsxContainer,
   workbookBuffer,
   type MigrationRows,
+  type MigrationSheetName,
 } from '@/lib/dataMigration';
 import {
   ApiError,
@@ -22,6 +23,7 @@ import {
   hasCapability,
   hasModulePermission,
   normalizeRolePermissions,
+  type ModuleKey,
 } from '@/lib/permissions';
 import { assertPlanFeature } from '@/lib/plans';
 import { consumeRateLimit } from '@/lib/rateLimit';
@@ -32,6 +34,33 @@ export const runtime = 'nodejs';
 export const maxDuration = 60;
 
 const MAX_FILE_SIZE = 15 * 1024 * 1024;
+
+const SHEET_MODULE_MAP: Record<MigrationSheetName, ModuleKey> = {
+  Users: 'users',
+  Categories: 'categories',
+  Products: 'products',
+  ProductUnits: 'products',
+  Customers: 'customers',
+  Suppliers: 'suppliers',
+  PurchaseOrders: 'purchases',
+  PurchaseItems: 'purchases',
+  SupplierPayments: 'suppliers',
+  Shifts: 'shifts',
+  Promotions: 'promotions',
+  Sales: 'sales',
+  SaleItems: 'sales',
+  SalePayments: 'sales',
+  SaleAdjustments: 'sales',
+  Quotations: 'quotations',
+  QuotationItems: 'quotations',
+  StocktakeSessions: 'stocktake',
+  StocktakeItems: 'stocktake',
+  StockMovements: 'inventory',
+  Expenses: 'expenses',
+  CashDrawerMovements: 'shifts',
+  Settings: 'settings',
+  InvoiceCounters: 'settings',
+};
 
 async function allDataForStore(storeId: string): Promise<MigrationRows> {
   const [
@@ -205,7 +234,24 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const data = mode === 'export' ? await allDataForStore(operator.storeId) : {};
+    const rawData = mode === 'export' ? await allDataForStore(operator.storeId) : {};
+    const data: MigrationRows = {};
+    if (mode === 'export') {
+      for (const [sheetKey, sheetRows] of Object.entries(rawData) as Array<
+        [MigrationSheetName, Record<string, unknown>[] | undefined]
+      >) {
+        if (!sheetRows) continue;
+        if (sheetKey === 'Users' && !operator.store.isOwner) continue;
+        const reqModule = SHEET_MODULE_MAP[sheetKey];
+        if (
+          operator.store.isOwner ||
+          !reqModule ||
+          hasModulePermission(operator.store.permissions, reqModule, 'view', operator.store.isOwner)
+        ) {
+          data[sheetKey] = sheetRows;
+        }
+      }
+    }
     const workbook = createDataMigrationWorkbook(data);
     const dateStamp = getMyanmarDateCompact();
     const filename =
@@ -304,6 +350,34 @@ export async function POST(request: NextRequest) {
           403,
           'ROLE_PERMISSION_DENIED'
         );
+      }
+    }
+    if (!operator.store.isOwner) {
+      for (const [sheetKey, sheetRows] of Object.entries(rows) as Array<
+        [MigrationSheetName, Record<string, unknown>[] | undefined]
+      >) {
+        if (!sheetRows || sheetRows.length === 0 || sheetKey === 'Users') continue;
+        const reqModule = SHEET_MODULE_MAP[sheetKey];
+        if (
+          reqModule &&
+          !hasModulePermission(operator.store.permissions, reqModule, 'edit', false)
+        ) {
+          throw new ApiError(
+            `Insufficient permission (${reqModule}:edit) to import the ${sheetKey} sheet.`,
+            403,
+            'ROLE_PERMISSION_DENIED'
+          );
+        }
+        if (
+          sheetKey === 'SaleAdjustments' &&
+          !hasCapability(operator.store.permissions, 'processRefundVoid', false)
+        ) {
+          throw new ApiError(
+            'Importing SaleAdjustments requires the processRefundVoid capability.',
+            403,
+            'CAPABILITY_DENIED'
+          );
+        }
       }
     }
     const summary = await importDataMigration(prisma, rows, operator.storeId, {

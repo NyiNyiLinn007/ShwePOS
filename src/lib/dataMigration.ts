@@ -1,3 +1,4 @@
+import { inflateRawSync } from 'node:zlib';
 import readXlsxFile from 'read-excel-file/node';
 import bcrypt from 'bcryptjs';
 import type { Prisma, PrismaClient } from '@prisma/client';
@@ -54,7 +55,7 @@ const MAX_MIGRATION_INTEGER = 1_000_000_000;
 const MAX_XLSX_ENTRIES = 2_000;
 const MAX_XLSX_UNCOMPRESSED_SIZE = 128 * 1024 * 1024;
 
-/** Reject ZIP bombs and malformed containers before invoking the XLSX parser. */
+/** Reject ZIP bombs, Central-vs-Local header desyncs, and malformed containers before invoking the XLSX parser (H-1). */
 export function validateXlsxContainer(buffer: Buffer): void {
   if (buffer.length < 22 || buffer.subarray(0, 4).toString('hex') !== '504b0304') {
     throw new DataMigrationError('The uploaded file is not a valid .xlsx workbook');
@@ -77,20 +78,32 @@ export function validateXlsxContainer(buffer: Buffer): void {
   }
 
   let entries = 0;
-  let uncompressedSize = 0;
+  let declaredUncompressedSize = 0;
+  let actualUncompressedSize = 0;
+  const coveredLocalOffsets = new Set<number>();
   let cursor = centralDirectoryOffset;
+
   while (cursor < centralDirectoryEnd) {
     if (cursor + 46 > centralDirectoryEnd || buffer.readUInt32LE(cursor) !== 0x02014b50) {
       throw new DataMigrationError('The uploaded file has an invalid ZIP entry');
     }
+    const generalFlags = buffer.readUInt16LE(cursor + 8);
+    const compressionMethod = buffer.readUInt16LE(cursor + 10);
     const compressedSize = buffer.readUInt32LE(cursor + 20);
     const entrySize = buffer.readUInt32LE(cursor + 24);
     const fileNameLength = buffer.readUInt16LE(cursor + 28);
     const extraLength = buffer.readUInt16LE(cursor + 30);
     const commentLength = buffer.readUInt16LE(cursor + 32);
+    const localHeaderOffset = buffer.readUInt32LE(cursor + 42);
     const entryEnd = cursor + 46 + fileNameLength + extraLength + commentLength;
     if (entryEnd > centralDirectoryEnd) {
       throw new DataMigrationError('The uploaded file has an invalid ZIP entry');
+    }
+    if ((generalFlags & 0x01) !== 0) {
+      throw new DataMigrationError('Encrypted workbooks are not supported');
+    }
+    if (compressionMethod !== 0 && compressionMethod !== 8) {
+      throw new DataMigrationError('Unsupported ZIP compression method in workbook');
     }
     const fileName = buffer.subarray(cursor + 46, cursor + 46 + fileNameLength).toString('utf8');
     if (fileName.startsWith('/') || fileName.split('/').includes('..')) {
@@ -99,16 +112,82 @@ export function validateXlsxContainer(buffer: Buffer): void {
     if (compressedSize > buffer.length || entrySize > MAX_XLSX_UNCOMPRESSED_SIZE) {
       throw new DataMigrationError('The uploaded workbook contains an oversized ZIP entry');
     }
+
+    // Cross-validate Central Directory entry against its Local File Header (0x04034b50)
+    if (
+      localHeaderOffset + 30 > centralDirectoryOffset ||
+      buffer.readUInt32LE(localHeaderOffset) !== 0x04034b50
+    ) {
+      throw new DataMigrationError('The uploaded file has a mismatched ZIP local header');
+    }
+    const localFlags = buffer.readUInt16LE(localHeaderOffset + 6);
+    const localMethod = buffer.readUInt16LE(localHeaderOffset + 8);
+    const localCompSize = buffer.readUInt32LE(localHeaderOffset + 18);
+    const localUncompSize = buffer.readUInt32LE(localHeaderOffset + 22);
+    const localNameLen = buffer.readUInt16LE(localHeaderOffset + 26);
+    const localExtraLen = buffer.readUInt16LE(localHeaderOffset + 28);
+    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    const dataEnd = dataStart + compressedSize;
+
+    if (
+      (localFlags & 0x01) !== 0 ||
+      localMethod !== compressionMethod ||
+      localUncompSize > MAX_XLSX_UNCOMPRESSED_SIZE ||
+      localCompSize > buffer.length ||
+      dataStart > centralDirectoryOffset ||
+      dataEnd > centralDirectoryOffset
+    ) {
+      throw new DataMigrationError('The uploaded workbook contains an invalid or oversized ZIP local entry');
+    }
+    const hasDataDescriptor = (localFlags & 0x08) !== 0;
+    if (hasDataDescriptor) {
+      if (
+        (localCompSize !== 0 && localCompSize !== compressedSize) ||
+        (localUncompSize !== 0 && localUncompSize !== entrySize)
+      ) {
+        throw new DataMigrationError('The uploaded workbook has inconsistent ZIP descriptor sizes');
+      }
+    } else if (localCompSize !== compressedSize || localUncompSize !== entrySize) {
+      throw new DataMigrationError('The uploaded workbook has mismatched ZIP header sizes');
+    }
+
+    const localName = buffer
+      .subarray(localHeaderOffset + 30, localHeaderOffset + 30 + localNameLen)
+      .toString('utf8');
+    if (localName !== fileName) {
+      throw new DataMigrationError('The uploaded workbook has mismatched ZIP entry names');
+    }
+
+    // Bound actual decompressed size to neutralize streaming DEFLATE bombs
+    if (compressionMethod === 8 && compressedSize > 0) {
+      try {
+        const remainingBudget = Math.max(1, MAX_XLSX_UNCOMPRESSED_SIZE - actualUncompressedSize + 1);
+        const inflated = inflateRawSync(buffer.subarray(dataStart, dataEnd), {
+          maxOutputLength: Math.min(MAX_XLSX_UNCOMPRESSED_SIZE, remainingBudget),
+        });
+        actualUncompressedSize += inflated.length;
+      } catch {
+        throw new DataMigrationError('The uploaded workbook exceeds safe decompression limits or is corrupted');
+      }
+    } else {
+      actualUncompressedSize += compressedSize;
+    }
+
+    coveredLocalOffsets.add(localHeaderOffset);
     entries += 1;
-    uncompressedSize += entrySize;
-    if (entries > MAX_XLSX_ENTRIES || uncompressedSize > MAX_XLSX_UNCOMPRESSED_SIZE) {
+    declaredUncompressedSize += entrySize;
+    if (
+      entries > MAX_XLSX_ENTRIES ||
+      declaredUncompressedSize > MAX_XLSX_UNCOMPRESSED_SIZE ||
+      actualUncompressedSize > MAX_XLSX_UNCOMPRESSED_SIZE
+    ) {
       throw new DataMigrationError('The uploaded workbook is too large after decompression');
     }
     cursor = entryEnd;
   }
 
-  if (entries === 0 || cursor !== centralDirectoryEnd) {
-    throw new DataMigrationError('The uploaded workbook contains no ZIP entries');
+  if (entries === 0 || cursor !== centralDirectoryEnd || !coveredLocalOffsets.has(0)) {
+    throw new DataMigrationError('The uploaded workbook contains invalid or unreferenced ZIP entries');
   }
 }
 
@@ -363,6 +442,7 @@ function workbookRows(
 
   for (const { sheet: sheetName, data: matrix } of workbook) {
     if (sheetName === INSTRUCTIONS_SHEET) continue;
+    if (!Object.hasOwn(DATA_MIGRATION_SHEETS, sheetName)) continue;
     const definition = DATA_MIGRATION_SHEETS[sheetName as MigrationSheetName];
 
     if (matrix.length === 0) continue;
@@ -396,7 +476,9 @@ function workbookRows(
       const values = matrix[index] ?? [];
       const row: Record<string, unknown> = {};
       headerRow.forEach((header, columnIndex) => {
-        if (header) row[header] = values[columnIndex] ?? null;
+        if (header && header !== '__proto__' && header !== 'constructor' && header !== 'prototype') {
+          row[header] = values[columnIndex] ?? null;
+        }
       });
       if (!isEmptyRow(row)) {
         rows.push(row);
@@ -557,13 +639,21 @@ async function resolveProduct(
 ): Promise<string> {
   const value = stringValue(raw);
   if (!value) return relationError('productId', '', sheet, row);
-  const byMap = maps.productsById.get(value) ?? maps.productsBySku.get(value);
+  const byMap =
+    maps.productsById.get(value) ??
+    maps.productsBySku.get(value) ??
+    maps.productsBySku.get(value.toLowerCase());
   if (byMap) return byMap;
   const product = await tx.product.findFirst({
-    where: { storeId, OR: [{ id: value }, { sku: value }] },
-    select: { id: true },
+    where: {
+      storeId,
+      OR: [{ id: value }, { sku: { equals: value, mode: 'insensitive' } }],
+    },
+    select: { id: true, sku: true },
   });
   if (!product) return relationError('productId', value, sheet, row);
+  maps.productsById.set(product.id, product.id);
+  maps.productsBySku.set(product.sku.toLowerCase(), product.id);
   return product.id;
 }
 
@@ -871,7 +961,7 @@ async function importUsers(
       email,
       password: hashedPassword,
       role,
-      phone: boundedString(row, 'phone', 'Users', rowNumber, 20),
+      phone: boundedString(row, 'phone', 'Users', rowNumber, 40),
       isActive,
       ...(authChanged ? { lastLoginAt: null } : {}),
       ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
@@ -1003,8 +1093,8 @@ async function importProducts(
     const categoryId = await resolveCategory(tx, row.categoryId, maps, storeId, 'Products', rowNumber);
     const existing =
       (id ? await tx.product.findFirst({ where: { id, storeId }, select: { id: true, imageUrl: true } }) : null) ??
-      (await tx.product.findUnique({
-        where: { storeId_sku: { storeId, sku } },
+      (await tx.product.findFirst({
+        where: { storeId, sku: { equals: sku, mode: 'insensitive' } },
         select: { id: true, imageUrl: true },
       }));
     const rawImageUrl = assertSafeMediaUrl(
@@ -1058,7 +1148,7 @@ async function importProducts(
           data: { storeId, ...data, createdAt: parsedCreatedAt ?? new Date() },
         });
     track(maps.productsById, id, product.id);
-    maps.productsBySku.set(sku, product.id);
+    maps.productsBySku.set(sku.toLowerCase(), product.id);
   }
   return rows.length;
 }
@@ -1142,7 +1232,7 @@ async function importCustomers(
     const rowNumber = index + 2;
     const id = inputId(row);
     const name = boundedString(row, 'name', 'Customers', rowNumber, 200, true) as string;
-    const phone = boundedString(row, 'phone', 'Customers', rowNumber, 20);
+    const phone = boundedString(row, 'phone', 'Customers', rowNumber, 40);
     const existing =
       (id ? await tx.customer.findFirst({ where: { id, storeId }, select: { id: true } }) : null) ??
       (phone
@@ -1198,7 +1288,7 @@ async function importSuppliers(
     const data = {
       name,
       contactPerson: boundedString(row, 'contactPerson', 'Suppliers', rowNumber, 120),
-      phone: boundedString(row, 'phone', 'Suppliers', rowNumber, 30),
+      phone: boundedString(row, 'phone', 'Suppliers', rowNumber, 40),
       email: assertEmail(
         boundedString(row, 'email', 'Suppliers', rowNumber, 200),
         'email',
@@ -1331,6 +1421,10 @@ async function importPurchaseItems(
       rowNumber
     );
     const productId = await resolveProduct(tx, row.productId, maps, storeId, 'PurchaseItems', rowNumber);
+    const purchaseProduct = await tx.product.findFirst({
+      where: { id: productId, storeId },
+      select: { unit: true },
+    });
     const quantity = positiveNumberValue(
       row,
       'quantity',
@@ -1338,6 +1432,14 @@ async function importPurchaseItems(
       rowNumber,
       true
     ) as number;
+    if (purchaseProduct && !isFractionalUnit(purchaseProduct.unit) && !Number.isInteger(quantity)) {
+      migrationError(
+        'quantity',
+        `Fractional quantity (${quantity}) is not allowed for unit '${purchaseProduct.unit}'`,
+        'PurchaseItems',
+        rowNumber
+      );
+    }
     const unitCost = nonNegativeNumberValue(
       row,
       'unitCost',
@@ -1468,6 +1570,18 @@ async function importShifts(
       maps.shiftsById.set(shift.id, shift.id);
     }
   }
+  const openShiftGroups = await tx.shift.groupBy({
+    by: ['userId'],
+    where: { storeId, status: 'OPEN' },
+    _count: { _all: true },
+  });
+  if (openShiftGroups.some((g) => g._count._all > 1)) {
+    throw new DataMigrationError(
+      'Import aborted: a staff member cannot have more than one OPEN shift simultaneously',
+      [{ sheet: 'Shifts', row: 2, message: 'Multiple OPEN shifts detected for the same userId' }],
+      409
+    );
+  }
   return rows.length;
 }
 
@@ -1557,6 +1671,14 @@ async function importSales(
       notes: boundedString(row, 'notes', 'Sales', rowNumber, 500),
       ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
     };
+    if ((data.paymentMethod === 'CREDIT' || data.dueAmount > 0) && !data.customerId) {
+      migrationError(
+        'customerId',
+        'customerId is required for CREDIT sales or invoices with dueAmount > 0',
+        'Sales',
+        rowNumber
+      );
+    }
     assertMoneyBalance(
       data.subtotal,
       data.discountAmount,
@@ -1765,7 +1887,7 @@ async function importStockMovements(
       saleId,
       quantity,
       type,
-      reason: boundedString(row, 'reason', 'StockMovements', rowNumber, 500),
+      reason: boundedString(row, 'reason', 'StockMovements', rowNumber, 1000),
       previousStock: nonNegativeNumberValue(
         row,
         'previousStock',
@@ -1888,7 +2010,7 @@ async function importCashDrawerMovements(
       userId: await resolveUser(tx, row.userId, maps, storeId, 'CashDrawerMovements', rowNumber),
       type: enumValue(row, 'type', CASH_MOVEMENT_TYPES, 'CashDrawerMovements', rowNumber),
       amount: numberValue(row, 'amount', 'CashDrawerMovements', rowNumber, true) as number,
-      reason: boundedString(row, 'reason', 'CashDrawerMovements', rowNumber, 500),
+      reason: boundedString(row, 'reason', 'CashDrawerMovements', rowNumber, 1000),
       ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
     };
 
@@ -1988,7 +2110,7 @@ async function importSettings(
       businessName: boundedString(row, 'businessName', 'Settings', rowNumber, 200, true) as string,
       businessNameMm: boundedString(row, 'businessNameMm', 'Settings', rowNumber, 200),
       address: boundedString(row, 'address', 'Settings', rowNumber, 500),
-      phone: boundedString(row, 'phone', 'Settings', rowNumber, 20),
+      phone: boundedString(row, 'phone', 'Settings', rowNumber, 40),
       email: assertEmail(
         boundedString(row, 'email', 'Settings', rowNumber, 200),
         'email',
@@ -2019,6 +2141,67 @@ async function importSettings(
   return rows.length;
 }
 
+async function advanceInvoiceCounterMonotonic(
+  tx: ImportClient,
+  storeId: string,
+  date: string,
+  minCounter: number
+): Promise<void> {
+  if (minCounter <= 0) {
+    await tx.$executeRaw`
+      INSERT INTO "InvoiceCounter" ("storeId", "date", "counter")
+      VALUES (${storeId}, ${date}, 0)
+      ON CONFLICT ("storeId", "date") DO NOTHING
+    `;
+    return;
+  }
+  await tx.$executeRaw`
+    INSERT INTO "InvoiceCounter" ("storeId", "date", "counter")
+    VALUES (${storeId}, ${date}, ${minCounter})
+    ON CONFLICT ("storeId", "date") DO UPDATE
+    SET "counter" = GREATEST("InvoiceCounter"."counter", EXCLUDED."counter")
+  `;
+}
+
+async function syncSequenceCountersFromImportedDocs(
+  tx: ImportClient,
+  storeId: string,
+  rows: MigrationRows
+): Promise<void> {
+  const maxByDateKey = new Map<string, number>();
+  const recordSeq = (dateKey: string, seqStr: string) => {
+    const seq = Number.parseInt(seqStr, 10);
+    if (!Number.isFinite(seq) || seq <= 0 || seq > MAX_MIGRATION_INTEGER) return;
+    const prev = maxByDateKey.get(dateKey) ?? 0;
+    if (seq > prev) maxByDateKey.set(dateKey, seq);
+  };
+
+  for (const row of rows.Sales ?? []) {
+    const inv = stringValue(row.invoiceNumber);
+    const m = inv ? /^INV-(\d{8})-(\d+)$/i.exec(inv) : null;
+    if (m) recordSeq(m[1], m[2]);
+  }
+  for (const row of rows.PurchaseOrders ?? []) {
+    const po = stringValue(row.poNumber);
+    const m = po ? /^PO-(\d{8})-(\d+)$/i.exec(po) : null;
+    if (m) recordSeq(`PO-${m[1]}`, m[2]);
+  }
+  for (const row of rows.StocktakeSessions ?? []) {
+    const st = stringValue(row.sessionNumber);
+    const m = st ? /^ST-(\d{8})-(\d+)$/i.exec(st) : null;
+    if (m) recordSeq(`ST-${m[1]}`, m[2]);
+  }
+  for (const row of rows.Quotations ?? []) {
+    const qt = stringValue(row.quoteNumber);
+    const m = qt ? /^QT-(\d{8})-(\d+)$/i.exec(qt) : null;
+    if (m) recordSeq(`QT-${m[1]}`, m[2]);
+  }
+
+  for (const [dateKey, maxSeq] of maxByDateKey.entries()) {
+    await advanceInvoiceCounterMonotonic(tx, storeId, dateKey, maxSeq);
+  }
+}
+
 async function importInvoiceCounters(
   tx: ImportClient,
   rows: Record<string, unknown>[],
@@ -2043,11 +2226,8 @@ async function importInvoiceCounters(
       rowNumber,
       true
     ) as number;
-    await tx.invoiceCounter.upsert({
-      where: { storeId_date: { storeId, date } },
-      create: { storeId, date, counter },
-      update: { counter },
-    });
+    // CRITICAL (C-2): Never overwrite a higher live DB counter downward on re-import
+    await advanceInvoiceCounterMonotonic(tx, storeId, date, counter);
   }
   return rows.length;
 }
@@ -2096,6 +2276,31 @@ async function importPromotions(
       ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
       updatedAt: dateValue(row, 'updatedAt', 'Promotions', rowNumber) ?? new Date(),
     };
+    if (data.endDate.getTime() < data.startDate.getTime()) {
+      migrationError('endDate', 'endDate cannot be earlier than startDate', 'Promotions', rowNumber);
+    }
+    if (
+      (data.type === 'PERCENT_OFF' || data.type === 'MIN_SPEND_PERCENT') &&
+      data.discountValue > 100
+    ) {
+      migrationError(
+        'discountValue',
+        'percentage discountValue cannot exceed 100',
+        'Promotions',
+        rowNumber
+      );
+    }
+    if (
+      data.type === 'BUY_X_GET_Y' &&
+      ((data.buyQty ?? 0) < 1 || (data.getQty ?? 0) < 1)
+    ) {
+      migrationError(
+        'buyQty',
+        'BUY_X_GET_Y promotions require buyQty >= 1 and getQty >= 1',
+        'Promotions',
+        rowNumber
+      );
+    }
     const promo = existing
       ? await tx.promotion.update({ where: { id: existing.id }, data })
       : await tx.promotion.create({
@@ -2134,7 +2339,7 @@ async function importQuotations(
       quoteNumber,
       customerId,
       customerName: boundedString(row, 'customerName', 'Quotations', rowNumber, 200),
-      customerPhone: boundedString(row, 'customerPhone', 'Quotations', rowNumber, 30),
+      customerPhone: boundedString(row, 'customerPhone', 'Quotations', rowNumber, 40),
       userId,
       subtotal: nonNegativeNumberValue(row, 'subtotal', 'Quotations', rowNumber) ?? 0,
       discountAmount: nonNegativeNumberValue(row, 'discountAmount', 'Quotations', rowNumber) ?? 0,
@@ -2347,6 +2552,12 @@ export interface ImportDataMigrationOptions {
   };
   planFeatures?: {
     multiUnitPackaging?: boolean;
+    suppliersAndPurchases?: boolean;
+    stocktake?: boolean;
+    promotions?: boolean;
+    quotations?: boolean;
+    creditLedger?: boolean;
+    loyaltyPoints?: boolean;
   };
 }
 
@@ -2359,18 +2570,81 @@ export async function importDataMigration(
   const run = async (tx: Prisma.TransactionClient): Promise<Record<string, number>> => {
     const maps = createImportMaps();
     const summary: Record<string, number> = {};
+    const pf = options?.planFeatures;
 
-    if (
-      rows.ProductUnits &&
-      rows.ProductUnits.length > 0 &&
-      options?.planFeatures &&
-      options.planFeatures.multiUnitPackaging === false
-    ) {
-      throw new DataMigrationError(
-        'Import aborted: your current plan does not include Multi-Unit Packaging (ProductUnits sheet). Upgrade your plan or remove rows from ProductUnits.',
-        [],
-        403
-      );
+    if (pf) {
+      if (rows.ProductUnits?.length && pf.multiUnitPackaging === false) {
+        throw new DataMigrationError(
+          'Import aborted: your current plan does not include Multi-Unit Packaging (ProductUnits sheet). Upgrade your plan or remove rows from ProductUnits.',
+          [],
+          403
+        );
+      }
+      if (
+        (rows.Suppliers?.length ||
+          rows.PurchaseOrders?.length ||
+          rows.PurchaseItems?.length ||
+          rows.SupplierPayments?.length) &&
+        pf.suppliersAndPurchases === false
+      ) {
+        throw new DataMigrationError(
+          'Import aborted: your current plan does not include Suppliers & Purchases. Upgrade your plan or remove Supplier/Purchase sheets.',
+          [],
+          403
+        );
+      }
+      if (rows.Promotions?.length && pf.promotions === false) {
+        throw new DataMigrationError(
+          'Import aborted: your current plan does not include Promotions & Auto-Discounts.',
+          [],
+          403
+        );
+      }
+      if ((rows.Quotations?.length || rows.QuotationItems?.length) && pf.quotations === false) {
+        throw new DataMigrationError(
+          'Import aborted: your current plan does not include Proforma Quotations.',
+          [],
+          403
+        );
+      }
+      if (
+        (rows.StocktakeSessions?.length || rows.StocktakeItems?.length) &&
+        pf.stocktake === false
+      ) {
+        throw new DataMigrationError(
+          'Import aborted: your current plan does not include Physical Stocktake.',
+          [],
+          403
+        );
+      }
+      const hasCreditRows =
+        (rows.Customers ?? []).some(
+          (r) => (Number(r.creditBalance) || 0) > 0 || (Number(r.creditLimit) || 0) > 0
+        ) ||
+        (rows.Sales ?? []).some(
+          (r) =>
+            String(r.paymentMethod ?? '').trim().toUpperCase() === 'CREDIT' ||
+            (Number(r.dueAmount) || 0) > 0
+        );
+      if (hasCreditRows && pf.creditLedger === false) {
+        throw new DataMigrationError(
+          'Import aborted: your current plan does not include Customer Credit Ledger.',
+          [],
+          403
+        );
+      }
+      const hasLoyaltyRows =
+        (rows.Customers ?? []).some((r) => (Number(r.loyaltyPoints) || 0) > 0) ||
+        (rows.Sales ?? []).some(
+          (r) => (Number(r.pointsEarned) || 0) > 0 || (Number(r.pointsRedeemed) || 0) > 0
+        );
+      if (hasLoyaltyRows && pf.loyaltyPoints === false) {
+        throw new DataMigrationError(
+          'Import aborted: your current plan does not include Loyalty Points.',
+          [],
+          403
+        );
+      }
     }
 
     // Strict topological dependency order across all 24 sheets (strictly scoped to storeId)
@@ -2434,7 +2708,8 @@ export async function importDataMigration(
       const seenBarcodes = new Map<string, string>();
       for (const p of prodBarcodes) {
         if (!p.barcode) continue;
-        const owner = seenBarcodes.get(p.barcode);
+        const lowerBc = p.barcode.toLowerCase();
+        const owner = seenBarcodes.get(lowerBc);
         if (owner) {
           throw new DataMigrationError(
             `Duplicate barcode '${p.barcode}' found across ${owner} and Product SKU '${p.sku}'`,
@@ -2442,11 +2717,12 @@ export async function importDataMigration(
             409
           );
         }
-        seenBarcodes.set(p.barcode, `Product SKU '${p.sku}'`);
+        seenBarcodes.set(lowerBc, `Product SKU '${p.sku}'`);
       }
       for (const u of unitBarcodes) {
         if (!u.barcode) continue;
-        const owner = seenBarcodes.get(u.barcode);
+        const lowerBc = u.barcode.toLowerCase();
+        const owner = seenBarcodes.get(lowerBc);
         if (owner) {
           throw new DataMigrationError(
             `Duplicate barcode '${u.barcode}' found across ${owner} and ProductUnit '${u.unitName}'`,
@@ -2454,7 +2730,7 @@ export async function importDataMigration(
             409
           );
         }
-        seenBarcodes.set(u.barcode, `ProductUnit '${u.unitName}'`);
+        seenBarcodes.set(lowerBc, `ProductUnit '${u.unitName}'`);
       }
     }
     if (rows.Customers) summary.Customers = await importCustomers(tx, rows.Customers, maps, storeId);
@@ -2525,6 +2801,8 @@ export async function importDataMigration(
     if (rows.InvoiceCounters) {
       summary.InvoiceCounters = await importInvoiceCounters(tx, rows.InvoiceCounters, storeId);
     }
+    // Always sync InvoiceCounter sequences to at least the highest imported INV/PO/ST/QT numbers (C-2)
+    await syncSequenceCountersFromImportedDocs(tx, storeId, rows);
 
     return summary;
   };

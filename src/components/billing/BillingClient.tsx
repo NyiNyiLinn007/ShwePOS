@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/contexts/ToastContext';
@@ -108,7 +108,10 @@ export function BillingClient({ initialData, canEditBilling }: BillingClientProp
   const { addToast } = useToast();
 
   const [data, setData] = useState<BillingSummaryData>(initialData);
-  const paidPlans = data.plans.filter((p) => p.code !== 'FREE');
+  useEffect(() => {
+    setData(initialData);
+  }, [initialData]);
+  const paidPlans = data.plans.filter((p) => p.code !== 'FREE' && p.isActive);
 
   // Slip upload state
   const [targetPlanCode, setTargetPlanCode] = useState(paidPlans[0]?.code ?? 'PRO');
@@ -165,13 +168,18 @@ export function BillingClient({ initialData, canEditBilling }: BillingClientProp
       return;
     }
 
+    if (!selectedPlanObj) {
+      addToast(t('No paid plan is currently available', 'ရွေးချယ်နိုင်သော Paid Plan မရှိသေးပါ'), 'error');
+      return;
+    }
+
     setSubmittingSlip(true);
     try {
       const res = await fetch('/api/billing/requests', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          targetPlanCode,
+          targetPlanCode: selectedPlanObj.code,
           billingCycle,
           paymentProvider,
           transactionRef: transactionRef.trim(),
@@ -322,7 +330,7 @@ export function BillingClient({ initialData, canEditBilling }: BillingClientProp
                 </div>
                 <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>
                   {formatDate(expiryDate)}
-                  {daysRemaining !== null && (
+                  {daysRemaining !== null && data.store.subscriptionStatus !== 'EXPIRED' && (
                     <span style={{ color: 'var(--primary)', marginLeft: 6 }}>
                       ({daysRemaining}d)
                     </span>
@@ -409,8 +417,9 @@ export function BillingClient({ initialData, canEditBilling }: BillingClientProp
                   <label className="input-label">{t('Select Plan', 'Plan ရွေးပါ')}</label>
                   <select
                     className="input"
-                    value={targetPlanCode}
+                    value={selectedPlanObj?.code ?? ''}
                     onChange={(e) => setTargetPlanCode(e.target.value)}
+                    disabled={paidPlans.length === 0}
                   >
                     {paidPlans.map((p) => (
                       <option key={p.code} value={p.code}>

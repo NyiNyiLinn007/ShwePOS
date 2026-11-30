@@ -262,6 +262,25 @@ export function SalesClient({
           </div>
         </div>
 
+        {sales.length >= 500 && (
+          <div
+            style={{
+              marginBottom: 'var(--space-md)',
+              padding: '8px 12px',
+              borderRadius: 'var(--radius-md)',
+              background: 'var(--bg-secondary)',
+              border: '1px solid var(--border-color)',
+              fontSize: 'var(--text-xs)',
+              color: 'var(--text-muted)',
+            }}
+          >
+            {t(
+              'Showing the latest 500 sales. Use the date range filter above to inspect older records.',
+              'နောက်ဆုံး အရောင်းဘောင်ချာ ၅၀၀ ကိုသာ ပြသထားပါသည်။ အဟောင်းများ ကြည့်ရှုရန် ရက်စွဲစစ်ထုတ်မှု သုံးပါ။'
+            )}
+          </div>
+        )}
+
         <div
           className="flex gap-md"
           style={{ marginBottom: 'var(--space-lg)', flexWrap: 'wrap', alignItems: 'flex-end' }}

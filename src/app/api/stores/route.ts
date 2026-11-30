@@ -3,14 +3,21 @@ import prisma from '@/lib/prisma';
 import { ApiError, handleApiError, requireAuth, validateCsrf } from '@/lib/apiAuth';
 import { createStoreSchema } from '@/lib/validations';
 import { ACTIVE_STORE_COOKIE, createStoreWithOwner } from '@/lib/tenantContext';
+import { hasModulePermission } from '@/lib/permissions';
 import { getStoreUsageSummary, resolveUserStoreBranchEntitlement } from '@/lib/plans';
 import { logAudit } from '@/services/auditService';
 
 export async function GET(request: NextRequest) {
   try {
     const user = await requireAuth({ allowEmptyStore: true });
+    const canViewUsage =
+      user.isPlatformAdmin ||
+      user.store.isOwner ||
+      hasModulePermission(user.store.permissions, 'settings', 'view', user.store.isOwner);
     const includeUsage =
-      request.nextUrl.searchParams.get('includeUsage') === 'true' && Boolean(user.storeId);
+      request.nextUrl.searchParams.get('includeUsage') === 'true' &&
+      Boolean(user.storeId) &&
+      canViewUsage;
     let ownerUserId: string | undefined = user.store.isOwner ? user.id : undefined;
     if (includeUsage && !ownerUserId) {
       const storeOwner = await prisma.storeMember.findFirst({
