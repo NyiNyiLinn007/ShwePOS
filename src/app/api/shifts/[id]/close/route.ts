@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { ApiError, handleApiError, requirePermission, validateCsrf } from '@/lib/apiAuth';
+import { canOverrideOtherShifts } from '@/lib/permissions';
 import { closeShiftSchema } from '@/lib/validations';
 import { roundMoney, toNumber } from '@/lib/number';
 import { summarizeShiftCash } from '@/lib/shiftUtils';
@@ -28,7 +29,12 @@ export async function POST(
     });
     if (!shift) throw new ApiError('Shift not found', 404);
     if (shift.status !== 'OPEN') throw new ApiError('This shift is already closed', 409);
-    if (shift.userId !== user.id && user.role === 'CASHIER') {
+    const canOverride = canOverrideOtherShifts(
+      user.store.permissions,
+      user.store.isOwner,
+      user.store.roleSystemKey
+    );
+    if (shift.userId !== user.id && !canOverride) {
       throw new ApiError('You can only close your own shift', 403);
     }
 

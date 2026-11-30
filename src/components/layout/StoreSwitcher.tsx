@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/contexts/ToastContext';
 import type { ActiveStoreContext, StoreSummary } from '@/lib/tenantContext';
@@ -17,6 +17,25 @@ export function StoreSwitcher({ activeStore, stores, collapsed }: StoreSwitcherP
   const { addToast } = useToast();
 
   const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function handleOutside(e: MouseEvent) {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    }
+    function handleKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') setOpen(false);
+    }
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [open]);
   const [switchingId, setSwitchingId] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [branchName, setBranchName] = useState('');
@@ -81,72 +100,79 @@ export function StoreSwitcher({ activeStore, stores, collapsed }: StoreSwitcherP
     }
   }
 
-  if (collapsed) {
-    return (
-      <div style={{ padding: '0 10px 8px', display: 'flex', justifyContent: 'center' }}>
-        <button
-          type="button"
-          className="btn btn-ghost btn-icon"
-          onClick={() => setOpen((v) => !v)}
-          title={`${activeStore.name} (${activeStore.effectivePlanCode})`}
-        >
-          <Building2 size={16} strokeWidth={1.75} />
-        </button>
-      </div>
-    );
-  }
-
   return (
     <>
-      <div style={{ padding: '0 10px 10px', position: 'relative' }}>
-        <button
-          type="button"
-          onClick={() => setOpen((v) => !v)}
-          style={{
-            width: '100%',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: '8px 10px',
-            background: 'var(--bg-secondary)',
-            border: '1px solid var(--border-default)',
-            borderRadius: 'var(--radius-md)',
-            cursor: 'pointer',
-            textAlign: 'left',
-            color: 'var(--text-primary)',
-          }}
-        >
-          <Building2 size={15} strokeWidth={1.75} style={{ color: 'var(--primary)', flexShrink: 0 }} />
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div
-              style={{
-                fontSize: 'var(--text-xs)',
-                fontWeight: 700,
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-              }}
-            >
-              {activeStore.name}
+      <div
+        ref={containerRef}
+        style={{
+          padding: collapsed ? '0 10px 8px' : '0 10px 10px',
+          position: 'relative',
+          display: collapsed ? 'flex' : 'block',
+          justifyContent: collapsed ? 'center' : undefined,
+        }}
+      >
+        {collapsed ? (
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon"
+            onClick={() => setOpen((v) => !v)}
+            title={`${activeStore.name} (${activeStore.effectivePlanCode})`}
+            aria-label={t('Switch Store', 'ဆိုင်ပြောင်းရန်')}
+            aria-expanded={open}
+          >
+            <Building2 size={16} strokeWidth={1.75} style={{ color: 'var(--primary)' }} />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-expanded={open}
+            style={{
+              width: '100%',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '8px 10px',
+              background: 'var(--bg-secondary)',
+              border: '1px solid var(--border-default)',
+              borderRadius: 'var(--radius-md)',
+              cursor: 'pointer',
+              textAlign: 'left',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <Building2 size={15} strokeWidth={1.75} style={{ color: 'var(--primary)', flexShrink: 0 }} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div
+                style={{
+                  fontSize: 'var(--text-xs)',
+                  fontWeight: 700,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                }}
+              >
+                {activeStore.name}
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)', display: 'flex', gap: 6, alignItems: 'center' }}>
+                <span>{activeStore.roleName}</span>
+                <span>•</span>
+                <span style={{ color: 'var(--primary)', fontWeight: 600 }}>
+                  {activeStore.effectivePlanCode}
+                </span>
+              </div>
             </div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)', display: 'flex', gap: 6, alignItems: 'center' }}>
-              <span>{activeStore.roleName}</span>
-              <span>•</span>
-              <span style={{ color: 'var(--primary)', fontWeight: 600 }}>
-                {activeStore.effectivePlanCode}
-              </span>
-            </div>
-          </div>
-          <ChevronDown size={14} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
-        </button>
+            <ChevronDown size={14} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+          </button>
+        )}
 
         {open && (
           <div
             style={{
               position: 'absolute',
-              top: 'calc(100% - 4px)',
-              left: 10,
-              right: 10,
+              ...(collapsed
+                ? { top: 0, left: 'calc(100% + 6px)', width: 224 }
+                : { top: 'calc(100% - 4px)', left: 10, right: 10 }),
               background: 'var(--bg-primary)',
               border: '1px solid var(--border-default)',
               borderRadius: 'var(--radius-md)',

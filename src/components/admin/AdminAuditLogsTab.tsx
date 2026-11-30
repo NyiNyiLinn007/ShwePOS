@@ -27,6 +27,8 @@ const ACTION_OPTIONS = [
   'SLIP_APPROVED',
   'SLIP_REJECTED',
   'VOUCHER_CREATED',
+  'VOUCHER_ACTIVATED',
+  'VOUCHER_DEACTIVATED',
 ];
 
 export function AdminAuditLogsTab() {

@@ -10,11 +10,15 @@ import { PlanUpgradeGate } from '@/components/plan/PlanUpgradeGate';
 
 interface DataMigrationSectionProps {
   canUseDataMigration?: boolean;
+  canExportData?: boolean;
+  canEditSettings?: boolean;
   currentPlanCode?: string;
 }
 
 export function DataMigrationSection({
   canUseDataMigration = true,
+  canExportData = true,
+  canEditSettings = true,
   currentPlanCode = 'PRO',
 }: DataMigrationSectionProps) {
   const router = useRouter();
@@ -135,45 +139,53 @@ export function DataMigrationSection({
           alignItems: 'center',
         }}
       >
-        <button
-          className="btn btn-secondary"
-          onClick={() => downloadMigrationWorkbook('template')}
-          style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-        >
-          <FileSpreadsheet size={15} strokeWidth={1.75} />
-          {t('downloadExcelTemplate')}
-        </button>
-        <button
-          className="btn btn-secondary"
-          onClick={() => downloadMigrationWorkbook('export')}
-          style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-        >
-          <Download size={15} strokeWidth={1.75} />
-          {t('exportAllData')}
-        </button>
-        <input
-          ref={migrationFileInput}
-          type="file"
-          accept=".xlsx"
-          style={{ display: 'none' }}
-          onChange={(event) => setMigrationFile(event.target.files?.[0] || null)}
-        />
-        <button
-          className="btn btn-secondary"
-          onClick={() => migrationFileInput.current?.click()}
-          disabled={importingData}
-          style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-        >
-          <Upload size={15} strokeWidth={1.75} />
-          {t('chooseExcelFile')}
-        </button>
-        <button
-          className="btn btn-primary"
-          onClick={importMigrationWorkbook}
-          disabled={!migrationFile || importingData}
-        >
-          {importingData ? t('importing') : t('importData')}
-        </button>
+        {canExportData && (
+          <>
+            <button
+              className="btn btn-secondary"
+              onClick={() => downloadMigrationWorkbook('template')}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <FileSpreadsheet size={15} strokeWidth={1.75} />
+              {t('downloadExcelTemplate')}
+            </button>
+            <button
+              className="btn btn-secondary"
+              onClick={() => downloadMigrationWorkbook('export')}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <Download size={15} strokeWidth={1.75} />
+              {t('exportAllData')}
+            </button>
+          </>
+        )}
+        {canEditSettings && canExportData && (
+          <>
+            <input
+              ref={migrationFileInput}
+              type="file"
+              accept=".xlsx"
+              style={{ display: 'none' }}
+              onChange={(event) => setMigrationFile(event.target.files?.[0] || null)}
+            />
+            <button
+              className="btn btn-secondary"
+              onClick={() => migrationFileInput.current?.click()}
+              disabled={importingData}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <Upload size={15} strokeWidth={1.75} />
+              {t('chooseExcelFile')}
+            </button>
+            <button
+              className="btn btn-primary"
+              onClick={importMigrationWorkbook}
+              disabled={!migrationFile || importingData}
+            >
+              {importingData ? t('importing') : t('importData')}
+            </button>
+          </>
+        )}
       </div>
 
       {migrationFile && (

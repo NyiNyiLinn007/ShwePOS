@@ -1,8 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { ApiError, requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import {
+  canManageCustomerCredit,
+  canViewAllStoreSales,
+  hasCapability,
+} from '@/lib/permissions';
 import { updateCustomerSchema } from '@/lib/validations';
-import { serializePrismaData } from '@/lib/number';
+import { serializePrismaData, toNumber } from '@/lib/number';
 
 export async function GET(
   _request: NextRequest,
@@ -10,6 +15,16 @@ export async function GET(
 ) {
   try {
     const user = await requirePermission('customers', 'view');
+    const canViewAllSales = canViewAllStoreSales(
+      user.store.permissions,
+      user.store.isOwner,
+      user.store.roleSystemKey
+    );
+    const canViewCost = hasCapability(
+      user.store.permissions,
+      'viewCostAndProfit',
+      user.store.isOwner
+    );
 
     const { id } = await params;
 
@@ -17,10 +32,23 @@ export async function GET(
       where: { id, storeId: user.storeId },
       include: {
         sales: {
-          where: { storeId: user.storeId },
+          where: canViewAllSales
+            ? { storeId: user.storeId }
+            : { storeId: user.storeId, userId: user.id },
           include: {
             items: {
-              include: {
+              select: {
+                id: true,
+                saleId: true,
+                productId: true,
+                quantity: true,
+                refundedQuantity: true,
+                unitName: true,
+                unitFactor: true,
+                unitPrice: true,
+                ...(canViewCost ? { costPrice: true } : {}),
+                discount: true,
+                total: true,
                 product: {
                   select: { name: true, nameMm: true, sku: true },
                 },
@@ -45,7 +73,17 @@ export async function GET(
       );
     }
 
-    return NextResponse.json(serializePrismaData(customer), { headers: { 'Cache-Control': 'no-store' } });
+    const serialized = serializePrismaData(customer);
+    if (user.store.roleSystemKey === 'CASHIER' && !canViewAllSales) {
+      const redacted = {
+        ...serialized,
+        email: null,
+        address: null,
+      };
+      return NextResponse.json(redacted, { headers: { 'Cache-Control': 'no-store' } });
+    }
+
+    return NextResponse.json(serialized, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     return handleApiError(error, 'Failed to fetch customer');
   }
@@ -88,6 +126,31 @@ export async function PUT(
       }
     }
 
+    const canEditCreditLimit = canManageCustomerCredit(
+      user.store.permissions,
+      user.store.isOwner,
+      user.store.roleSystemKey
+    );
+    const nextCreditLimit =
+      parsed.creditLimit !== undefined
+        ? parsed.creditLimit !== null && parsed.creditLimit > 0
+          ? parsed.creditLimit
+          : null
+        : undefined;
+    const existingCreditLimit =
+      existing.creditLimit !== null ? toNumber(existing.creditLimit) : null;
+    if (
+      nextCreditLimit !== undefined &&
+      nextCreditLimit !== existingCreditLimit &&
+      !canEditCreditLimit
+    ) {
+      throw new ApiError(
+        'Your role does not permit modifying customer credit limits',
+        403,
+        'ROLE_PERMISSION_DENIED'
+      );
+    }
+
     const customer = await prisma.customer.update({
       where: { id: existing.id },
       data: {
@@ -95,9 +158,8 @@ export async function PUT(
         ...(phone !== undefined && { phone }),
         ...(email !== undefined && { email }),
         ...(address !== undefined && { address }),
-        ...(parsed.creditLimit !== undefined && {
-          creditLimit:
-            parsed.creditLimit !== null && parsed.creditLimit > 0 ? parsed.creditLimit : null,
+        ...(canEditCreditLimit && nextCreditLimit !== undefined && {
+          creditLimit: nextCreditLimit,
         }),
       },
     });

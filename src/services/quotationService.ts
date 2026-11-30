@@ -1,5 +1,6 @@
 import prisma from '@/lib/prisma';
 import { ApiError, type AuthUser } from '@/lib/apiAuth';
+import { canManageAllQuotations } from '@/lib/permissions';
 import { serializePrismaData } from '@/lib/number';
 import { calculateLineAmounts, calculateOrderTotals } from '@/lib/saleCalculator';
 import {
@@ -187,7 +188,12 @@ export async function updateQuotation(
     where: { id, storeId: user.storeId },
   });
   if (!existing) throw new ApiError('Quotation not found', 404);
-  if (user.role === 'CASHIER' && existing.userId !== user.id) {
+  const canManageAll = canManageAllQuotations(
+    user.store.permissions,
+    user.store.isOwner,
+    user.store.roleSystemKey
+  );
+  if (!canManageAll && existing.userId !== user.id) {
     throw new ApiError('You can only modify your own quotations', 403);
   }
   if (existing.status === 'CONVERTED') {
@@ -212,7 +218,12 @@ export async function deleteQuotation(id: string, user: AuthUser) {
     where: { id, storeId: user.storeId },
   });
   if (!existing) throw new ApiError('Quotation not found', 404);
-  if (user.role === 'CASHIER' && existing.userId !== user.id) {
+  const canManageAll = canManageAllQuotations(
+    user.store.permissions,
+    user.store.isOwner,
+    user.store.roleSystemKey
+  );
+  if (!canManageAll && existing.userId !== user.id) {
     throw new ApiError('You can only cancel your own quotations', 403);
   }
   if (existing.status === 'CONVERTED') {

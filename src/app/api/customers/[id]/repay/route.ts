@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { ApiError, handleApiError, requirePermission, validateCsrf } from '@/lib/apiAuth';
+import { canManageCustomerCredit } from '@/lib/permissions';
 import { repayCustomerDebtSchema } from '@/lib/validations';
 import { roundMoney, serializePrismaData, toNumber } from '@/lib/number';
 import { logAudit } from '@/services/auditService';
@@ -94,6 +95,17 @@ export async function POST(
               },
             });
           }
+        }
+        const canAcceptOffShiftCash = canManageCustomerCredit(
+          user.store.permissions,
+          user.store.isOwner,
+          user.store.roleSystemKey
+        );
+        if (!activeShiftId && !canAcceptOffShiftCash) {
+          throw new ApiError(
+            'Open a cashier shift before accepting cash debt repayments',
+            409
+          );
         }
       }
 

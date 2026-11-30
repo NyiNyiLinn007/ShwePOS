@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import prisma from '@/lib/prisma';
 import { ApiError, handleApiError, requireAuth, validateCsrf } from '@/lib/apiAuth';
 import { createStoreSchema } from '@/lib/validations';
 import { ACTIVE_STORE_COOKIE, createStoreWithOwner } from '@/lib/tenantContext';
@@ -9,10 +10,18 @@ export async function GET(request: NextRequest) {
   try {
     const user = await requireAuth();
     const includeUsage = request.nextUrl.searchParams.get('includeUsage') === 'true';
+    let ownerUserId: string | undefined = user.store.isOwner ? user.id : undefined;
+    if (includeUsage && !ownerUserId) {
+      const storeOwner = await prisma.storeMember.findFirst({
+        where: { storeId: user.storeId, isOwner: true, isActive: true },
+        select: { userId: true },
+      });
+      ownerUserId = storeOwner?.userId;
+    }
     const usage = includeUsage
       ? await getStoreUsageSummary({
           storeId: user.storeId,
-          ownerUserId: user.store.isOwner ? user.id : undefined,
+          ownerUserId,
           planQuotas: user.store.planQuotas,
         })
       : undefined;
@@ -35,6 +44,12 @@ export async function POST(request: NextRequest) {
   try {
     await validateCsrf(request);
     const user = await requireAuth();
+
+    // Only store owners (or Platform Admins) can create new store branches (M-8)
+    if (!user.store.isOwner && !user.isPlatformAdmin) {
+      throw new ApiError('Only store owners can create additional store branches', 403);
+    }
+
     const parsed = createStoreSchema.safeParse(await request.json());
     if (!parsed.success) {
       return NextResponse.json(
@@ -43,40 +58,56 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Check maxStores quota using effective (non-expired) plans across all stores owned by this user
-    const { ownedCount, hasUnlimited, maxAllowed, activeBusinessStore } =
-      await resolveUserStoreBranchEntitlement(user.id);
+    // Lock the User row inside a single transaction to serialize concurrent branch creations (H-14)
+    const { store } = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT 1 FROM "User" WHERE "id" = ${user.id} FOR UPDATE`;
 
-    if (!user.isPlatformAdmin && !hasUnlimited && ownedCount >= maxAllowed) {
-      throw new ApiError(
-        `Your current plan allows up to ${maxAllowed} store(s). Upgrade to Business plan to create additional branches.`,
-        403,
-        'PLAN_LIMIT_REACHED',
-        { quota: 'maxStores', current: ownedCount, limit: maxAllowed }
+      const { ownedCount, hasUnlimited, maxAllowed, qualifyingStore } =
+        await resolveUserStoreBranchEntitlement(user.id, tx);
+
+      if (!user.isPlatformAdmin && !hasUnlimited && ownedCount >= maxAllowed) {
+        throw new ApiError(
+          `Your current plan allows up to ${maxAllowed} store(s). Upgrade to a multi-branch plan to create additional branches.`,
+          403,
+          'PLAN_LIMIT_REACHED',
+          { quota: 'maxStores', current: ownedCount, limit: maxAllowed }
+        );
+      }
+
+      const created = await createStoreWithOwner({
+        ownerUserId: user.id,
+        name: parsed.data.name,
+        businessType: parsed.data.businessType,
+        phone: parsed.data.phone ?? null,
+        address: parsed.data.address ?? null,
+        planCode: qualifyingStore ? qualifyingStore.planCode : 'FREE',
+        subscriptionStatus: qualifyingStore?.subscriptionStatus ?? 'ACTIVE',
+        currentPeriodStart: qualifyingStore?.currentPeriodStart ?? null,
+        currentPeriodEnd: qualifyingStore?.currentPeriodEnd ?? null,
+        trialEndsAt: qualifyingStore?.trialEndsAt ?? null,
+        graceEndsAt: qualifyingStore?.graceEndsAt ?? null,
+        onboardingCompleted: true,
+        tx,
+      });
+
+      await logAudit(
+        {
+          storeId: created.store.id,
+          userId: user.id,
+          action: 'STORE_CREATED',
+          entityType: 'STORE',
+          entityId: created.store.id,
+          summary: `Created new store branch "${created.store.name}"`,
+          metadata: {
+            storeId: created.store.id,
+            slug: created.store.slug,
+            planCode: created.store.planCode,
+          },
+        },
+        tx
       );
-    }
 
-    const { store } = await createStoreWithOwner({
-      ownerUserId: user.id,
-      name: parsed.data.name,
-      businessType: parsed.data.businessType,
-      phone: parsed.data.phone ?? null,
-      address: parsed.data.address ?? null,
-      planCode: activeBusinessStore ? 'BUSINESS' : 'FREE',
-      subscriptionStatus: activeBusinessStore?.subscriptionStatus ?? 'ACTIVE',
-      currentPeriodEnd: activeBusinessStore?.currentPeriodEnd ?? null,
-      trialEndsAt: activeBusinessStore?.trialEndsAt ?? null,
-      onboardingCompleted: true,
-    });
-
-    await logAudit({
-      storeId: store.id,
-      userId: user.id,
-      action: 'STORE_CREATED',
-      entityType: 'STORE',
-      entityId: store.id,
-      summary: `Created new store branch "${store.name}"`,
-      metadata: { storeId: store.id, slug: store.slug, planCode: store.planCode },
+      return created;
     });
 
     const response = NextResponse.json(

@@ -1,5 +1,4 @@
 import { requirePagePermission } from '@/lib/pageAuth';
-import { hasModulePermission } from '@/lib/permissions';
 import { getStoreBillingSummary } from '@/services/billingService';
 import { BillingClient } from '@/components/billing/BillingClient';
 
@@ -11,12 +10,7 @@ export const metadata = {
 
 export default async function BillingPage() {
   const session = await requirePagePermission('settings', 'view');
-  const canEditBilling = hasModulePermission(
-    session.user.store.permissions,
-    'settings',
-    'edit',
-    session.user.store.isOwner
-  );
+  const canEditBilling = session.user.store.isOwner;
 
   const summary = await getStoreBillingSummary({
     id: session.user.id,

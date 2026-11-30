@@ -1,7 +1,7 @@
 import prisma from '@/lib/prisma';
 import POSClient from '@/components/pos/POSClient';
 import { requirePagePermission } from '@/lib/pageAuth';
-import { hasCapability } from '@/lib/permissions';
+import { hasCapability, hasModulePermission } from '@/lib/permissions';
 import { toNumber } from '@/lib/number';
 import { listActivePromotions } from '@/services/promotionService';
 
@@ -17,6 +17,17 @@ export default async function POSPage() {
   const canViewCost = hasCapability(
     session.user.store.permissions,
     'viewCostAndProfit',
+    session.user.store.isOwner
+  );
+  const canSell = hasModulePermission(
+    session.user.store.permissions,
+    'pos',
+    'edit',
+    session.user.store.isOwner
+  );
+  const canOverridePrice = hasCapability(
+    session.user.store.permissions,
+    'posPriceOverride',
     session.user.store.isOwner
   );
 
@@ -86,11 +97,19 @@ export default async function POSPage() {
 
   return (
     <POSClient
+      storeId={storeId}
       initialProducts={serializedProducts}
       initialCategories={serializedCategories}
       initialPromotions={activePromotions}
       taxRate={taxRate}
       canUseOfflineQueue={session.user.store.planFeatures.offlineQueue}
+      canUseCreditLedger={session.user.store.planFeatures.creditLedger}
+      canUseLoyaltyPoints={session.user.store.planFeatures.loyaltyPoints}
+      canUsePromotions={session.user.store.planFeatures.promotions}
+      canUseQuotations={session.user.store.planFeatures.quotations}
+      canUseCustomerDisplay={session.user.store.planFeatures.customerDisplay}
+      canSell={canSell}
+      canOverridePrice={canOverridePrice}
     />
   );
 }

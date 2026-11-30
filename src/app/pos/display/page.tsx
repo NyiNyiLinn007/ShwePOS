@@ -1,5 +1,5 @@
 import prisma from '@/lib/prisma';
-import { requirePageAuth } from '@/lib/pageAuth';
+import { requirePagePermission } from '@/lib/pageAuth';
 import { CustomerDisplayClient } from '@/components/pos/CustomerDisplayClient';
 import { PlanUpgradeGate } from '@/components/plan/PlanUpgradeGate';
 
@@ -10,7 +10,7 @@ export const metadata = {
 };
 
 export default async function CustomerDisplayPage() {
-  const session = await requirePageAuth();
+  const session = await requirePagePermission('pos', 'view');
   const storeId = session.user.storeId;
 
   if (!session.user.store.planFeatures.customerDisplay) {

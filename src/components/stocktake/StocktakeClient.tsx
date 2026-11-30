@@ -37,9 +37,18 @@ interface CategoryOption {
 interface StocktakeClientProps {
   initialSessions: StocktakeSessionDTO[];
   categories: CategoryOption[];
+  canEdit?: boolean;
+  canDelete?: boolean;
+  canViewCost?: boolean;
 }
 
-export function StocktakeClient({ initialSessions, categories }: StocktakeClientProps) {
+export function StocktakeClient({
+  initialSessions,
+  categories,
+  canEdit = true,
+  canDelete = true,
+  canViewCost = true,
+}: StocktakeClientProps) {
   const router = useRouter();
   const { language, t } = useI18n();
   const { addToast } = useToast();
@@ -175,14 +184,11 @@ export function StocktakeClient({ initialSessions, categories }: StocktakeClient
       return;
     }
 
-    let nextNum = incrementQty;
-    setDraftCounts((prev) => {
-      const parsedCurrent = parseDraftCount(prev[match!.id]);
-      const currentNum =
-        parsedCurrent.valid && parsedCurrent.value !== null ? parsedCurrent.value : 0;
-      nextNum = roundQuantity(currentNum + incrementQty);
-      return { ...prev, [match!.id]: String(nextNum) };
-    });
+    const parsedCurrent = parseDraftCount(draftCounts[match.id]);
+    const currentNum =
+      parsedCurrent.valid && parsedCurrent.value !== null ? parsedCurrent.value : 0;
+    const nextNum = roundQuantity(currentNum + incrementQty);
+    setDraftCounts((prev) => ({ ...prev, [match.id]: String(nextNum) }));
     addToast(
       matchedUnitLabel
         ? `${match.product?.name} [${matchedUnitLabel}]: ${formatQuantity(nextNum, match.product?.unit)} ${match.product?.unit || ''}`
@@ -395,7 +401,7 @@ export function StocktakeClient({ initialSessions, categories }: StocktakeClient
   }
 
   if (activeSession) {
-    const isEditable = activeSession.status === 'IN_PROGRESS';
+    const isEditable = canEdit && activeSession.status === 'IN_PROGRESS';
     return (
       <>
         <div className="page-header">
@@ -489,23 +495,25 @@ export function StocktakeClient({ initialSessions, categories }: StocktakeClient
                 {liveMetrics.varianceItems}
               </div>
             </div>
-            <div className="kpi-card">
-              <div className="kpi-label">{t('Net Variance Value', 'စုစုပေါင်းကွာဟတန်ဖိုး')}</div>
-              <div
-                className="kpi-value"
-                style={{
-                  color:
-                    liveMetrics.netVarianceVal < 0
-                      ? 'var(--danger)'
-                      : liveMetrics.netVarianceVal > 0
-                        ? 'var(--success)'
-                        : undefined,
-                }}
-              >
-                {liveMetrics.netVarianceVal > 0 ? '+' : ''}
-                {formatCurrency(liveMetrics.netVarianceVal)}
+            {canViewCost && (
+              <div className="kpi-card">
+                <div className="kpi-label">{t('Net Variance Value', 'စုစုပေါင်းကွာဟတန်ဖိုး')}</div>
+                <div
+                  className="kpi-value"
+                  style={{
+                    color:
+                      liveMetrics.netVarianceVal < 0
+                        ? 'var(--danger)'
+                        : liveMetrics.netVarianceVal > 0
+                          ? 'var(--success)'
+                          : undefined,
+                  }}
+                >
+                  {liveMetrics.netVarianceVal > 0 ? '+' : ''}
+                  {formatCurrency(liveMetrics.netVarianceVal)}
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           {/* Scan & Filter Bar */}
@@ -880,14 +888,16 @@ export function StocktakeClient({ initialSessions, categories }: StocktakeClient
           </p>
         </div>
         <div className="page-actions">
-          <button
-            className="btn btn-primary"
-            onClick={() => setShowCreateModal(true)}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-          >
-            <Plus size={16} strokeWidth={2} />
-            {t('New Stocktake', 'စစ်ဆေးမှုအသစ် စတင်ရန်')}
-          </button>
+          {canEdit && (
+            <button
+              className="btn btn-primary"
+              onClick={() => setShowCreateModal(true)}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <Plus size={16} strokeWidth={2} />
+              {t('New Stocktake', 'စစ်ဆေးမှုအသစ် စတင်ရန်')}
+            </button>
+          )}
         </div>
       </div>
 
@@ -906,14 +916,16 @@ export function StocktakeClient({ initialSessions, categories }: StocktakeClient
                 'ဘားကုဒ် Scan ဖတ်၍ ပစ္စည်းလက်ကျန်စစ်ဆေးရန် စစ်ဆေးမှုအသစ် စတင်ပါ။'
               )}
             </div>
-            <button
-              className="btn btn-primary"
-              onClick={() => setShowCreateModal(true)}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-            >
-              <Plus size={16} strokeWidth={2} />
-              {t('New Stocktake', 'စစ်ဆေးမှုအသစ် စတင်ရန်')}
-            </button>
+            {canEdit && (
+              <button
+                className="btn btn-primary"
+                onClick={() => setShowCreateModal(true)}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              >
+                <Plus size={16} strokeWidth={2} />
+                {t('New Stocktake', 'စစ်ဆေးမှုအသစ် စတင်ရန်')}
+              </button>
+            )}
           </div>
         ) : (
           <div className="table-container">
@@ -925,7 +937,9 @@ export function StocktakeClient({ initialSessions, categories }: StocktakeClient
                   <th>{t('Created By', 'စတင်သူ')}</th>
                   <th style={{ textAlign: 'right' }}>{t('Items', 'ပစ္စည်းအရေအတွက်')}</th>
                   <th style={{ textAlign: 'right' }}>{t('Variances', 'ကွာဟချက်')}</th>
-                  <th style={{ textAlign: 'right' }}>{t('Variance Value', 'ကွာဟတန်ဖိုး')}</th>
+                  {canViewCost && (
+                    <th style={{ textAlign: 'right' }}>{t('Variance Value', 'ကွာဟတန်ဖိုး')}</th>
+                  )}
                   <th>{t('Status', 'အခြေအနေ')}</th>
                   <th>{t('Date', 'ရက်စွဲ')}</th>
                   <th style={{ width: 110 }}>{t('Actions', 'လုပ်ဆောင်ချက်')}</th>
@@ -951,22 +965,24 @@ export function StocktakeClient({ initialSessions, categories }: StocktakeClient
                     <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
                       {s.varianceItems}
                     </td>
-                    <td
-                      style={{
-                        textAlign: 'right',
-                        fontFamily: 'var(--font-mono)',
-                        fontWeight: 600,
-                        color:
-                          s.totalVarianceValue < 0
-                            ? 'var(--danger)'
-                            : s.totalVarianceValue > 0
-                              ? 'var(--success)'
-                              : 'var(--text-muted)',
-                      }}
-                    >
-                      {s.totalVarianceValue > 0 ? '+' : ''}
-                      {formatCurrency(s.totalVarianceValue)}
-                    </td>
+                    {canViewCost && (
+                      <td
+                        style={{
+                          textAlign: 'right',
+                          fontFamily: 'var(--font-mono)',
+                          fontWeight: 600,
+                          color:
+                            s.totalVarianceValue < 0
+                              ? 'var(--danger)'
+                              : s.totalVarianceValue > 0
+                                ? 'var(--success)'
+                                : 'var(--text-muted)',
+                        }}
+                      >
+                        {s.totalVarianceValue > 0 ? '+' : ''}
+                        {formatCurrency(s.totalVarianceValue)}
+                      </td>
+                    )}
                     <td>
                       <span className={`badge ${getStatusBadge(s.status)}`}>
                         {getStatusLabel(s.status)}
@@ -983,7 +999,7 @@ export function StocktakeClient({ initialSessions, categories }: StocktakeClient
                         >
                           <Eye size={15} strokeWidth={1.75} />
                         </button>
-                        {s.status === 'IN_PROGRESS' && (
+                        {canDelete && s.status === 'IN_PROGRESS' && (
                           <button
                             className="btn btn-ghost btn-sm"
                             onClick={() => setCancelConfirmTarget(s)}

@@ -60,7 +60,7 @@ export function PlanUpgradeGate({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            color: 'var(--accent-primary)',
+            color: 'var(--primary)',
           }}
         >
           <Lock size={compact ? 20 : 26} strokeWidth={1.75} />

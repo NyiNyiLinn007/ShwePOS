@@ -104,11 +104,13 @@ const emptyAdjustment: AdjustmentForm = {
 interface InventoryClientProps {
   initialProducts: InventoryProduct[];
   initialMovements: StockMovementData[];
+  canEdit?: boolean;
 }
 
 export function InventoryClient({
   initialProducts,
   initialMovements,
+  canEdit = true,
 }: InventoryClientProps) {
   const router = useRouter();
   const { addToast } = useToast();
@@ -676,14 +678,16 @@ export function InventoryClient({
                               </span>
                             </td>
                             <td>
-                              <button
-                                className="btn btn-secondary btn-sm"
-                                onClick={() => openAdjustModal(product)}
-                                style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-                              >
-                                <SlidersHorizontal size={13} strokeWidth={1.75} />
-                                {t('Adjust', 'ချိန်ညှိရန်')}
-                              </button>
+                              {canEdit && (
+                                <button
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => openAdjustModal(product)}
+                                  style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                                >
+                                  <SlidersHorizontal size={13} strokeWidth={1.75} />
+                                  {t('Adjust', 'ချိန်ညှိရန်')}
+                                </button>
+                              )}
                             </td>
                           </tr>
                         );

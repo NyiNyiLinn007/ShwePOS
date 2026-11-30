@@ -1,5 +1,6 @@
 import prisma from '@/lib/prisma';
 import { requirePagePermission } from '@/lib/pageAuth';
+import { hasCapability, hasModulePermission } from '@/lib/permissions';
 import { toNumber } from '@/lib/number';
 import { listPurchaseOrders } from '@/services/purchaseService';
 import { PurchasesClient } from '@/components/purchases/PurchasesClient';
@@ -12,6 +13,23 @@ export const metadata = {
 export default async function PurchasesPage() {
   const session = await requirePagePermission('purchases', 'view');
   const storeId = session.user.storeId;
+  const canEdit = hasModulePermission(
+    session.user.store.permissions,
+    'purchases',
+    'edit',
+    session.user.store.isOwner
+  );
+  const canDelete = hasModulePermission(
+    session.user.store.permissions,
+    'purchases',
+    'delete',
+    session.user.store.isOwner
+  );
+  const canViewCost = hasCapability(
+    session.user.store.permissions,
+    'viewCostAndProfit',
+    session.user.store.isOwner
+  );
 
   if (!session.user.store.planFeatures.suppliersAndPurchases) {
     const existingCount = await prisma.purchaseOrder.count({ where: { storeId } });
@@ -50,15 +68,18 @@ export default async function PurchasesPage() {
 
   const serializedProducts = products.map((p) => ({
     ...p,
-    costPrice: toNumber(p.costPrice),
+    costPrice: canViewCost ? toNumber(p.costPrice) : 0,
     stockQuantity: toNumber(p.stockQuantity),
   }));
 
   return (
     <PurchasesClient
+      storeId={storeId}
       initialOrders={orders as Parameters<typeof PurchasesClient>[0]['initialOrders']}
       suppliers={suppliers}
       products={serializedProducts}
+      canEdit={canEdit}
+      canDelete={canDelete}
     />
   );
 }

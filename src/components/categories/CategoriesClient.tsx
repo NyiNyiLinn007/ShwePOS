@@ -55,11 +55,18 @@ function slugify(text: string): string {
 interface CategoriesClientProps {
   initialCategories: Category[];
   userRole?: string;
+  canEdit?: boolean;
+  canDelete?: boolean;
 }
 
-export function CategoriesClient({ initialCategories, userRole = 'ADMIN' }: CategoriesClientProps) {
+export function CategoriesClient({
+  initialCategories,
+  userRole = 'ADMIN',
+  canEdit = true,
+  canDelete,
+}: CategoriesClientProps) {
   const router = useRouter();
-  const isAdmin = userRole === 'ADMIN';
+  const allowDelete = canDelete ?? userRole === 'ADMIN';
   const { addToast } = useToast();
   const { language, t } = useI18n();
   const [categories, setCategories] = useState<Category[]>(initialCategories);
@@ -222,14 +229,16 @@ export function CategoriesClient({ initialCategories, userRole = 'ADMIN' }: Cate
           <p className="page-subtitle mm-text">{t('Category Management', 'အမျိုးအစားစီမံခန့်ခွဲမှု')}</p>
         </div>
         <div className="page-actions">
-          <button
-            className="btn btn-primary"
-            onClick={openAddModal}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-          >
-            <Plus size={16} strokeWidth={2} />
-            {t('Add Category', 'အမျိုးအစားထည့်ရန်')}
-          </button>
+          {canEdit && (
+            <button
+              className="btn btn-primary"
+              onClick={openAddModal}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <Plus size={16} strokeWidth={2} />
+              {t('Add Category', 'အမျိုးအစားထည့်ရန်')}
+            </button>
+          )}
         </div>
       </div>
 
@@ -258,7 +267,7 @@ export function CategoriesClient({ initialCategories, userRole = 'ADMIN' }: Cate
                 ? t('Try a different search term', 'အခြားရှာဖွေချက်ဖြင့် ရှာကြည့်ပါ')
                 : t('Create your first category to get started', 'စတင်ရန် ပထမအမျိုးအစားကိုဖန်တီးပါ')}
             </div>
-            {!search && (
+            {!search && canEdit && (
               <button
                 className="btn btn-primary"
                 onClick={openAddModal}
@@ -316,14 +325,16 @@ export function CategoriesClient({ initialCategories, userRole = 'ADMIN' }: Cate
                     <span>{category._count.products} {t('product', 'ခု')}{language !== 'mm' && category._count.products !== 1 ? 's' : ''}</span>
                   </div>
                   <div className="table-actions">
-                    <button
-                      className="btn btn-ghost btn-sm"
-                      onClick={() => openEditModal(category)}
-                      title={t('Edit', 'ပြင်ဆင်ရန်')}
-                    >
-                      <Pencil size={15} strokeWidth={1.75} />
-                    </button>
-                    {isAdmin && (
+                    {canEdit && (
+                      <button
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => openEditModal(category)}
+                        title={t('Edit', 'ပြင်ဆင်ရန်')}
+                      >
+                        <Pencil size={15} strokeWidth={1.75} />
+                      </button>
+                    )}
+                    {allowDelete && (
                       <button
                         className="btn btn-ghost btn-sm"
                         onClick={() => setDeleteTarget(category)}

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { createProductSchema } from '@/lib/validations';
 import { requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { hasCapability } from '@/lib/permissions';
 import { assertPlanFeature, assertStoreQuota } from '@/lib/plans';
 import { serializePrismaData } from '@/lib/number';
 import { isFractionalUnit, parseMyanmarDateBoundary } from '@/lib/utils';
@@ -53,7 +54,22 @@ export async function GET(request: NextRequest) {
       orderBy: { createdAt: 'desc' },
     });
 
-    return NextResponse.json(serializePrismaData(products));
+    const canViewCost = hasCapability(
+      user.store.permissions,
+      'viewCostAndProfit',
+      user.store.isOwner
+    );
+    const serialized = serializePrismaData(products);
+    if (!canViewCost) {
+      return NextResponse.json(
+        serialized.map((p) => {
+          const { costPrice: _omit, ...rest } = p;
+          return rest;
+        })
+      );
+    }
+
+    return NextResponse.json(serialized);
   } catch (error) {
     return handleApiError(error, 'Failed to fetch products');
   }
@@ -72,14 +88,6 @@ export async function POST(request: NextRequest) {
         { error: 'Validation failed', details: parsed.error.flatten().fieldErrors },
         { status: 400 }
       );
-    }
-
-    if (parsed.data.isActive !== false) {
-      await assertStoreQuota({
-        storeId: user.storeId,
-        planQuotas: user.store.planQuotas,
-        quota: 'products',
-      });
     }
 
     const existingSku = await prisma.product.findUnique({
@@ -196,6 +204,16 @@ export async function POST(request: NextRequest) {
       : null;
 
     const product = await prisma.$transaction(async (tx) => {
+      if (parsed.data.isActive !== false) {
+        await assertStoreQuota({
+          storeId: user.storeId,
+          planQuotas: user.store.planQuotas,
+          quota: 'products',
+          tx,
+          lockStore: true,
+        });
+      }
+
       const created = await tx.product.create({
         data: {
           storeId: user.storeId,

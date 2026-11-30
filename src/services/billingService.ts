@@ -6,11 +6,10 @@ import { toNumber } from '@/lib/number';
 import {
   computeNextSubscriptionPeriod,
   getAllPlanConfigs,
-  getPlanConfig,
   getPlatformConfig,
   getStoreUsageSummary,
 } from '@/lib/plans';
-import { getMyanmarDateCompact } from '@/lib/utils';
+import { getMyanmarDateCompact, parseMyanmarDateBoundary } from '@/lib/utils';
 import { logAudit } from '@/services/auditService';
 import { logPlatformAudit } from '@/services/platformAdminService';
 import type {
@@ -41,17 +40,94 @@ export function generateVoucherCodeString(prefix: string, planCode: string): str
   return `${cleanPrefix}-${planTag}-${seg(4)}-${seg(4)}`;
 }
 
-function generateSubscriptionInvoiceNumber(now = new Date()): string {
+export function generateSubscriptionInvoiceNumber(now = new Date()): string {
   const dateCompact = getMyanmarDateCompact(now);
-  const rand = crypto.randomBytes(3).toString('hex').toUpperCase().slice(0, 5);
+  const rand = crypto.randomBytes(4).toString('hex').toUpperCase();
   return `SUB-${dateCompact}-${rand}`;
 }
 
+function isUniqueConstraintError(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'code' in err &&
+    (err as { code?: string }).code === 'P2002'
+  );
+}
+
+export async function createSubscriptionInvoiceWithRetry(
+  tx: Prisma.TransactionClient,
+  data: Omit<Prisma.SubscriptionInvoiceUncheckedCreateInput, 'invoiceNumber'>,
+  now = new Date()
+) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      return await tx.subscriptionInvoice.create({
+        data: {
+          ...data,
+          invoiceNumber: generateSubscriptionInvoiceNumber(now),
+        },
+      });
+    } catch (err) {
+      if (isUniqueConstraintError(err) && attempt < 4) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new ApiError('Failed to allocate a unique subscription invoice number', 500);
+}
+
+function assertNotActivePlanDowngrade(params: {
+  currentPlanCode: string;
+  currentStatus: string;
+  currentPeriodEnd: Date | null;
+  currentSortOrder: number;
+  targetPlanCode: string;
+  targetSortOrder: number;
+  now: Date;
+}) {
+  const {
+    currentPlanCode,
+    currentStatus,
+    currentPeriodEnd,
+    currentSortOrder,
+    targetPlanCode,
+    targetSortOrder,
+    now,
+  } = params;
+
+  const hasRemainingPaidHigherTier =
+    currentPlanCode !== 'FREE' &&
+    currentPlanCode !== targetPlanCode &&
+    targetSortOrder < currentSortOrder &&
+    (currentStatus === 'ACTIVE' || currentStatus === 'PAST_DUE') &&
+    currentPeriodEnd !== null &&
+    currentPeriodEnd.getTime() > now.getTime();
+
+  if (hasRemainingPaidHigherTier) {
+    throw new ApiError(
+      `Cannot switch from active ${currentPlanCode} plan to lower tier ${targetPlanCode} while your current paid period is still active. Please wait until expiry or contact support.`,
+      409,
+      'PLAN_DOWNGRADE_BLOCKED'
+    );
+  }
+}
+
 export async function getStoreBillingSummary(user: AuthUser) {
+  const resolvedOwnerUserId = user.store.isOwner
+    ? user.id
+    : (
+        await prisma.storeMember.findFirst({
+          where: { storeId: user.storeId, isOwner: true, isActive: true },
+          select: { userId: true },
+        })
+      )?.userId;
+
   const [usage, publicPlans, platform, requests, invoices] = await Promise.all([
     getStoreUsageSummary({
       storeId: user.storeId,
-      ownerUserId: user.store.isOwner ? user.id : undefined,
+      ownerUserId: resolvedOwnerUserId,
       planQuotas: user.store.planQuotas,
     }),
     getAllPlanConfigs({ publicOnly: true }),
@@ -137,26 +213,60 @@ export async function submitSubscriptionPaymentRequest(
     throw new ApiError('No payment is required for the Free plan', 400);
   }
 
-  const targetPlan = await getPlanConfig(targetPlanCode);
+  // Always read authoritative pricing & status directly from DB on billing mutations (M-11)
+  const [targetPlan, currentStore] = await Promise.all([
+    prisma.planConfig.findUnique({
+      where: { code: targetPlanCode },
+      select: {
+        code: true,
+        isActive: true,
+        sortOrder: true,
+        monthlyPriceMmk: true,
+        yearlyPriceMmk: true,
+      },
+    }),
+    prisma.store.findUniqueOrThrow({
+      where: { id: user.storeId },
+      select: {
+        planCode: true,
+        subscriptionStatus: true,
+        currentPeriodEnd: true,
+        plan: { select: { sortOrder: true } },
+      },
+    }),
+  ]);
+
   if (!targetPlan || !targetPlan.isActive) {
     throw new ApiError(`Plan '${targetPlanCode}' is not available`, 400);
   }
 
+  assertNotActivePlanDowngrade({
+    currentPlanCode: currentStore.planCode,
+    currentStatus: currentStore.subscriptionStatus,
+    currentPeriodEnd: currentStore.currentPeriodEnd,
+    currentSortOrder: currentStore.plan.sortOrder,
+    targetPlanCode: targetPlan.code,
+    targetSortOrder: targetPlan.sortOrder,
+    now: new Date(),
+  });
+
   const expectedAmount =
-    input.billingCycle === 'YEARLY' ? targetPlan.yearlyPriceMmk : targetPlan.monthlyPriceMmk;
+    input.billingCycle === 'YEARLY'
+      ? toNumber(targetPlan.yearlyPriceMmk)
+      : toNumber(targetPlan.monthlyPriceMmk);
   if (expectedAmount <= 0) {
     throw new ApiError('Selected plan does not have a valid price configured', 400);
   }
 
   const normalizedRef = input.transactionRef.trim().toUpperCase();
 
-  // Anti-fraud check: unique (paymentProvider, transactionRef) across the entire platform
-  const duplicateRef = await prisma.subscriptionRequest.findUnique({
+  // Anti-fraud check: unique (paymentProvider, transactionRef) among PENDING/APPROVED requests
+  // so previously REJECTED typos can be corrected and resubmitted (H-11)
+  const duplicateRef = await prisma.subscriptionRequest.findFirst({
     where: {
-      paymentProvider_transactionRef: {
-        paymentProvider: input.paymentProvider,
-        transactionRef: normalizedRef,
-      },
+      paymentProvider: input.paymentProvider,
+      transactionRef: normalizedRef,
+      status: { in: ['PENDING', 'APPROVED'] },
     },
     select: { id: true },
   });
@@ -179,44 +289,56 @@ export async function submitSubscriptionPaymentRequest(
     );
   }
 
-  const created = await prisma.$transaction(async (tx) => {
-    const req = await tx.subscriptionRequest.create({
-      data: {
-        storeId: user.storeId,
-        submittedByUserId: user.id,
-        targetPlanCode,
-        billingCycle: input.billingCycle,
-        amountMmk: expectedAmount,
-        paymentProvider: input.paymentProvider,
-        transactionRef: normalizedRef,
-        payerPhone: input.payerPhone?.trim() || null,
-        slipImage: input.slipImage?.trim() || null,
-        notes: input.notes?.trim() || null,
-        status: 'PENDING',
-      },
-    });
-
-    await logAudit(
-      {
-        storeId: user.storeId,
-        userId: user.id,
-        action: 'SUBSCRIPTION_SLIP_SUBMITTED',
-        entityType: 'SUBSCRIPTION',
-        entityId: req.id,
-        summary: `Submitted ${input.paymentProvider} slip (${normalizedRef}) for ${targetPlanCode} (${input.billingCycle}) — ${expectedAmount} MMK`,
-        metadata: {
+  let created;
+  try {
+    created = await prisma.$transaction(async (tx) => {
+      const req = await tx.subscriptionRequest.create({
+        data: {
+          storeId: user.storeId,
+          submittedByUserId: user.id,
           targetPlanCode,
           billingCycle: input.billingCycle,
           amountMmk: expectedAmount,
           paymentProvider: input.paymentProvider,
           transactionRef: normalizedRef,
+          payerPhone: input.payerPhone?.trim() || null,
+          slipImage: input.slipImage?.trim() || null,
+          notes: input.notes?.trim() || null,
+          status: 'PENDING',
         },
-      },
-      tx
-    );
+      });
 
-    return req;
-  });
+      await logAudit(
+        {
+          storeId: user.storeId,
+          userId: user.id,
+          action: 'SUBSCRIPTION_SLIP_SUBMITTED',
+          entityType: 'SUBSCRIPTION',
+          entityId: req.id,
+          summary: `Submitted ${input.paymentProvider} slip (${normalizedRef}) for ${targetPlanCode} (${input.billingCycle}) — ${expectedAmount} MMK`,
+          metadata: {
+            targetPlanCode,
+            billingCycle: input.billingCycle,
+            amountMmk: expectedAmount,
+            paymentProvider: input.paymentProvider,
+            transactionRef: normalizedRef,
+          },
+        },
+        tx
+      );
+
+      return req;
+    });
+  } catch (err) {
+    if (isUniqueConstraintError(err)) {
+      throw new ApiError(
+        'This transaction reference has already been submitted. Please verify your payment reference.',
+        409,
+        'DUPLICATE_TRANSACTION_REF'
+      );
+    }
+    throw err;
+  }
 
   return {
     id: created.id,
@@ -270,7 +392,7 @@ export async function redeemVoucherForStore(codeInput: string, user: AuthUser) {
 
     const targetPlan = await tx.planConfig.findUnique({
       where: { code: voucher.planCode },
-      select: { code: true, nameEn: true, isActive: true },
+      select: { code: true, nameEn: true, isActive: true, sortOrder: true },
     });
     if (!targetPlan || !targetPlan.isActive) {
       throw new ApiError('The plan linked to this voucher is no longer active.', 400);
@@ -284,14 +406,27 @@ export async function redeemVoucherForStore(codeInput: string, user: AuthUser) {
         name: true,
         planCode: true,
         subscriptionStatus: true,
+        trialEndsAt: true,
         currentPeriodEnd: true,
+        plan: { select: { sortOrder: true } },
       },
+    });
+
+    assertNotActivePlanDowngrade({
+      currentPlanCode: store.planCode,
+      currentStatus: store.subscriptionStatus,
+      currentPeriodEnd: store.currentPeriodEnd,
+      currentSortOrder: store.plan.sortOrder,
+      targetPlanCode: targetPlan.code,
+      targetSortOrder: targetPlan.sortOrder,
+      now,
     });
 
     const { periodStart, periodEnd } = computeNextSubscriptionPeriod({
       currentPlanCode: store.planCode,
       currentStatus: store.subscriptionStatus,
       currentPeriodEnd: store.currentPeriodEnd,
+      trialEndsAt: store.trialEndsAt,
       targetPlanCode: voucher.planCode,
       durationDays: voucher.durationDays,
       now,
@@ -311,6 +446,7 @@ export async function redeemVoucherForStore(codeInput: string, user: AuthUser) {
       data: {
         planCode: voucher.planCode,
         subscriptionStatus: 'ACTIVE',
+        trialEndsAt: null,
         currentPeriodStart: periodStart,
         currentPeriodEnd: periodEnd,
         graceEndsAt: null,
@@ -319,9 +455,9 @@ export async function redeemVoucherForStore(codeInput: string, user: AuthUser) {
       },
     });
 
-    const invoice = await tx.subscriptionInvoice.create({
-      data: {
-        invoiceNumber: generateSubscriptionInvoiceNumber(now),
+    const invoice = await createSubscriptionInvoiceWithRetry(
+      tx,
+      {
         storeId: store.id,
         planCode: voucher.planCode,
         billingCycle: 'VOUCHER',
@@ -331,7 +467,8 @@ export async function redeemVoucherForStore(codeInput: string, user: AuthUser) {
         periodStart,
         periodEnd,
       },
-    });
+      now
+    );
 
     await logAudit(
       {
@@ -501,14 +638,51 @@ export async function reviewSubscriptionRequestAsAdmin(
       return { id: req.id, status: 'REJECTED', invoiceNumber: null };
     }
 
-    // APPROVE
+    // APPROVE — lock Store row first, then re-read authoritative Store & Plan state inside the lock (H-12)
     const durationDays = req.billingCycle === 'YEARLY' ? 365 : 30;
     await tx.$executeRaw`SELECT 1 FROM "Store" WHERE "id" = ${req.storeId} FOR UPDATE`;
 
+    const [lockedStore, targetPlan] = await Promise.all([
+      tx.store.findUniqueOrThrow({
+        where: { id: req.storeId },
+        select: {
+          id: true,
+          name: true,
+          planCode: true,
+          subscriptionStatus: true,
+          trialEndsAt: true,
+          currentPeriodEnd: true,
+          plan: { select: { sortOrder: true } },
+        },
+      }),
+      tx.planConfig.findUnique({
+        where: { code: req.targetPlanCode },
+        select: { code: true, isActive: true, sortOrder: true },
+      }),
+    ]);
+
+    if (!targetPlan || !targetPlan.isActive) {
+      throw new ApiError(
+        `Target plan '${req.targetPlanCode}' is no longer active. Reject this slip or reactivate the plan first.`,
+        400
+      );
+    }
+
+    assertNotActivePlanDowngrade({
+      currentPlanCode: lockedStore.planCode,
+      currentStatus: lockedStore.subscriptionStatus,
+      currentPeriodEnd: lockedStore.currentPeriodEnd,
+      currentSortOrder: lockedStore.plan.sortOrder,
+      targetPlanCode: targetPlan.code,
+      targetSortOrder: targetPlan.sortOrder,
+      now,
+    });
+
     const { periodStart, periodEnd } = computeNextSubscriptionPeriod({
-      currentPlanCode: req.store.planCode,
-      currentStatus: req.store.subscriptionStatus,
-      currentPeriodEnd: req.store.currentPeriodEnd,
+      currentPlanCode: lockedStore.planCode,
+      currentStatus: lockedStore.subscriptionStatus,
+      currentPeriodEnd: lockedStore.currentPeriodEnd,
+      trialEndsAt: lockedStore.trialEndsAt,
       targetPlanCode: req.targetPlanCode,
       durationDays,
       now,
@@ -529,6 +703,7 @@ export async function reviewSubscriptionRequestAsAdmin(
       data: {
         planCode: req.targetPlanCode,
         subscriptionStatus: 'ACTIVE',
+        trialEndsAt: null,
         currentPeriodStart: periodStart,
         currentPeriodEnd: periodEnd,
         graceEndsAt: null,
@@ -537,9 +712,9 @@ export async function reviewSubscriptionRequestAsAdmin(
       },
     });
 
-    const invoice = await tx.subscriptionInvoice.create({
-      data: {
-        invoiceNumber: generateSubscriptionInvoiceNumber(now),
+    const invoice = await createSubscriptionInvoiceWithRetry(
+      tx,
+      {
         storeId: req.storeId,
         planCode: req.targetPlanCode,
         billingCycle: req.billingCycle,
@@ -549,7 +724,8 @@ export async function reviewSubscriptionRequestAsAdmin(
         periodStart,
         periodEnd,
       },
-    });
+      now
+    );
 
     await logPlatformAudit(
       {
@@ -645,13 +821,20 @@ export async function generateAdminVouchers(
   }
   const plan = await prisma.planConfig.findUnique({
     where: { code: planCode },
-    select: { code: true },
+    select: { code: true, isActive: true },
   });
-  if (!plan) {
-    throw new ApiError(`Plan '${planCode}' not found`, 400);
+  if (!plan || !plan.isActive) {
+    throw new ApiError(`Plan '${planCode}' is not found or inactive`, 400);
   }
 
-  const expiresAt = input.expiresAt ? new Date(input.expiresAt) : null;
+  let expiresAt: Date | null = null;
+  if (input.expiresAt && input.expiresAt.trim().length > 0) {
+    const parsedExpiry = parseMyanmarDateBoundary(input.expiresAt, true);
+    if (!parsedExpiry) {
+      throw new ApiError('Invalid voucher expiration date', 400);
+    }
+    expiresAt = parsedExpiry;
+  }
   const batchLabel = input.batchLabel?.trim() || null;
   const prefix = input.prefix?.trim() || 'SHWE';
 
@@ -663,19 +846,35 @@ export async function generateAdminVouchers(
 
   const created = await prisma.$transaction(async (tx) => {
     const inserted = [];
-    for (const code of codeList) {
-      const row = await tx.voucherCode.create({
-        data: {
-          code,
-          planCode,
-          durationDays: input.durationDays,
-          maxUses: input.maxUses,
-          expiresAt,
-          batchLabel,
-          isActive: true,
-          createdByUserId: actorUserId,
-        },
-      });
+    for (const initialCode of codeList) {
+      let candidate = initialCode;
+      let row = null;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        try {
+          row = await tx.voucherCode.create({
+            data: {
+              code: candidate,
+              planCode,
+              durationDays: input.durationDays,
+              maxUses: input.maxUses,
+              expiresAt,
+              batchLabel,
+              isActive: true,
+              createdByUserId: actorUserId,
+            },
+          });
+          break;
+        } catch (err) {
+          if (isUniqueConstraintError(err) && attempt < 4) {
+            candidate = generateVoucherCodeString(prefix, planCode);
+            continue;
+          }
+          throw err;
+        }
+      }
+      if (!row) {
+        throw new ApiError('Failed to generate unique voucher code', 500);
+      }
       inserted.push(row);
     }
 
@@ -690,7 +889,7 @@ export async function generateAdminVouchers(
           quantity: inserted.length,
           maxUses: input.maxUses,
           batchLabel,
-          codes: codeList,
+          codes: inserted.map((v) => v.code),
         },
       },
       tx

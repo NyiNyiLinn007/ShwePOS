@@ -891,13 +891,18 @@ export type MigrationSheetName = keyof typeof DATA_MIGRATION_SHEETS;
 export type MigrationRows = Partial<Record<MigrationSheetName, Record<string, unknown>[]>>;
 
 export class DataMigrationError extends Error {
-  status = 400;
+  status: number;
   details?: Array<{ sheet?: string; row?: number; message: string }>;
 
-  constructor(message: string, details?: DataMigrationError['details']) {
+  constructor(
+    message: string,
+    details?: DataMigrationError['details'],
+    status = 400
+  ) {
     super(message);
     this.name = 'DataMigrationError';
     this.details = details;
+    this.status = status;
   }
 }
 

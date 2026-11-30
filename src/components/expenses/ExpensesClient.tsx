@@ -110,11 +110,15 @@ interface ExpensesClientProps {
   initialExpenses: Expense[];
   users?: UserRef[];
   initialSummary: ExpenseSummary;
+  canEdit?: boolean;
+  canDelete?: boolean;
 }
 
 export function ExpensesClient({
   initialExpenses,
   initialSummary,
+  canEdit = true,
+  canDelete = true,
 }: ExpensesClientProps) {
   const { language, t } = useI18n();
   const { addToast } = useToast();
@@ -407,14 +411,16 @@ export function ExpensesClient({
           </p>
         </div>
         <div className="page-actions">
-          <button
-            className="btn btn-primary"
-            onClick={openAddModal}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-          >
-            <Plus size={16} strokeWidth={2} />
-            {t('Add Expense', 'ကုန်ကျစရိတ်ထည့်ရန်')}
-          </button>
+          {canEdit && (
+            <button
+              className="btn btn-primary"
+              onClick={openAddModal}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <Plus size={16} strokeWidth={2} />
+              {t('Add Expense', 'ကုန်ကျစရိတ်ထည့်ရန်')}
+            </button>
+          )}
         </div>
       </div>
 
@@ -672,21 +678,25 @@ export function ExpensesClient({
                       </td>
                       <td>
                         <div className="table-actions">
-                          <button
-                            className="btn btn-ghost btn-sm"
-                            onClick={() => openEditModal(expense)}
-                            title={t('edit')}
-                          >
-                            <Pencil size={15} strokeWidth={1.75} />
-                          </button>
-                          <button
-                            className="btn btn-ghost btn-sm"
-                            onClick={() => setDeleteTarget(expense)}
-                            title={t('delete')}
-                            style={{ color: 'var(--danger)' }}
-                          >
-                            <Trash2 size={15} strokeWidth={1.75} />
-                          </button>
+                          {canEdit && (
+                            <button
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => openEditModal(expense)}
+                              title={t('edit')}
+                            >
+                              <Pencil size={15} strokeWidth={1.75} />
+                            </button>
+                          )}
+                          {canDelete && (
+                            <button
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => setDeleteTarget(expense)}
+                              title={t('delete')}
+                              style={{ color: 'var(--danger)' }}
+                            >
+                              <Trash2 size={15} strokeWidth={1.75} />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

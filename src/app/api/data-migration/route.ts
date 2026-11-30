@@ -11,11 +11,18 @@ import {
   type MigrationRows,
 } from '@/lib/dataMigration';
 import {
+  ApiError,
   handleApiError,
   requireCapability,
   requirePermission,
   validateCsrf,
 } from '@/lib/apiAuth';
+import {
+  deriveLegacyRole,
+  hasCapability,
+  hasModulePermission,
+  normalizeRolePermissions,
+} from '@/lib/permissions';
 import { assertPlanFeature } from '@/lib/plans';
 import { consumeRateLimit } from '@/lib/rateLimit';
 import { getMyanmarDateCompact } from '@/lib/utils';
@@ -57,6 +64,13 @@ async function allDataForStore(storeId: string): Promise<MigrationRows> {
       where: { storeId },
       select: {
         isActive: true,
+        isOwner: true,
+        storeRole: {
+          select: {
+            systemKey: true,
+            permissions: true,
+          },
+        },
         user: {
           select: {
             id: true,
@@ -114,6 +128,11 @@ async function allDataForStore(storeId: string): Promise<MigrationRows> {
 
   const users = members.map((m) => ({
     ...m.user,
+    role: deriveLegacyRole(
+      m.storeRole.systemKey,
+      m.isOwner,
+      normalizeRolePermissions(m.storeRole.permissions)
+    ),
     isActive: m.isActive && m.user.isActive,
   }));
 
@@ -174,6 +193,16 @@ export async function GET(request: NextRequest) {
     const mode = request.nextUrl.searchParams.get('mode') || 'template';
     if (mode !== 'template' && mode !== 'export') {
       return NextResponse.json({ error: 'Invalid download mode' }, { status: 400 });
+    }
+    if (
+      mode === 'export' &&
+      !hasCapability(operator.store.permissions, 'viewCostAndProfit', operator.store.isOwner)
+    ) {
+      throw new ApiError(
+        'Full store export includes wholesale cost prices and requires viewCostAndProfit permission.',
+        403,
+        'CAPABILITY_DENIED'
+      );
     }
 
     const data = mode === 'export' ? await allDataForStore(operator.storeId) : {};
@@ -252,7 +281,21 @@ export async function POST(request: NextRequest) {
     validateXlsxContainer(buffer);
 
     const rows = await parseDataMigrationWorkbook(buffer);
-    const summary = await importDataMigration(prisma, rows, operator.storeId);
+    if (rows.Users && rows.Users.length > 0) {
+      const canImportUsers =
+        operator.store.isOwner &&
+        hasModulePermission(operator.store.permissions, 'users', 'edit', operator.store.isOwner);
+      if (!canImportUsers) {
+        throw new ApiError(
+          'Only Store Owners may import or modify staff records via the Users sheet.',
+          403,
+          'ROLE_PERMISSION_DENIED'
+        );
+      }
+    }
+    const summary = await importDataMigration(prisma, rows, operator.storeId, {
+      planQuotas: operator.store.planQuotas,
+    });
     const total = Object.values(summary).reduce((sum, count) => sum + count, 0);
     const safeFileName = (upload.name || 'upload.xlsx')
       .replace(/[^a-zA-Z0-9._ -]/g, '_')

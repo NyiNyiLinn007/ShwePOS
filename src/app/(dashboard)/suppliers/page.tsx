@@ -1,5 +1,6 @@
 import prisma from '@/lib/prisma';
 import { requirePagePermission } from '@/lib/pageAuth';
+import { hasModulePermission } from '@/lib/permissions';
 import { listSuppliers } from '@/services/supplierService';
 import { SuppliersClient } from '@/components/suppliers/SuppliersClient';
 import { PlanUpgradeGate } from '@/components/plan/PlanUpgradeGate';
@@ -11,6 +12,18 @@ export const metadata = {
 export default async function SuppliersPage() {
   const session = await requirePagePermission('suppliers', 'view');
   const storeId = session.user.storeId;
+  const canEdit = hasModulePermission(
+    session.user.store.permissions,
+    'suppliers',
+    'edit',
+    session.user.store.isOwner
+  );
+  const canDelete = hasModulePermission(
+    session.user.store.permissions,
+    'suppliers',
+    'delete',
+    session.user.store.isOwner
+  );
 
   if (!session.user.store.planFeatures.suppliersAndPurchases) {
     const existingCount = await prisma.supplier.count({ where: { storeId } });
@@ -31,6 +44,8 @@ export default async function SuppliersPage() {
     <SuppliersClient
       initialSuppliers={suppliers as Parameters<typeof SuppliersClient>[0]['initialSuppliers']}
       userRole={session.user.role}
+      canEdit={canEdit}
+      canDelete={canDelete}
     />
   );
 }

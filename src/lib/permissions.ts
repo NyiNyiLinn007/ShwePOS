@@ -282,7 +282,7 @@ export const CASHIER_PERMISSIONS: RolePermissions = {
     pos: { view: true, edit: true, delete: false },
     shifts: { view: true, edit: true, delete: false },
     sales: { view: true, edit: false, delete: false },
-    customers: { view: true, edit: true, delete: false },
+    customers: { view: false, edit: false, delete: false },
     products: { view: true, edit: false, delete: false },
     categories: { view: true, edit: false, delete: false },
     inventory: { view: false, edit: false, delete: false },
@@ -423,6 +423,129 @@ export function hasEffectiveModuleAccess(params: {
 }
 
 /**
+ * Whether this role can process refunds or voids on sales.
+ * Accepts either `sales:edit` or `sales:delete` combined with `processRefundVoid` capability.
+ */
+export function canProcessSaleRefund(
+  permissions: RolePermissions,
+  isOwner: boolean
+): boolean {
+  return (
+    hasCapability(permissions, 'processRefundVoid', isOwner) &&
+    (hasModulePermission(permissions, 'sales', 'edit', isOwner) ||
+      hasModulePermission(permissions, 'sales', 'delete', isOwner))
+  );
+}
+
+/**
+ * Whether this role can view all store sales (vs strictly own sales for pure POS cashiers).
+ * Owners, Managers, roles with sales edit/delete or reports view, and non-POS auditors see all sales.
+ */
+export function canViewAllStoreSales(
+  permissions: RolePermissions,
+  isOwner: boolean,
+  systemKey?: string | null
+): boolean {
+  if (isOwner || systemKey === 'OWNER' || systemKey === 'MANAGER') return true;
+  if (systemKey === 'CASHIER') {
+    return (
+      hasModulePermission(permissions, 'sales', 'edit', false) ||
+      hasModulePermission(permissions, 'sales', 'delete', false) ||
+      hasModulePermission(permissions, 'reports', 'view', false)
+    );
+  }
+  return (
+    hasModulePermission(permissions, 'sales', 'edit', false) ||
+    hasModulePermission(permissions, 'sales', 'delete', false) ||
+    hasModulePermission(permissions, 'reports', 'view', false) ||
+    !hasModulePermission(permissions, 'pos', 'edit', false)
+  );
+}
+
+/**
+ * Whether this role can view all cashiers' shifts in the store.
+ */
+export function canViewAllStoreShifts(
+  permissions: RolePermissions,
+  isOwner: boolean,
+  systemKey?: string | null
+): boolean {
+  if (isOwner || systemKey === 'OWNER' || systemKey === 'MANAGER') return true;
+  if (systemKey === 'CASHIER') {
+    return (
+      hasModulePermission(permissions, 'shifts', 'delete', false) ||
+      hasModulePermission(permissions, 'reports', 'view', false)
+    );
+  }
+  return (
+    hasModulePermission(permissions, 'shifts', 'delete', false) ||
+    hasModulePermission(permissions, 'reports', 'view', false) ||
+    !hasModulePermission(permissions, 'pos', 'edit', false)
+  );
+}
+
+/**
+ * Whether this role can close or record cash movements on ANOTHER cashier's shift.
+ */
+export function canOverrideOtherShifts(
+  permissions: RolePermissions,
+  isOwner: boolean,
+  systemKey?: string | null
+): boolean {
+  if (isOwner || systemKey === 'OWNER' || systemKey === 'MANAGER') return true;
+  return hasModulePermission(permissions, 'shifts', 'delete', false);
+}
+
+/**
+ * Whether this role can edit or cancel other staff's quotations.
+ */
+export function canManageAllQuotations(
+  permissions: RolePermissions,
+  isOwner: boolean,
+  systemKey?: string | null
+): boolean {
+  if (isOwner || systemKey === 'OWNER' || systemKey === 'MANAGER') return true;
+  return hasModulePermission(permissions, 'quotations', 'delete', false);
+}
+
+/**
+ * Whether this role can modify customer credit limits or run AR credit reconciliation.
+ * Protects against both new and legacy seeded Cashier roles.
+ */
+export function canManageCustomerCredit(
+  permissions: RolePermissions,
+  isOwner: boolean,
+  systemKey?: string | null
+): boolean {
+  if (isOwner || systemKey === 'OWNER' || systemKey === 'MANAGER') return true;
+  if (systemKey === 'CASHIER') return false;
+  return hasModulePermission(permissions, 'customers', 'edit', false);
+}
+
+/**
+ * Checks whether every module action and capability enabled in `candidate`
+ * is also enabled in `ceiling` (prevents non-owner privilege escalation).
+ */
+export function isPermissionSubset(
+  candidate: RolePermissions,
+  ceiling: RolePermissions
+): boolean {
+  for (const mod of MODULE_KEYS) {
+    const c = candidate.modules[mod];
+    const p = ceiling.modules[mod];
+    if ((c.view && !p.view) || (c.edit && !p.edit) || (c.delete && !p.delete)) {
+      return false;
+    }
+  }
+  for (const cap of CAPABILITY_KEYS) {
+    if (candidate.capabilities[cap] && !ceiling.capabilities[cap]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * Maps StoreRole systemKey / owner status to legacy UserRole for backward-compatible UI logic.
  */
 export function deriveLegacyRole(
@@ -487,7 +610,8 @@ export function computeEffectivePlanCode(
     currentPeriodEnd: Date | null;
     graceEndsAt: Date | null;
   },
-  now = new Date()
+  now = new Date(),
+  gracePeriodDays = 0
 ): { effectivePlanCode: string; effectiveStatus: string } {
   if (store.subscriptionStatus === 'SUSPENDED') {
     return { effectivePlanCode: 'FREE', effectiveStatus: 'SUSPENDED' };
@@ -504,14 +628,25 @@ export function computeEffectivePlanCode(
   if (store.subscriptionStatus === 'EXPIRED') {
     return { effectivePlanCode: 'FREE', effectiveStatus: 'EXPIRED' };
   }
+  const safeGraceDays = Math.max(0, Math.floor(gracePeriodDays));
   if (store.subscriptionStatus === 'PAST_DUE') {
-    if (store.graceEndsAt && store.graceEndsAt.getTime() < now.getTime()) {
+    const deadline =
+      store.graceEndsAt ??
+      (store.currentPeriodEnd && safeGraceDays > 0
+        ? new Date(store.currentPeriodEnd.getTime() + safeGraceDays * 86_400_000)
+        : store.currentPeriodEnd);
+    if (deadline && deadline.getTime() < now.getTime()) {
       return { effectivePlanCode: 'FREE', effectiveStatus: 'EXPIRED' };
     }
     return { effectivePlanCode: store.planCode, effectiveStatus: 'PAST_DUE' };
   }
   if (store.currentPeriodEnd && store.currentPeriodEnd.getTime() < now.getTime()) {
-    if (store.graceEndsAt && store.graceEndsAt.getTime() >= now.getTime()) {
+    const effectiveGraceEnd =
+      store.graceEndsAt ??
+      (safeGraceDays > 0
+        ? new Date(store.currentPeriodEnd.getTime() + safeGraceDays * 86_400_000)
+        : null);
+    if (effectiveGraceEnd && effectiveGraceEnd.getTime() >= now.getTime()) {
       return { effectivePlanCode: store.planCode, effectiveStatus: 'PAST_DUE' };
     }
     return { effectivePlanCode: 'FREE', effectiveStatus: 'EXPIRED' };

@@ -7,6 +7,9 @@ import { signOut } from 'next-auth/react';
 import { useAppStore } from '@/lib/store';
 import { useI18n } from '@/lib/i18n';
 import { useSettingsStore } from '@/store/settingsStore';
+import { useCartStore } from '@/store/cartStore';
+import { useOfflineQueueStore } from '@/store/offlineQueueStore';
+import { clearCustomerDisplayStorage } from '@/lib/customerDisplayChannel';
 import { NAV_ITEMS } from '@/lib/constants';
 import type { UserRole } from '@/lib/constants';
 import {
@@ -115,6 +118,27 @@ export default function Sidebar({
   };
 
   const handleLogout = async () => {
+    const queuedCount = useOfflineQueueStore.getState().queuedSales.length;
+    if (queuedCount > 0) {
+      const ok = window.confirm(
+        t(
+          `You have ${queuedCount} unsynced offline sale(s). They will stay saved for your account on this device until you sign back in. Sign out anyway?`,
+          `စာရင်းမသွင်းရသေးသော အော့ဖ်လိုင်းအရောင်း ${queuedCount} ခု ရှိနေပါသည်။ သင့်အကောင့်ဖြင့် ပြန်ဝင်ချိန်အထိ ဤစက်ထဲတွင် သိမ်းထားပေးမည်ဖြစ်သည်။ ထွက်မည်လား?`
+        )
+      );
+      if (!ok) return;
+    }
+    // Clear shared-terminal sensitive tenant/user state cleanly
+    useCartStore.getState().clearOnLogout();
+    useOfflineQueueStore.getState().detachOnLogout();
+    useSettingsStore.getState().resetForStore('');
+    clearCustomerDisplayStorage();
+    try {
+      window.localStorage.removeItem('shwepos-settings');
+      window.sessionStorage.removeItem('shwepos-prefill-po');
+    } catch {
+      // ignore storage errors
+    }
     try { await fetch('/api/auth/signout-cleanup', { method: 'POST' }); } catch { /* ignore */ }
     await signOut({ callbackUrl: '/login' });
   };
@@ -218,7 +242,7 @@ export default function Sidebar({
                             marginLeft: 'auto',
                             display: 'inline-flex',
                             alignItems: 'center',
-                            color: 'var(--accent-primary)',
+                            color: 'var(--primary)',
                           }}
                         >
                           <Lock size={13} strokeWidth={1.9} />

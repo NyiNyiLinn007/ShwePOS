@@ -40,15 +40,21 @@ interface PurchaseOrderRecord {
 }
 
 interface PurchasesClientProps {
+  storeId?: string;
   initialOrders: PurchaseOrderRecord[];
   suppliers: PurchaseSupplierOption[];
   products: PurchaseProductOption[];
+  canEdit?: boolean;
+  canDelete?: boolean;
 }
 
 export function PurchasesClient({
+  storeId,
   initialOrders,
   suppliers,
   products,
+  canEdit = true,
+  canDelete = true,
 }: PurchasesClientProps) {
   const router = useRouter();
   const { t } = useI18n();
@@ -64,22 +70,30 @@ export function PurchasesClient({
   const [selectedOrder, setSelectedOrder] = useState<PurchaseOrderRecord | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
 
-  // Pick up 1-Click Auto-Reorder PO items from Inventory Analytics report
+  // Pick up 1-Click Auto-Reorder PO items from Inventory Analytics report (strictly scoped by storeId & canEdit)
   useEffect(() => {
+    if (!canEdit) return;
     try {
       const raw = sessionStorage.getItem('shwepos-prefill-po');
       if (raw) {
         sessionStorage.removeItem('shwepos-prefill-po');
-        const parsed = JSON.parse(raw) as PurchasePrefillItem[];
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setPrefillItems(parsed);
+        const parsed = JSON.parse(raw) as
+          | PurchasePrefillItem[]
+          | { storeId?: string; items?: PurchasePrefillItem[] };
+        const itemsList = Array.isArray(parsed)
+          ? parsed
+          : !storeId || !parsed.storeId || parsed.storeId === storeId
+            ? parsed.items ?? []
+            : [];
+        if (itemsList.length > 0) {
+          setPrefillItems(itemsList);
           setShowCreateModal(true);
         }
       }
     } catch {
       // ignore storage errors
     }
-  }, []);
+  }, [storeId, canEdit]);
 
   const filtered = useMemo(() => {
     if (!supplierFilter) return orders;
@@ -143,15 +157,17 @@ export function PurchasesClient({
           </p>
         </div>
         <div className="page-actions">
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => setShowCreateModal(true)}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-          >
-            <Plus size={16} strokeWidth={2} />
-            {t('Receive Purchase Order', 'ကုန်အဝယ် အသစ်သွင်းရန်')}
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setShowCreateModal(true)}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <Plus size={16} strokeWidth={2} />
+              {t('Receive Purchase Order', 'ကုန်အဝယ် အသစ်သွင်းရန်')}
+            </button>
+          )}
         </div>
       </div>
 
@@ -285,7 +301,7 @@ export function PurchasesClient({
                         >
                           <Eye size={15} strokeWidth={1.75} />
                         </button>
-                        {order.status === 'RECEIVED' && (
+                        {canDelete && order.status === 'RECEIVED' && (
                           <button
                             type="button"
                             className="btn btn-ghost btn-sm"

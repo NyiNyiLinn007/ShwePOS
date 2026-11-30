@@ -14,6 +14,7 @@ import { Printer, X, Ban, Package, RotateCcw } from '@/components/ui/Icons';
 
 interface SaleQuickViewModalProps {
   sale: SaleRecord | null;
+  canProcessRefund?: boolean;
   onClose: () => void;
   onPrint: (sale: SaleRecord) => void;
   onRequestAction: (sale: SaleRecord, action: SaleRefundAction) => void;
@@ -21,6 +22,7 @@ interface SaleQuickViewModalProps {
 
 export function SaleQuickViewModal({
   sale,
+  canProcessRefund = false,
   onClose,
   onPrint,
   onRequestAction,
@@ -302,7 +304,7 @@ export function SaleQuickViewModal({
             <Printer size={15} strokeWidth={1.75} />
             {t('Print Receipt', 'ဘောင်ချာ ပရင့်ထုတ်ရန်')}
           </button>
-          {(sale.status === 'COMPLETED' || sale.status === 'PARTIALLY_REFUNDED') && (
+          {canProcessRefund && (sale.status === 'COMPLETED' || sale.status === 'PARTIALLY_REFUNDED') && (
             <>
               {sale.status === 'COMPLETED' && (
                 <button

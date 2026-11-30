@@ -64,19 +64,35 @@ interface Product {
 }
 
 interface POSClientProps {
+  storeId: string;
   initialProducts: Product[];
   initialCategories: Category[];
   initialPromotions?: EvaluablePromotion[];
   taxRate: number;
   canUseOfflineQueue?: boolean;
+  canUseCreditLedger?: boolean;
+  canUseLoyaltyPoints?: boolean;
+  canUsePromotions?: boolean;
+  canUseQuotations?: boolean;
+  canUseCustomerDisplay?: boolean;
+  canSell?: boolean;
+  canOverridePrice?: boolean;
 }
 
 export default function POSClient({
+  storeId,
   initialProducts,
   initialCategories,
   initialPromotions = [],
   taxRate,
   canUseOfflineQueue = true,
+  canUseCreditLedger = true,
+  canUseLoyaltyPoints = true,
+  canUsePromotions = true,
+  canUseQuotations = true,
+  canUseCustomerDisplay = true,
+  canSell = true,
+  canOverridePrice = true,
 }: POSClientProps) {
   const router = useRouter();
   const { addToast } = useToast();
@@ -278,36 +294,42 @@ export default function POSClient({
   useEffect(() => {
     if (showPayment) return; // PaymentModal manages QR broadcast while open
     if (receiptData) {
-      broadcastCustomerDisplay({
-        mode: 'COMPLETED',
-        businessName,
-        businessNameMm,
-        logo: businessLogo,
-        items: [],
-        subtotal: receiptData.subtotal,
-        discountAmount: receiptData.discountAmount,
-        taxAmount: receiptData.taxAmount,
-        grandTotal: receiptData.totalAmount,
-        paidAmount: receiptData.paidAmount,
-        changeAmount: receiptData.changeAmount,
-        invoiceNumber: receiptData.invoiceNumber,
-        updatedAt: Date.now(),
-      });
+      broadcastCustomerDisplay(
+        {
+          mode: 'COMPLETED',
+          businessName,
+          businessNameMm,
+          logo: businessLogo,
+          items: [],
+          subtotal: receiptData.subtotal,
+          discountAmount: receiptData.discountAmount,
+          taxAmount: receiptData.taxAmount,
+          grandTotal: receiptData.totalAmount,
+          paidAmount: receiptData.paidAmount,
+          changeAmount: receiptData.changeAmount,
+          invoiceNumber: receiptData.invoiceNumber,
+          updatedAt: Date.now(),
+        },
+        storeId
+      );
       return;
     }
     if (cartItems.length === 0) {
-      broadcastCustomerDisplay({
-        mode: 'IDLE',
-        businessName,
-        businessNameMm,
-        logo: businessLogo,
-        items: [],
-        subtotal: 0,
-        discountAmount: 0,
-        taxAmount: 0,
-        grandTotal: 0,
-        updatedAt: Date.now(),
-      });
+      broadcastCustomerDisplay(
+        {
+          mode: 'IDLE',
+          businessName,
+          businessNameMm,
+          logo: businessLogo,
+          items: [],
+          subtotal: 0,
+          discountAmount: 0,
+          taxAmount: 0,
+          grandTotal: 0,
+          updatedAt: Date.now(),
+        },
+        storeId
+      );
       return;
     }
 
@@ -325,42 +347,53 @@ export default function POSClient({
         lineTotal: Math.max(0, gross - (item.discount || 0)),
       };
     });
-    const promoEval = evaluateBestPromotion(promoLines, activePromotions, cartPromoCode, new Date(), cartDisc);
+    const promoEval = evaluateBestPromotion(
+      promoLines,
+      canUsePromotions ? activePromotions : [],
+      canUsePromotions ? cartPromoCode : '',
+      new Date(),
+      cartDisc
+    );
     const afterCartDisc = store.getTotal();
     const promoDisc = Math.min(afterCartDisc, Math.round(promoEval.best?.discountAmount ?? 0));
     const netBeforeTax = Math.max(0, afterCartDisc - promoDisc);
     const taxAmt = Math.round(netBeforeTax * (taxRate / 100));
 
-    broadcastCustomerDisplay({
-      mode: 'CART',
-      businessName,
-      businessNameMm,
-      logo: businessLogo,
-      items: cartItems.map((i) => ({
-        name: i.name,
-        nameMm: i.nameMm,
-        quantity: i.quantity,
-        unit: i.unit,
-        unitPrice: i.unitPrice,
-        lineTotal: Math.max(0, Math.round(i.unitPrice * i.quantity) - (i.discount || 0)),
-      })),
-      subtotal,
-      discountAmount: itemDisc + cartDisc + promoDisc,
-      promoLabel: promoEval.best
-        ? language === 'mm' && promoEval.best.promotion.nameMm
-          ? promoEval.best.promotion.nameMm
-          : promoEval.best.promotion.name
-        : null,
-      taxAmount: taxAmt,
-      grandTotal: netBeforeTax + taxAmt,
-      updatedAt: Date.now(),
-    });
+    broadcastCustomerDisplay(
+      {
+        mode: 'CART',
+        businessName,
+        businessNameMm,
+        logo: businessLogo,
+        items: cartItems.map((i) => ({
+          name: i.name,
+          nameMm: i.nameMm,
+          quantity: i.quantity,
+          unit: i.unit,
+          unitPrice: i.unitPrice,
+          lineTotal: Math.max(0, Math.round(i.unitPrice * i.quantity) - (i.discount || 0)),
+        })),
+        subtotal,
+        discountAmount: itemDisc + cartDisc + promoDisc,
+        promoLabel: promoEval.best
+          ? language === 'mm' && promoEval.best.promotion.nameMm
+            ? promoEval.best.promotion.nameMm
+            : promoEval.best.promotion.name
+          : null,
+        taxAmount: taxAmt,
+        grandTotal: netBeforeTax + taxAmt,
+        updatedAt: Date.now(),
+      },
+      storeId
+    );
   }, [
+    storeId,
     cartItems,
     cartDiscount,
     cartDiscountType,
     cartPromoCode,
     activePromotions,
+    canUsePromotions,
     taxRate,
     receiptData,
     showPayment,
@@ -669,7 +702,11 @@ export default function POSClient({
             {!isOnline && (
               <span
                 className="badge badge-danger"
-                title={t('Offline mode active — sales will queue locally', 'အော့ဖ်လိုင်းမုဒ် — အရောင်းများကို ယာယီသိမ်းထားပါမည်')}
+                title={
+                  canUseOfflineQueue
+                    ? t('Offline mode active — sales will queue locally', 'အော့ဖ်လိုင်းမုဒ် — အရောင်းများကို ယာယီသိမ်းထားပါမည်')
+                    : t('Offline — internet connection required on Free plan', 'အော့ဖ်လိုင်း — Free Plan တွင် အင်တာနက်လိုအပ်ပါသည်')
+                }
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
               >
                 <WifiOff size={12} strokeWidth={2} /> {t('Offline', 'အော့ဖ်လိုင်း')}
@@ -721,11 +758,28 @@ export default function POSClient({
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              onClick={() =>
-                window.open('/pos/display', 'shwepos-customer-display', 'width=1024,height=768')
+              onClick={() => {
+                if (!canUseCustomerDisplay) {
+                  addToast(
+                    t('Customer Display requires the Pro plan', 'ဖောက်သည်မျက်နှာပြင်အတွက် Pro Plan လိုအပ်ပါသည်'),
+                    'warning'
+                  );
+                  return;
+                }
+                window.open('/pos/display', 'shwepos-customer-display', 'width=1024,height=768');
+              }}
+              title={
+                canUseCustomerDisplay
+                  ? t('Open Customer Display', 'ဖောက်သည်မျက်နှာပြင် ဖွင့်ရန်')
+                  : t('Customer Display (Pro Plan)', 'ဖောက်သည်မျက်နှာပြင် (Pro Plan)')
               }
-              title={t('Open Customer Display', 'ဖောက်သည်မျက်နှာပြင် ဖွင့်ရန်')}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 8px' }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                padding: '4px 8px',
+                opacity: canUseCustomerDisplay ? 1 : 0.55,
+              }}
             >
               <Monitor size={14} strokeWidth={1.75} />
             </button>
@@ -812,12 +866,22 @@ export default function POSClient({
       )}
       <Cart
         onOpenPayment={() => {
-          void refreshActivePromotions();
+          if (!canSell) {
+            addToast(t('Your role does not permit completing POS sales', 'သင့်ရာထူးသည် အရောင်းပြီးစီးခွင့် မရှိပါ'), 'warning');
+            return;
+          }
+          if (canUsePromotions) {
+            void refreshActivePromotions();
+          }
           setShowPayment(true);
         }}
         onOpenHeldBills={() => setShowHeldBillsModal(true)}
         taxRate={taxRate}
-        activePromotions={activePromotions}
+        activePromotions={canUsePromotions ? activePromotions : []}
+        canSell={canSell}
+        canOverridePrice={canOverridePrice}
+        canUsePromotions={canUsePromotions}
+        canUseQuotations={canUseQuotations}
         isMobileOpen={showMobileCart}
         onClose={() => setShowMobileCart(false)}
       />
@@ -1067,6 +1131,7 @@ export default function POSClient({
       {/* Payment Modal */}
       {showPayment && (
         <PaymentModal
+          storeId={storeId}
           onClose={() => {
             if (paymentProcessingRef.current) return;
             setShowPayment(false);
@@ -1077,10 +1142,15 @@ export default function POSClient({
           }}
           onSuccess={handlePaymentSuccess}
           taxRate={taxRate}
-          activePromotions={activePromotions}
+          activePromotions={canUsePromotions ? activePromotions : []}
           hasOpenShift={hasOpenShift}
           autoFocusCustomer={focusPaymentCustomer}
           canUseOfflineQueue={canUseOfflineQueue}
+          canUseCreditLedger={canUseCreditLedger}
+          canUseLoyaltyPoints={canUseLoyaltyPoints}
+          canUsePromotions={canUsePromotions}
+          canUseQuotations={canUseQuotations}
+          canOverridePrice={canOverridePrice}
         />
       )}
 

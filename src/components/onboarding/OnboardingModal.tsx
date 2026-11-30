@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/contexts/ToastContext';
+import { useSettingsStore } from '@/store/settingsStore';
 import type { ActiveStoreContext } from '@/lib/tenantContext';
 import {
   CheckCircle2,
@@ -25,11 +26,38 @@ export function OnboardingModal({ activeStore }: OnboardingModalProps) {
   const [dismissed, setDismissed] = useState(false);
   const [step, setStep] = useState<1 | 2 | 3>(1);
 
+  const settingsLoaded = useSettingsStore((s) => s.loaded);
+  const settingsStoreId = useSettingsStore((s) => s.storeId);
+  const settingsPhone = useSettingsStore((s) => s.phone);
+  const settingsAddress = useSettingsStore((s) => s.address);
+  const settingsBusinessNameMm = useSettingsStore((s) => s.businessNameMm);
+  const settingsCurrencySymbol = useSettingsStore((s) => s.currencySymbol);
+  const updateClientSettings = useSettingsStore((s) => s.updateSettings);
+
   const [businessName, setBusinessName] = useState(activeStore.name);
   const [businessNameMm, setBusinessNameMm] = useState(activeStore.name);
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
   const [currencySymbol, setCurrencySymbol] = useState('K');
+  const hydratedRef = useRef(false);
+
+  // Hydrate initial phone/address/MM name from store Settings so signup phone is never overwritten with null (M-9)
+  useEffect(() => {
+    if (!settingsLoaded || settingsStoreId !== activeStore.id || hydratedRef.current) return;
+    hydratedRef.current = true;
+    if (settingsBusinessNameMm) setBusinessNameMm(settingsBusinessNameMm);
+    if (settingsPhone) setPhone(settingsPhone);
+    if (settingsAddress) setAddress(settingsAddress);
+    if (settingsCurrencySymbol) setCurrencySymbol(settingsCurrencySymbol);
+  }, [
+    settingsLoaded,
+    settingsStoreId,
+    activeStore.id,
+    settingsBusinessNameMm,
+    settingsPhone,
+    settingsAddress,
+    settingsCurrencySymbol,
+  ]);
 
   const [loadingDemo, setLoadingDemo] = useState(false);
   const [demoLoaded, setDemoLoaded] = useState(activeStore.hasDemoData);
@@ -67,22 +95,46 @@ export function OnboardingModal({ activeStore }: OnboardingModalProps) {
   async function handleComplete(destination: 'dashboard' | 'pos') {
     setFinishing(true);
     try {
+      const trimmedBusinessName = businessName.trim() || activeStore.name;
+      const trimmedBusinessNameMm = businessNameMm.trim() || null;
+      const trimmedPhone = phone.trim();
+      const trimmedAddress = address.trim();
+      const trimmedCurrency = currencySymbol.trim() || 'K';
+
+      const payload: Record<string, unknown> = {
+        businessName: trimmedBusinessName,
+        businessNameMm: trimmedBusinessNameMm,
+        currencySymbol: trimmedCurrency,
+      };
+      if (trimmedPhone) {
+        payload.phone = trimmedPhone;
+      } else if (hydratedRef.current && settingsPhone) {
+        // User explicitly cleared a pre-populated phone number
+        payload.phone = null;
+      }
+      if (trimmedAddress) {
+        payload.address = trimmedAddress;
+      } else if (hydratedRef.current && settingsAddress) {
+        payload.address = null;
+      }
+
       const res = await fetch('/api/onboarding/complete', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          businessName: businessName.trim() || activeStore.name,
-          businessNameMm: businessNameMm.trim() || null,
-          phone: phone.trim() || null,
-          address: address.trim() || null,
-          currencySymbol: currencySymbol.trim() || 'K',
-        }),
+        body: JSON.stringify(payload),
       });
       if (!res.ok) {
         const json = await res.json().catch(() => ({}));
         addToast(json.error || t('Failed to save store profile', 'ဆိုင်အချက်အလက် သိမ်းမရပါ'), 'error');
         return;
       }
+      updateClientSettings({
+        businessName: trimmedBusinessName,
+        businessNameMm: trimmedBusinessNameMm || trimmedBusinessName,
+        ...(payload.phone !== undefined ? { phone: (payload.phone as string | null) ?? '' } : {}),
+        ...(payload.address !== undefined ? { address: (payload.address as string | null) ?? '' } : {}),
+        currencySymbol: trimmedCurrency,
+      });
       setDismissed(true);
       if (destination === 'pos') {
         router.push('/pos');
@@ -96,9 +148,9 @@ export function OnboardingModal({ activeStore }: OnboardingModalProps) {
   }
 
   return (
-    <div className="modal-overlay" role="dialog" aria-modal="true">
+    <div className="modal-backdrop" role="dialog" aria-modal="true">
       <div
-        className="modal-content"
+        className="modal"
         style={{ maxWidth: 540, width: '95vw', padding: 'var(--space-xl)' }}
       >
         {/* Step Progress Dots */}
@@ -115,7 +167,7 @@ export function OnboardingModal({ activeStore }: OnboardingModalProps) {
                   width: n === step ? 22 : 8,
                   height: 8,
                   borderRadius: 999,
-                  background: n <= step ? 'var(--accent-primary)' : 'var(--border-default)',
+                  background: n <= step ? 'var(--primary)' : 'var(--border-default)',
                   transition: 'width 0.2s ease',
                 }}
               />
@@ -128,7 +180,7 @@ export function OnboardingModal({ activeStore }: OnboardingModalProps) {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
             <div>
               <h2 className="heading-3" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Store size={20} style={{ color: 'var(--accent-primary)' }} />
+                <Store size={20} style={{ color: 'var(--primary)' }} />
                 {t('Welcome to ShwePOS!', 'ShwePOS မှ ကြိုဆိုပါသည်!')}
               </h2>
               <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginTop: 4 }}>
@@ -210,7 +262,7 @@ export function OnboardingModal({ activeStore }: OnboardingModalProps) {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
             <div>
               <h2 className="heading-3" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Package size={20} style={{ color: 'var(--accent-primary)' }} />
+                <Package size={20} style={{ color: 'var(--primary)' }} />
                 {t('Load Sample Retail Products?', 'နမူနာ ကုန်ပစ္စည်းများ ထည့်သွင်းစမ်းသပ်မလား?')}
               </h2>
               <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginTop: 4 }}>

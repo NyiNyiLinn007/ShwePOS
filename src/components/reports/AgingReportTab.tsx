@@ -30,7 +30,7 @@ function downloadAgingCsv(report: AgingReport) {
   URL.revokeObjectURL(url);
 }
 
-export function AgingReportTab() {
+export function AgingReportTab({ canExportData = true }: { canExportData?: boolean } = {}) {
   const { t } = useI18n();
   const { addToast } = useToast();
 
@@ -105,15 +105,17 @@ export function AgingReportTab() {
           </button>
         </div>
         <div className="flex gap-xs">
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => downloadAgingCsv(data)}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-          >
-            <Download size={14} />
-            CSV
-          </button>
+          {canExportData && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => downloadAgingCsv(data)}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <Download size={14} />
+              CSV
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-secondary btn-sm"

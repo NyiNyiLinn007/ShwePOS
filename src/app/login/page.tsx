@@ -31,6 +31,15 @@ export default function LoginPage() {
       );
       void signOut({ redirect: false });
       window.history.replaceState({}, '', '/login');
+    } else if (params.get('reason') === 'store_suspended') {
+      setError(
+        t(
+          'Your store account is currently suspended or has no active branch. Please contact ShwePOS support.',
+          'သင့်ဆိုင်အကောင့်ကို ယာယီရပ်ဆိုင်းထားပါသည် သို့မဟုတ် အသုံးပြုနိုင်သော ဆိုင်မရှိပါ။ ShwePOS Support သို့ ဆက်သွယ်ပါ။'
+        )
+      );
+      void signOut({ redirect: false });
+      window.history.replaceState({}, '', '/login');
     } else if (params.get('verified') === '1') {
       setNotice(
         t(
@@ -75,6 +84,13 @@ export default function LoginPage() {
           t(
             'Your email address is not verified yet. Please verify with your 6-digit OTP code.',
             'သင်၏ အီးမေးလ်ကို အတည်မပြုရသေးပါ။ ဂဏန်း ၆ လုံး OTP ကုဒ်ဖြင့် အတည်ပြုပေးပါ။'
+          )
+        );
+      } else if (result?.code === 'STORE_SUSPENDED') {
+        setError(
+          t(
+            'Your store account is currently suspended or inactive. Please contact ShwePOS support.',
+            'သင့်ဆိုင်အကောင့်ကို ယာယီရပ်ဆိုင်းထားပါသည်။ ShwePOS Support သို့ ဆက်သွယ်ပါ။'
           )
         );
       } else if (result?.error) {
@@ -210,7 +226,7 @@ export default function LoginPage() {
               </label>
               <Link
                 href="/forgot-password"
-                style={{ fontSize: 'var(--text-xs)', color: 'var(--accent-primary)', fontWeight: 500 }}
+                style={{ fontSize: 'var(--text-xs)', color: 'var(--primary)', fontWeight: 500 }}
               >
                 {t('Forgot password?', 'စကားဝှက်မေ့နေပါသလား?')}
               </Link>
@@ -256,7 +272,7 @@ export default function LoginPage() {
           }}
         >
           {t('New to ShwePOS?', 'ShwePOS အသစ်သုံးမလား?')}{' '}
-          <Link href="/register" style={{ color: 'var(--accent-primary)', fontWeight: 600 }}>
+          <Link href="/register" style={{ color: 'var(--primary)', fontWeight: 600 }}>
             {t('Start 14-Day Free Trial', '၁၄ ရက် အခမဲ့ စတင်မည်')}
           </Link>
         </div>

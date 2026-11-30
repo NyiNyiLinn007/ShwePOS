@@ -19,6 +19,7 @@ export default async function DashboardLayout({
         en: platformConfig.announcementBannerEn,
         mm: platformConfig.announcementBannerMm,
       }}
+      maintenanceMode={platformConfig.maintenanceMode}
     >
       {children}
     </DashboardShell>

@@ -64,9 +64,11 @@ function downloadCashierCsv(report: CashierPerformanceReport) {
 export function CashierPerformanceTab({
   startDate,
   endDate,
+  canExportData = true,
 }: {
   startDate: string;
   endDate: string;
+  canExportData?: boolean;
 }) {
   const { t } = useI18n();
   const { addToast } = useToast();
@@ -121,15 +123,17 @@ export function CashierPerformanceTab({
           {t('Period', 'ကာလ')}: <strong>{startDate}</strong> – <strong>{endDate}</strong>
         </div>
         <div className="flex gap-xs">
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => downloadCashierCsv(data)}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-          >
-            <Download size={14} />
-            CSV
-          </button>
+          {canExportData && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => downloadCashierCsv(data)}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <Download size={14} />
+              CSV
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-secondary btn-sm"

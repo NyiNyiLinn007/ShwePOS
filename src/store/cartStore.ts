@@ -53,8 +53,62 @@ function getOtherLinesBaseUsage(items: CartItem[], productId: string, excludeLin
   );
 }
 
+interface CartBucketSnapshot {
+  items: CartItem[];
+  discount: number;
+  discountType: DiscountType;
+  promoCode: string;
+  activeQuotationId: string | null;
+  activeCustomer: ActiveCartCustomer | null;
+  heldBills: HeldBill[];
+}
+
+const STORE_CART_BUCKET_PREFIX = 'shwepos-cart-store-bucket:';
+
+function emptyCartSnapshot(): CartBucketSnapshot {
+  return {
+    items: [],
+    discount: 0,
+    discountType: 'PERCENT',
+    promoCode: '',
+    activeQuotationId: null,
+    activeCustomer: null,
+    heldBills: [],
+  };
+}
+
+function readCartBucket(scopeKey: string): CartBucketSnapshot {
+  if (typeof window === 'undefined') return emptyCartSnapshot();
+  try {
+    const raw = window.localStorage.getItem(`${STORE_CART_BUCKET_PREFIX}${scopeKey}`);
+    if (!raw) return emptyCartSnapshot();
+    const parsed = JSON.parse(raw) as Partial<CartBucketSnapshot>;
+    return {
+      items: Array.isArray(parsed.items) ? parsed.items : [],
+      discount: typeof parsed.discount === 'number' ? parsed.discount : 0,
+      discountType: parsed.discountType === 'FIXED' ? 'FIXED' : 'PERCENT',
+      promoCode: typeof parsed.promoCode === 'string' ? parsed.promoCode : '',
+      activeQuotationId: typeof parsed.activeQuotationId === 'string' ? parsed.activeQuotationId : null,
+      activeCustomer: parsed.activeCustomer ?? null,
+      heldBills: Array.isArray(parsed.heldBills) ? parsed.heldBills : [],
+    };
+  } catch {
+    return emptyCartSnapshot();
+  }
+}
+
+function writeCartBucket(scopeKey: string, snapshot: CartBucketSnapshot) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(`${STORE_CART_BUCKET_PREFIX}${scopeKey}`, JSON.stringify(snapshot));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 interface CartState {
   storeId: string | null;
+  scopeKey: string | null;
   items: CartItem[];
   discount: number;
   discountType: DiscountType;
@@ -63,7 +117,9 @@ interface CartState {
   activeCustomer: ActiveCartCustomer | null;
   heldBills: HeldBill[];
 
-  syncStoreScope: (storeId: string) => void;
+  syncStoreScope: (storeId: string, userId?: string) => void;
+  clearOnLogout: () => void;
+  clearActiveQuotation: () => void;
   addItem: (product: Product, qty?: number, unitOverride?: ProductUnit | null) => boolean;
   loadQuotationItems: (
     quotationId: string,
@@ -95,6 +151,7 @@ export const useCartStore = create<CartState>()(
   persist(
     (set, get) => ({
       storeId: null,
+      scopeKey: null,
       items: [],
       discount: 0,
       discountType: 'PERCENT',
@@ -103,23 +160,64 @@ export const useCartStore = create<CartState>()(
       activeCustomer: null,
       heldBills: [],
 
-      syncStoreScope: (storeId: string) => {
-        const currentStoreId = get().storeId;
-        if (currentStoreId === storeId) return;
-        if (currentStoreId && currentStoreId !== storeId) {
+      syncStoreScope: (storeId: string, userId?: string) => {
+        const nextScopeKey = userId ? `${storeId}:${userId}` : storeId;
+        const state = get();
+        const prevScopeKey = state.scopeKey ?? state.storeId;
+        if (prevScopeKey === nextScopeKey && state.storeId === storeId) return;
+
+        if (prevScopeKey && prevScopeKey !== nextScopeKey) {
+          // Persist previous store/user cart + held bills cleanly so switching branches never loses held bills
+          writeCartBucket(prevScopeKey, {
+            items: state.items,
+            discount: state.discount,
+            discountType: state.discountType,
+            promoCode: state.promoCode,
+            activeQuotationId: state.activeQuotationId,
+            activeCustomer: state.activeCustomer,
+            heldBills: state.heldBills,
+          });
+          const nextBucket = readCartBucket(nextScopeKey);
           set({
             storeId,
-            items: [],
-            discount: 0,
-            discountType: 'PERCENT',
-            promoCode: '',
-            activeQuotationId: null,
-            activeCustomer: null,
-            heldBills: [],
+            scopeKey: nextScopeKey,
+            ...nextBucket,
           });
+        } else if (!prevScopeKey) {
+          if (state.items.length === 0 && state.heldBills.length === 0) {
+            const nextBucket = readCartBucket(nextScopeKey);
+            set({ storeId, scopeKey: nextScopeKey, ...nextBucket });
+          } else {
+            set({ storeId, scopeKey: nextScopeKey });
+          }
         } else {
-          set({ storeId });
+          set({ storeId, scopeKey: nextScopeKey });
         }
+      },
+
+      clearOnLogout: () => {
+        set({
+          storeId: null,
+          scopeKey: null,
+          ...emptyCartSnapshot(),
+        });
+        if (typeof window !== 'undefined') {
+          try {
+            window.localStorage.removeItem('shwepos-cart-store');
+            const toRemove: string[] = [];
+            for (let i = 0; i < window.localStorage.length; i++) {
+              const k = window.localStorage.key(i);
+              if (k && k.startsWith(STORE_CART_BUCKET_PREFIX)) toRemove.push(k);
+            }
+            for (const k of toRemove) window.localStorage.removeItem(k);
+          } catch {
+            // ignore storage errors
+          }
+        }
+      },
+
+      clearActiveQuotation: () => {
+        set({ activeQuotationId: null });
       },
 
       addItem: (product: Product, qty: number = 1, unitOverride?: ProductUnit | null) => {
@@ -517,6 +615,7 @@ export const useCartStore = create<CartState>()(
       name: 'shwepos-cart-store',
       partialize: (state) => ({
         storeId: state.storeId,
+        scopeKey: state.scopeKey,
         items: state.items,
         discount: state.discount,
         discountType: state.discountType,

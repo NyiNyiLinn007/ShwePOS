@@ -1,9 +1,11 @@
+import crypto from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import prisma from '@/lib/prisma';
 import { ApiError } from '@/lib/apiAuth';
 import { toNumber } from '@/lib/number';
 import { computeEffectivePlanCode, normalizePlanFeatures } from '@/lib/permissions';
 import {
+  computeNextSubscriptionPeriod,
   getAllPlanConfigs,
   getMyanmarCurrentMonthRange,
   getPlatformConfig,
@@ -18,6 +20,38 @@ import type {
 } from '@/lib/validations';
 
 type DbClient = Prisma.TransactionClient | typeof prisma;
+
+function isUniqueConstraintError(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'code' in err &&
+    (err as { code?: string }).code === 'P2002'
+  );
+}
+
+async function createAdminGrantInvoiceWithRetry(
+  tx: Prisma.TransactionClient,
+  data: Omit<Prisma.SubscriptionInvoiceUncheckedCreateInput, 'invoiceNumber'>,
+  now: Date
+) {
+  const dateCompact = getMyanmarDateCompact(now);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const rand = crypto.randomBytes(4).toString('hex').toUpperCase();
+    const invoiceNumber = `SUB-${dateCompact}-${rand}`;
+    try {
+      return await tx.subscriptionInvoice.create({
+        data: { ...data, invoiceNumber },
+      });
+    } catch (err) {
+      if (isUniqueConstraintError(err) && attempt < 4) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new ApiError('Failed to allocate a unique grant invoice number', 500);
+}
 
 export async function logPlatformAudit(
   params: {
@@ -45,7 +79,7 @@ export async function getPlatformOverview() {
   const in7Days = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
   const { start: monthStart, end: monthEnd } = getMyanmarCurrentMonthRange(now);
 
-  const [stores, plans, totalUsers, pendingSlips, monthlyInvoices] = await Promise.all([
+  const [stores, plans, platformConfig, totalUsers, pendingSlips, monthlyInvoices] = await Promise.all([
     prisma.store.findMany({
       select: {
         id: true,
@@ -70,6 +104,7 @@ export async function getPlatformOverview() {
       orderBy: { createdAt: 'desc' },
     }),
     getAllPlanConfigs({ includeInactive: true }),
+    getPlatformConfig(),
     prisma.user.count(),
     prisma.subscriptionRequest.count({ where: { status: 'PENDING' } }),
     prisma.subscriptionInvoice.aggregate({
@@ -97,7 +132,11 @@ export async function getPlatformOverview() {
   }> = [];
 
   for (const s of stores) {
-    const { effectivePlanCode, effectiveStatus } = computeEffectivePlanCode(s, now);
+    const { effectivePlanCode, effectiveStatus } = computeEffectivePlanCode(
+      s,
+      now,
+      platformConfig.gracePeriodDays
+    );
     planCounts.set(effectivePlanCode, (planCounts.get(effectivePlanCode) ?? 0) + 1);
 
     if (!s.isActive || effectiveStatus === 'SUSPENDED') {
@@ -112,15 +151,24 @@ export async function getPlatformOverview() {
       activePaidStores += 1;
     }
 
+    const syntheticGraceEnd =
+      s.graceEndsAt ??
+      (effectiveStatus === 'PAST_DUE' && s.currentPeriodEnd && platformConfig.gracePeriodDays > 0
+        ? new Date(s.currentPeriodEnd.getTime() + platformConfig.gracePeriodDays * 86_400_000)
+        : s.currentPeriodEnd);
+
     const expiryCandidate =
       effectiveStatus === 'TRIALING'
         ? s.trialEndsAt
         : effectiveStatus === 'PAST_DUE'
-          ? s.graceEndsAt ?? s.currentPeriodEnd
+          ? syntheticGraceEnd
           : s.currentPeriodEnd;
 
     if (
       s.isActive &&
+      effectivePlanCode !== 'FREE' &&
+      effectiveStatus !== 'EXPIRED' &&
+      effectiveStatus !== 'SUSPENDED' &&
       expiryCandidate &&
       expiryCandidate.getTime() >= now.getTime() &&
       expiryCandidate.getTime() <= in7Days.getTime()
@@ -148,7 +196,11 @@ export async function getPlatformOverview() {
   }));
 
   const recentStores = stores.slice(0, 10).map((s) => {
-    const { effectivePlanCode, effectiveStatus } = computeEffectivePlanCode(s, now);
+    const { effectivePlanCode, effectiveStatus } = computeEffectivePlanCode(
+      s,
+      now,
+      platformConfig.gracePeriodDays
+    );
     return {
       id: s.id,
       name: s.name,
@@ -282,10 +334,13 @@ export async function updatePlatformConfigAsAdmin(
   const trialPlanCode = input.defaultTrialPlanCode.trim().toUpperCase();
   const planExists = await prisma.planConfig.findUnique({
     where: { code: trialPlanCode },
-    select: { code: true },
+    select: { code: true, isActive: true },
   });
-  if (!planExists) {
-    throw new ApiError(`Default trial plan '${trialPlanCode}' does not exist`, 400);
+  if (!planExists || !planExists.isActive) {
+    throw new ApiError(
+      `Default trial plan '${trialPlanCode}' does not exist or is inactive`,
+      400
+    );
   }
 
   const data = {
@@ -354,65 +409,120 @@ export async function listAdminStores(params: {
   const planCode = params.planCode?.trim().toUpperCase() || '';
   const status = params.status?.trim().toUpperCase() || '';
 
-  const where: Prisma.StoreWhereInput = {};
-  if (planCode && planCode !== 'ALL') {
-    where.planCode = planCode;
-  }
-  if (status && status !== 'ALL') {
-    if (status === 'SUSPENDED') {
-      where.OR = [{ isActive: false }, { subscriptionStatus: 'SUSPENDED' }];
-    } else {
-      where.subscriptionStatus = status;
-      where.isActive = true;
-    }
-  }
+  const searchWhere: Prisma.StoreWhereInput = {};
   if (search) {
-    where.AND = [
+    searchWhere.OR = [
+      { name: { contains: search, mode: 'insensitive' } },
+      { slug: { contains: search, mode: 'insensitive' } },
+      { phone: { contains: search, mode: 'insensitive' } },
       {
-        OR: [
-          { name: { contains: search, mode: 'insensitive' } },
-          { slug: { contains: search, mode: 'insensitive' } },
-          { phone: { contains: search, mode: 'insensitive' } },
-          {
-            members: {
-              some: {
-                isOwner: true,
-                user: {
-                  OR: [
-                    { name: { contains: search, mode: 'insensitive' } },
-                    { email: { contains: search, mode: 'insensitive' } },
-                  ],
-                },
-              },
-            },
-          },
-        ],
-      },
-    ];
-  }
-
-  const { start: monthStart, end: monthEnd } = getMyanmarCurrentMonthRange();
-
-  const [total, stores] = await Promise.all([
-    prisma.store.count({ where }),
-    prisma.store.findMany({
-      where,
-      skip: (page - 1) * limit,
-      take: limit,
-      orderBy: { createdAt: 'desc' },
-      include: {
         members: {
-          where: { isOwner: true },
-          take: 1,
-          include: {
+          some: {
+            isOwner: true,
             user: {
-              select: { id: true, name: true, email: true, emailVerifiedAt: true, phone: true },
+              OR: [
+                { name: { contains: search, mode: 'insensitive' } },
+                { email: { contains: search, mode: 'insensitive' } },
+              ],
             },
           },
         },
       },
-    }),
-  ]);
+    ];
+  }
+
+  const now = new Date();
+  const { start: monthStart, end: monthEnd } = getMyanmarCurrentMonthRange(now);
+  const platformConfig = await getPlatformConfig();
+  const hasEffectiveFilter =
+    (planCode && planCode !== 'ALL') || (status && status !== 'ALL');
+
+  let total = 0;
+  let pageStoreIds: string[] | null = null;
+
+  if (hasEffectiveFilter) {
+    // Evaluate timestamp-aware effectivePlanCode & effectiveStatus so expired trials and
+    // lazy grace-period stores match Admin filters accurately even between cron runs (M-13).
+    const candidates = await prisma.store.findMany({
+      where: searchWhere,
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        planCode: true,
+        subscriptionStatus: true,
+        trialEndsAt: true,
+        currentPeriodEnd: true,
+        graceEndsAt: true,
+        isActive: true,
+      },
+    });
+    const matchedIds = candidates
+      .filter((s) => {
+        const eff = computeEffectivePlanCode(s, now, platformConfig.gracePeriodDays);
+        const effStatus = !s.isActive ? 'SUSPENDED' : eff.effectiveStatus;
+        if (planCode && planCode !== 'ALL' && eff.effectivePlanCode !== planCode) {
+          return false;
+        }
+        if (status && status !== 'ALL' && effStatus !== status) {
+          return false;
+        }
+        return true;
+      })
+      .map((s) => s.id);
+    total = matchedIds.length;
+    pageStoreIds = matchedIds.slice((page - 1) * limit, page * limit);
+  } else {
+    total = await prisma.store.count({ where: searchWhere });
+  }
+
+  const stores =
+    pageStoreIds !== null
+      ? pageStoreIds.length > 0
+        ? await prisma.store.findMany({
+            where: { id: { in: pageStoreIds } },
+            orderBy: { createdAt: 'desc' },
+            include: {
+              members: {
+                where: { isOwner: true },
+                take: 1,
+                include: {
+                  user: {
+                    select: {
+                      id: true,
+                      name: true,
+                      email: true,
+                      emailVerifiedAt: true,
+                      phone: true,
+                    },
+                  },
+                },
+              },
+            },
+          })
+        : []
+      : await prisma.store.findMany({
+          where: searchWhere,
+          skip: (page - 1) * limit,
+          take: limit,
+          orderBy: { createdAt: 'desc' },
+          include: {
+            members: {
+              where: { isOwner: true },
+              take: 1,
+              include: {
+                user: {
+                  select: {
+                    id: true,
+                    name: true,
+                    email: true,
+                    emailVerifiedAt: true,
+                    phone: true,
+                  },
+                },
+              },
+            },
+          },
+        });
 
   const storeIds = stores.map((s) => s.id);
   const [productCounts, memberCounts, salesCounts] = storeIds.length
@@ -442,11 +552,19 @@ export async function listAdminStores(params: {
   const prodMap = new Map(productCounts.map((r) => [r.storeId, r._count._all]));
   const userMap = new Map(memberCounts.map((r) => [r.storeId, r._count._all]));
   const saleMap = new Map(salesCounts.map((r) => [r.storeId, r._count._all]));
-  const now = new Date();
 
   const items = stores.map((s) => {
     const owner = s.members[0]?.user ?? null;
-    const { effectivePlanCode, effectiveStatus } = computeEffectivePlanCode(s, now);
+    const { effectivePlanCode, effectiveStatus } = computeEffectivePlanCode(
+      s,
+      now,
+      platformConfig.gracePeriodDays
+    );
+    const resolvedGraceEndsAt =
+      s.graceEndsAt ??
+      (effectiveStatus === 'PAST_DUE' && s.currentPeriodEnd && platformConfig.gracePeriodDays > 0
+        ? new Date(s.currentPeriodEnd.getTime() + platformConfig.gracePeriodDays * 86_400_000)
+        : null);
     return {
       id: s.id,
       name: s.name,
@@ -460,7 +578,7 @@ export async function listAdminStores(params: {
       trialEndsAt: s.trialEndsAt?.toISOString() ?? null,
       currentPeriodStart: s.currentPeriodStart?.toISOString() ?? null,
       currentPeriodEnd: s.currentPeriodEnd?.toISOString() ?? null,
-      graceEndsAt: s.graceEndsAt?.toISOString() ?? null,
+      graceEndsAt: resolvedGraceEndsAt?.toISOString() ?? null,
       isActive: s.isActive,
       suspendedReason: s.suspendedReason,
       createdAt: s.createdAt.toISOString(),
@@ -515,10 +633,10 @@ export async function updateAdminStore(
     const targetCode = input.planCode.trim().toUpperCase();
     const planExists = await prisma.planConfig.findUnique({
       where: { code: targetCode },
-      select: { code: true },
+      select: { code: true, isActive: true },
     });
-    if (!planExists) {
-      throw new ApiError(`Plan '${targetCode}' does not exist`, 400);
+    if (!planExists || (targetCode !== 'FREE' && !planExists.isActive)) {
+      throw new ApiError(`Plan '${targetCode}' does not exist or is inactive`, 400);
     }
     nextPlanCode = targetCode;
   }
@@ -531,12 +649,18 @@ export async function updateAdminStore(
       ? input.suspendedReason?.trim() || null
       : existing.suspendedReason;
 
+  // Keep Store.isActive and subscriptionStatus strictly synchronized (H-15)
   if (input.isActive === false || nextStatus === 'SUSPENDED') {
     nextIsActive = false;
     nextStatus = 'SUSPENDED';
-  } else if (input.isActive === true && existing.subscriptionStatus === 'SUSPENDED') {
+  } else if (
+    input.isActive === true ||
+    (input.subscriptionStatus !== undefined && input.subscriptionStatus !== 'SUSPENDED')
+  ) {
     nextIsActive = true;
-    nextStatus = input.subscriptionStatus ?? 'ACTIVE';
+    if (nextStatus === 'SUSPENDED') {
+      nextStatus = 'ACTIVE';
+    }
     nextSuspendedReason = null;
   }
 
@@ -560,22 +684,58 @@ export async function updateAdminStore(
         : null
       : existing.graceEndsAt;
 
-  if (input.extendDays && input.extendDays > 0) {
+  // Clear stale paid/trial period dates when moving a store to FREE (H-15)
+  if (nextPlanCode === 'FREE') {
+    nextTrialEndsAt = null;
+    nextPeriodStart = null;
+    nextPeriodEnd = null;
+    nextGraceEndsAt = null;
+    if (nextStatus === 'TRIALING' || nextStatus === 'PAST_DUE') {
+      nextStatus = 'ACTIVE';
+    }
+  } else if (input.extendDays && input.extendDays > 0 && nextStatus !== 'SUSPENDED') {
     const addMs = input.extendDays * 24 * 60 * 60 * 1000;
     if (nextStatus === 'TRIALING') {
       const base =
         nextTrialEndsAt && nextTrialEndsAt.getTime() > now.getTime() ? nextTrialEndsAt : now;
       nextTrialEndsAt = new Date(base.getTime() + addMs);
+      nextIsActive = true;
+      nextSuspendedReason = null;
     } else {
-      const base =
-        nextPeriodEnd && nextPeriodEnd.getTime() > now.getTime() ? nextPeriodEnd : now;
-      nextPeriodStart = base;
-      nextPeriodEnd = new Date(base.getTime() + addMs);
+      const { periodStart, periodEnd } = computeNextSubscriptionPeriod({
+        currentPlanCode: existing.planCode,
+        currentStatus: existing.subscriptionStatus,
+        currentPeriodEnd: nextPeriodEnd,
+        trialEndsAt: existing.trialEndsAt,
+        targetPlanCode: nextPlanCode,
+        durationDays: input.extendDays,
+        now,
+      });
+      nextPeriodStart = periodStart;
+      nextPeriodEnd = periodEnd;
+      nextTrialEndsAt = null;
       nextStatus = 'ACTIVE';
       nextGraceEndsAt = null;
       nextIsActive = true;
       nextSuspendedReason = null;
     }
+  }
+
+  // Prevent accidentally granting an indefinite (null periodEnd) paid ACTIVE subscription (H-15)
+  const wasAlreadyIndefinitePaidActive =
+    existing.planCode === nextPlanCode &&
+    existing.subscriptionStatus === 'ACTIVE' &&
+    existing.currentPeriodEnd === null;
+  if (
+    nextPlanCode !== 'FREE' &&
+    nextStatus === 'ACTIVE' &&
+    !nextPeriodEnd &&
+    !wasAlreadyIndefinitePaidActive
+  ) {
+    throw new ApiError(
+      'Please specify extension days (e.g. +30d) when activating a paid plan',
+      400
+    );
   }
 
   const result = await prisma.$transaction(async (tx) => {
@@ -604,13 +764,16 @@ export async function updateAdminStore(
     }
 
     let grantInvoiceNumber: string | null = null;
-    if (input.createGrantInvoice && nextPlanCode !== 'FREE' && nextPeriodEnd) {
-      const dateCompact = getMyanmarDateCompact(now);
-      const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
-      grantInvoiceNumber = `SUB-${dateCompact}-${rand}`;
-      await tx.subscriptionInvoice.create({
-        data: {
-          invoiceNumber: grantInvoiceNumber,
+    const grantPeriodEnd = nextStatus === 'TRIALING' ? nextTrialEndsAt : nextPeriodEnd;
+    if (
+      input.createGrantInvoice &&
+      nextPlanCode !== 'FREE' &&
+      nextStatus !== 'SUSPENDED' &&
+      grantPeriodEnd
+    ) {
+      const grantInvoice = await createAdminGrantInvoiceWithRetry(
+        tx,
+        {
           storeId: existing.id,
           planCode: nextPlanCode,
           billingCycle: 'CUSTOM',
@@ -618,17 +781,24 @@ export async function updateAdminStore(
           sourceType: 'ADMIN_GRANT',
           sourceRefId: actorUserId,
           periodStart: nextPeriodStart ?? now,
-          periodEnd: nextPeriodEnd,
+          periodEnd: grantPeriodEnd,
         },
-      });
+        now
+      );
+      grantInvoiceNumber = grantInvoice.invoiceNumber;
     }
+
+    const planOrStatusChanged =
+      nextPlanCode !== existing.planCode ||
+      nextStatus !== existing.subscriptionStatus ||
+      (input.extendDays !== undefined && input.extendDays > 0);
 
     const action =
       existing.isActive && !nextIsActive
         ? 'STORE_SUSPENDED'
         : !existing.isActive && nextIsActive
           ? 'STORE_UNSUSPENDED'
-          : verifiedOwners > 0 && !input.planCode && !input.extendDays
+          : verifiedOwners > 0 && !planOrStatusChanged
             ? 'USER_EMAIL_VERIFIED'
             : 'STORE_PLAN_UPDATED';
 

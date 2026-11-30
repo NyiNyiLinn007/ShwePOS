@@ -1,5 +1,5 @@
 import type { PlanFeatureFlags, PlanFeatureKey } from '@/lib/permissions';
-import { getMyanmarDateParts, parseMyanmarDateBoundary } from '@/lib/utils';
+import { getMyanmarDateKey, getMyanmarDateParts, parseMyanmarDateBoundary } from '@/lib/utils';
 
 export type QuotaKey =
   | 'maxProducts'
@@ -320,8 +320,16 @@ export function clampReportDateRange(params: {
   const todayStr = formatMyanmarCalendarDate(parts.year, parts.month, parts.day);
   const defaultMonthStart = `${parts.year}-${String(parts.month + 1).padStart(2, '0')}-01`;
 
-  let effectiveStartDate = params.startDate?.trim() || defaultMonthStart;
-  let effectiveEndDate = params.endDate?.trim() || todayStr;
+  const rawStart = params.startDate?.trim() || defaultMonthStart;
+  const rawEnd = params.endDate?.trim() || todayStr;
+
+  // Normalize any non-ISO date format (e.g. "Jan 1, 2020", "2020/01/01") into canonical YYYY-MM-DD
+  // in Myanmar time before clamping so lexicographical comparisons can never be bypassed (H-13).
+  const parsedStart = parseMyanmarDateBoundary(rawStart, false);
+  const parsedEnd = parseMyanmarDateBoundary(rawEnd, true);
+
+  let effectiveStartDate = parsedStart ? getMyanmarDateKey(parsedStart) : rawStart;
+  let effectiveEndDate = parsedEnd ? getMyanmarDateKey(parsedEnd) : rawEnd;
 
   if (isUnlimitedQuota(reportHistoryDays) || reportHistoryDays <= 0) {
     return {
@@ -338,6 +346,17 @@ export function clampReportDateRange(params: {
     parts.month,
     parts.day - (reportHistoryDays - 1)
   );
+
+  // Leave unparseable or reversed ranges uncollapsed so callers reject them with HTTP 400
+  if (!parsedStart || !parsedEnd || effectiveStartDate > effectiveEndDate) {
+    return {
+      effectiveStartDate,
+      effectiveEndDate,
+      earliestAllowedDate,
+      reportHistoryDays,
+      wasClamped: false,
+    };
+  }
 
   let wasClamped = false;
   if (effectiveStartDate < earliestAllowedDate) {
@@ -467,12 +486,14 @@ export function evaluateLifecycleTransition(
 
 /**
  * Computes new subscription period [periodStart, periodEnd] when approving a slip or redeeming a voucher.
- * If the store is actively on the SAME plan with remaining days, extends seamlessly from currentPeriodEnd.
+ * If the store is actively on the SAME plan with remaining paid or trial days, extends seamlessly from
+ * the remaining period end so customers never lose paid or trial time.
  */
 export function computeNextSubscriptionPeriod(params: {
   currentPlanCode: string;
   currentStatus: string;
   currentPeriodEnd: Date | null;
+  trialEndsAt?: Date | null;
   targetPlanCode: string;
   durationDays: number;
   now?: Date;
@@ -481,17 +502,29 @@ export function computeNextSubscriptionPeriod(params: {
     currentPlanCode,
     currentStatus,
     currentPeriodEnd,
+    trialEndsAt = null,
     targetPlanCode,
     durationDays,
     now = new Date(),
   } = params;
-  const shouldStack =
-    currentPlanCode === targetPlanCode &&
+
+  const isSamePlan = currentPlanCode === targetPlanCode;
+  const shouldStackPaid =
+    isSamePlan &&
     (currentStatus === 'ACTIVE' || currentStatus === 'PAST_DUE') &&
     currentPeriodEnd !== null &&
     currentPeriodEnd.getTime() > now.getTime();
+  const shouldStackTrial =
+    isSamePlan &&
+    currentStatus === 'TRIALING' &&
+    trialEndsAt !== null &&
+    trialEndsAt.getTime() > now.getTime();
 
-  const periodStart = shouldStack ? currentPeriodEnd! : now;
+  const periodStart = shouldStackPaid
+    ? currentPeriodEnd!
+    : shouldStackTrial
+      ? trialEndsAt!
+      : now;
   const periodEnd = new Date(periodStart.getTime() + durationDays * 24 * 60 * 60 * 1000);
   return { periodStart, periodEnd };
 }

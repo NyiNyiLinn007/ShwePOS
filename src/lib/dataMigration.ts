@@ -778,14 +778,36 @@ async function importUsers(
         ? await tx.storeMember.findFirst({
             where: { storeId, userId: id },
             include: {
-              user: { select: { id: true, email: true, role: true, isActive: true, password: true } },
+              storeRole: { select: { id: true, systemKey: true } },
+              user: {
+                select: {
+                  id: true,
+                  email: true,
+                  role: true,
+                  isActive: true,
+                  isPlatformAdmin: true,
+                  password: true,
+                  storeMemberships: { select: { storeId: true } },
+                },
+              },
             },
           })
         : null) ??
       (await tx.storeMember.findFirst({
         where: { storeId, user: { email } },
         include: {
-          user: { select: { id: true, email: true, role: true, isActive: true, password: true } },
+          storeRole: { select: { id: true, systemKey: true } },
+          user: {
+            select: {
+              id: true,
+              email: true,
+              role: true,
+              isActive: true,
+              isPlatformAdmin: true,
+              password: true,
+              storeMemberships: { select: { storeId: true } },
+            },
+          },
         },
       }));
 
@@ -856,19 +878,41 @@ async function importUsers(
 
     let userId: string;
     if (existing && existingMember) {
-      const updatedUser = await tx.user.update({
-        where: { id: existing.id },
-        data: authChanged ? { ...data, sessionVersion: { increment: 1 } } : data,
-      });
-      await tx.storeMember.update({
-        where: { id: existingMember.id },
-        data: {
-          storeRoleId: targetRoleId,
-          isOwner: targetSystemKey === 'OWNER',
-          isActive,
-        },
-      });
-      userId = updatedUser.id;
+      const hasOtherStores = existing.storeMemberships.some((m) => m.storeId !== storeId);
+      const isProtectedGlobalUser = existing.isPlatformAdmin || hasOtherStores;
+      // Preserve Custom Store Roles (systemKey === null) on round-trip re-import so backups never wipe custom RBAC
+      const keepExistingCustomRole = existingMember.storeRole.systemKey === null;
+      const nextStoreRoleId = keepExistingCustomRole ? existingMember.storeRoleId : targetRoleId;
+      const nextIsOwner = keepExistingCustomRole
+        ? existingMember.isOwner
+        : targetSystemKey === 'OWNER';
+
+      if (isProtectedGlobalUser) {
+        // NEVER overwrite global password/email/isActive/role for multi-branch users or Platform Admins (C-5)
+        await tx.storeMember.update({
+          where: { id: existingMember.id },
+          data: {
+            storeRoleId: nextStoreRoleId,
+            isOwner: nextIsOwner,
+            isActive,
+          },
+        });
+        userId = existing.id;
+      } else {
+        const updatedUser = await tx.user.update({
+          where: { id: existing.id },
+          data: authChanged ? { ...data, sessionVersion: { increment: 1 } } : data,
+        });
+        await tx.storeMember.update({
+          where: { id: existingMember.id },
+          data: {
+            storeRoleId: nextStoreRoleId,
+            isOwner: nextIsOwner,
+            isActive,
+          },
+        });
+        userId = updatedUser.id;
+      }
     } else {
       const createdUser = await tx.user.create({
         data: {
@@ -2237,10 +2281,19 @@ async function importStocktakeItems(
 
 /* ---------- Atomic Transaction Runner ---------- */
 
+export interface ImportDataMigrationOptions {
+  planQuotas?: {
+    maxProducts: number;
+    maxUsers: number;
+    maxMonthlySales?: number;
+  };
+}
+
 export async function importDataMigration(
   prisma: PrismaClient,
   rows: MigrationRows,
-  storeId: string
+  storeId: string,
+  options?: ImportDataMigrationOptions
 ): Promise<Record<string, number>> {
   const run = async (tx: Prisma.TransactionClient): Promise<Record<string, number>> => {
     const maps = createImportMaps();
@@ -2250,6 +2303,38 @@ export async function importDataMigration(
     if (rows.Users) summary.Users = await importUsers(tx, rows.Users, maps, storeId);
     if (rows.Categories) summary.Categories = await importCategories(tx, rows.Categories, maps, storeId);
     if (rows.Products) summary.Products = await importProducts(tx, rows.Products, maps, storeId);
+
+    // Enforce Store Plan Quotas atomically inside transaction so Excel import cannot bypass maxUsers / maxProducts (H-14)
+    if (options?.planQuotas) {
+      const { maxUsers, maxProducts } = options.planQuotas;
+      if ((rows.Users && maxUsers > 0) || (rows.Products && maxProducts > 0)) {
+        await tx.$executeRaw`SELECT 1 FROM "Store" WHERE "id" = ${storeId} FOR UPDATE`;
+      }
+      if (rows.Users && maxUsers > 0) {
+        const activeUsers = await tx.storeMember.count({
+          where: { storeId, isActive: true, user: { isActive: true } },
+        });
+        if (activeUsers > maxUsers) {
+          throw new DataMigrationError(
+            `Import exceeds your plan limit of ${maxUsers} active staff member(s) (would result in ${activeUsers}). Upgrade your plan or reduce active rows in Users sheet.`,
+            [],
+            403
+          );
+        }
+      }
+      if (rows.Products && maxProducts > 0) {
+        const activeProducts = await tx.product.count({
+          where: { storeId, isActive: true },
+        });
+        if (activeProducts > maxProducts) {
+          throw new DataMigrationError(
+            `Import exceeds your plan limit of ${maxProducts} active product(s) (would result in ${activeProducts}). Upgrade your plan or reduce active rows in Products sheet.`,
+            [],
+            403
+          );
+        }
+      }
+    }
     if (rows.ProductUnits) {
       summary.ProductUnits = await importProductUnits(tx, rows.ProductUnits, maps, storeId);
     }

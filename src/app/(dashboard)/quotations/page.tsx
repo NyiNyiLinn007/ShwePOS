@@ -1,6 +1,10 @@
 import prisma from '@/lib/prisma';
 import { requirePagePermission } from '@/lib/pageAuth';
-import { hasCapability } from '@/lib/permissions';
+import {
+  canManageAllQuotations,
+  hasCapability,
+  hasModulePermission,
+} from '@/lib/permissions';
 import { toNumber } from '@/lib/number';
 import { listQuotations } from '@/services/quotationService';
 import { QuotationsClient } from '@/components/quotations/QuotationsClient';
@@ -29,6 +33,17 @@ export default async function QuotationsPage() {
     session.user.store.permissions,
     'viewCostAndProfit',
     session.user.store.isOwner
+  );
+  const canEdit = hasModulePermission(
+    session.user.store.permissions,
+    'quotations',
+    'edit',
+    session.user.store.isOwner
+  );
+  const canManageAll = canManageAllQuotations(
+    session.user.store.permissions,
+    session.user.store.isOwner,
+    session.user.store.roleSystemKey
   );
 
   const [quotations, customers, products, settings] = await Promise.all([
@@ -92,6 +107,9 @@ export default async function QuotationsPage() {
       customers={serializedCustomers}
       products={serializedProducts}
       defaultTaxRate={settings?.taxRate ?? 0}
+      currentUserId={session.user.id}
+      canEdit={canEdit}
+      canManageAll={canManageAll}
     />
   );
 }

@@ -50,6 +50,10 @@ interface SettingsData {
 interface SettingsClientProps {
   initialSettings: SettingsData;
   initialUsers: UserRecord[];
+  canViewUsers?: boolean;
+  canEditSettings?: boolean;
+  canExportData?: boolean;
+  canUseLoyalty?: boolean;
   canUseDataMigration?: boolean;
   currentPlanCode?: string;
 }
@@ -57,6 +61,10 @@ interface SettingsClientProps {
 export function SettingsClient({
   initialSettings,
   initialUsers,
+  canViewUsers = true,
+  canEditSettings = true,
+  canExportData = true,
+  canUseLoyalty = true,
   canUseDataMigration = true,
   currentPlanCode = 'PRO',
 }: SettingsClientProps) {
@@ -490,17 +498,28 @@ export function SettingsClient({
             <h3 className="heading-4" style={{ marginBottom: 4, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
               <Star size={18} strokeWidth={1.75} />
               {t('Loyalty Points Program', 'ဖောက်သည် ပွိုင့်အစီအစဉ်')}
+              {!canUseLoyalty && (
+                <span className="badge badge-warning" style={{ fontSize: 10 }}>
+                  Pro
+                </span>
+              )}
             </h3>
             <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
-              {t('Configure points earning and redemption rates', 'ဝယ်ယူမှုအလိုက် ပွိုင့်ရရှိနှုန်းနှင့် ပြန်လည်အသုံးပြုနှုန်း သတ်မှတ်ပါ')}
+              {canUseLoyalty
+                ? t('Configure points earning and redemption rates', 'ဝယ်ယူမှုအလိုက် ပွိုင့်ရရှိနှုန်းနှင့် ပြန်လည်အသုံးပြုနှုန်း သတ်မှတ်ပါ')
+                : t(
+                    'Loyalty points earning and redemption require the Pro plan. Existing customer point balances are safely preserved.',
+                    'ပွိုင့်အစီအစဉ် အသုံးပြုရန် Pro Plan လိုအပ်ပါသည်။ ဖောက်သည်များ၏ ရှိပြီးသားပွိုင့်များကို လုံခြုံစွာ သိမ်းထားပါသည်။'
+                  )}
             </p>
           </div>
           <div className="input-group" style={{ marginBottom: 'var(--space-md)' }}>
-            <label className="input-label" style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+            <label className="input-label" style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: canUseLoyalty && canEditSettings ? 'pointer' : 'not-allowed', opacity: canUseLoyalty ? 1 : 0.6 }}>
               <input
                 type="checkbox"
                 checked={loyaltyEnabled}
                 onChange={(e) => setLoyaltyEnabled(e.target.checked)}
+                disabled={!canUseLoyalty || !canEditSettings}
                 style={{ width: 18, height: 18, accentColor: 'var(--primary)' }}
               />
               {t('Enable Loyalty Points Program', 'ပွိုင့်အစီအစဉ် ဖွင့်ထားမည်')}
@@ -524,7 +543,7 @@ export function SettingsClient({
                 className="input"
                 value={loyaltyEarnRate}
                 onChange={(e) => setLoyaltyEarnRate(e.target.value)}
-                disabled={!loyaltyEnabled}
+                disabled={!loyaltyEnabled || !canUseLoyalty || !canEditSettings}
                 style={{ fontFamily: 'var(--font-mono)' }}
               />
             </div>
@@ -539,7 +558,7 @@ export function SettingsClient({
                 className="input"
                 value={loyaltyRedeemRate}
                 onChange={(e) => setLoyaltyRedeemRate(e.target.value)}
-                disabled={!loyaltyEnabled}
+                disabled={!loyaltyEnabled || !canUseLoyalty || !canEditSettings}
                 style={{ fontFamily: 'var(--font-mono)' }}
               />
             </div>
@@ -548,7 +567,7 @@ export function SettingsClient({
             <button
               className="btn btn-primary"
               onClick={saveLoyalty}
-              disabled={savingLoyalty}
+              disabled={savingLoyalty || !canUseLoyalty || !canEditSettings}
             >
               {savingLoyalty ? t('Saving...', 'သိမ်းနေသည်...') : t('Save', 'သိမ်းရန်')}
             </button>
@@ -845,12 +864,14 @@ export function SettingsClient({
           </div>
         </div>
 
-        {/* Section 5: User Management */}
-        <UserManagementSection users={users} setUsers={setUsers} />
+        {/* Section 5: User Management (only when role has users:view) */}
+        {canViewUsers && <UserManagementSection users={users} setUsers={setUsers} />}
 
         {/* Section 6: Data Migration */}
         <DataMigrationSection
           canUseDataMigration={canUseDataMigration}
+          canExportData={canExportData}
+          canEditSettings={canEditSettings}
           currentPlanCode={currentPlanCode}
         />
 

@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client';
 import prisma from '@/lib/prisma';
 import { ApiError } from '@/lib/apiAuth';
 import { computeEffectivePlanCode, type PlanFeatureKey } from '@/lib/permissions';
-import { getPlanConfig } from '@/lib/planCache';
+import { getPlanConfig, getPlatformConfig } from '@/lib/planCache';
 import {
   evaluateQuotaUsage,
   getMyanmarCurrentMonthRange,
@@ -52,24 +52,41 @@ export async function assertStoreQuota(params: {
   planQuotas: PlanQuotas;
   quota: EnforceableStoreQuota;
   tx?: DbClient;
+  lockStore?: boolean;
+  additionalCount?: number;
 }): Promise<QuotaUsageEvaluation> {
-  const { storeId, planQuotas, quota, tx = prisma } = params;
+  const {
+    storeId,
+    planQuotas,
+    quota,
+    tx = prisma,
+    lockStore = false,
+    additionalCount = 1,
+  } = params;
+  const increment = Math.max(1, Math.floor(additionalCount));
+
+  const maybeLockStore = async () => {
+    if (lockStore && tx !== prisma) {
+      await tx.$executeRaw`SELECT 1 FROM "Store" WHERE "id" = ${storeId} FOR UPDATE`;
+    }
+  };
 
   if (quota === 'products') {
     const limit = planQuotas.maxProducts;
     if (isUnlimitedQuota(limit)) {
       return evaluateQuotaUsage(0, limit);
     }
+    await maybeLockStore();
     const current = await tx.product.count({
       where: { storeId, isActive: true },
     });
     const evalResult = evaluateQuotaUsage(current, limit);
-    if (evalResult.isAtOrOverLimit) {
+    if (current + increment > limit) {
       throw new ApiError(
         `Active product limit reached (${current}/${limit}). Upgrade your plan to add more products.`,
         403,
         'PLAN_LIMIT_REACHED',
-        { quota: 'maxProducts', current, limit }
+        { quota: 'maxProducts', current, limit, requested: increment }
       );
     }
     return evalResult;
@@ -80,16 +97,17 @@ export async function assertStoreQuota(params: {
     if (isUnlimitedQuota(limit)) {
       return evaluateQuotaUsage(0, limit);
     }
+    await maybeLockStore();
     const current = await tx.storeMember.count({
       where: { storeId, isActive: true, user: { isActive: true } },
     });
     const evalResult = evaluateQuotaUsage(current, limit);
-    if (evalResult.isAtOrOverLimit) {
+    if (current + increment > limit) {
       throw new ApiError(
         `Staff member limit reached (${current}/${limit}). Upgrade your plan to add more staff.`,
         403,
         'PLAN_LIMIT_REACHED',
-        { quota: 'maxUsers', current, limit }
+        { quota: 'maxUsers', current, limit, requested: increment }
       );
     }
     return evalResult;
@@ -100,6 +118,7 @@ export async function assertStoreQuota(params: {
   if (isUnlimitedQuota(limit)) {
     return evaluateQuotaUsage(0, limit);
   }
+  await maybeLockStore();
   const { start, end } = getMyanmarCurrentMonthRange();
   const current = await tx.sale.count({
     where: {
@@ -109,12 +128,12 @@ export async function assertStoreQuota(params: {
     },
   });
   const evalResult = evaluateQuotaUsage(current, limit);
-  if (evalResult.isAtOrOverLimit) {
+  if (current + increment > limit) {
     throw new ApiError(
       `Monthly sales limit reached (${current}/${limit} bills this month). Upgrade your plan to continue selling.`,
       403,
       'PLAN_LIMIT_REACHED',
-      { quota: 'maxMonthlySales', current, limit }
+      { quota: 'maxMonthlySales', current, limit, requested: increment }
     );
   }
   return evalResult;
@@ -122,35 +141,49 @@ export async function assertStoreQuota(params: {
 
 /**
  * Evaluates a user's multi-branch creation entitlement using effective (non-expired) plans
- * across all active stores they own.
+ * across all active stores they own, honoring dynamic maxStores & grace periods (M-8).
  */
-export async function resolveUserStoreBranchEntitlement(userId: string) {
-  const ownedMemberships = await prisma.storeMember.findMany({
-    where: { userId, isOwner: true, isActive: true, store: { isActive: true } },
-    include: {
-      store: {
-        select: {
-          id: true,
-          planCode: true,
-          subscriptionStatus: true,
-          trialEndsAt: true,
-          currentPeriodEnd: true,
-          graceEndsAt: true,
-          plan: { select: { maxStores: true } },
+export async function resolveUserStoreBranchEntitlement(
+  userId: string,
+  tx: DbClient = prisma
+) {
+  const [ownedMemberships, freePlan, platformConfig] = await Promise.all([
+    tx.storeMember.findMany({
+      where: { userId, isOwner: true, isActive: true, store: { isActive: true } },
+      include: {
+        store: {
+          select: {
+            id: true,
+            planCode: true,
+            subscriptionStatus: true,
+            trialEndsAt: true,
+            currentPeriodStart: true,
+            currentPeriodEnd: true,
+            graceEndsAt: true,
+            plan: { select: { maxStores: true, sortOrder: true } },
+          },
         },
       },
-    },
-  });
+    }),
+    getPlanConfig('FREE'),
+    getPlatformConfig(),
+  ]);
 
-  const freePlan = await getPlanConfig('FREE');
   const freeMaxStores = freePlan?.maxStores ?? 1;
+  const now = new Date();
 
   let hasUnlimited = false;
   let maxAllowed = freeMaxStores;
-  let activeBusinessStore: (typeof ownedMemberships)[number]['store'] | null = null;
+  let qualifyingStore: (typeof ownedMemberships)[number]['store'] | null = null;
+  let bestSortOrder = -1;
+  let bestExpiryMs = -1;
 
   for (const membership of ownedMemberships) {
-    const { effectivePlanCode, effectiveStatus } = computeEffectivePlanCode(membership.store);
+    const { effectivePlanCode, effectiveStatus } = computeEffectivePlanCode(
+      membership.store,
+      now,
+      platformConfig.gracePeriodDays
+    );
     const effectiveLimit =
       effectivePlanCode === membership.store.planCode
         ? membership.store.plan.maxStores
@@ -162,11 +195,35 @@ export async function resolveUserStoreBranchEntitlement(userId: string) {
       maxAllowed = effectiveLimit;
     }
 
-    if (
-      effectivePlanCode === 'BUSINESS' &&
-      (effectiveStatus === 'ACTIVE' || effectiveStatus === 'TRIALING')
-    ) {
-      activeBusinessStore = membership.store;
+    const supportsMultiBranch = isUnlimitedQuota(effectiveLimit) || effectiveLimit > 1;
+    const isEligibleStatus =
+      effectiveStatus === 'ACTIVE' ||
+      effectiveStatus === 'TRIALING' ||
+      effectiveStatus === 'PAST_DUE';
+
+    if (supportsMultiBranch && isEligibleStatus && effectivePlanCode !== 'FREE') {
+      const sortOrder = membership.store.plan.sortOrder;
+      const expiryMs =
+        effectiveStatus === 'TRIALING'
+          ? (membership.store.trialEndsAt?.getTime() ?? 0)
+          : effectiveStatus === 'PAST_DUE'
+            ? (membership.store.graceEndsAt?.getTime() ??
+              membership.store.currentPeriodEnd?.getTime() ??
+              0)
+            : (membership.store.currentPeriodEnd?.getTime() ?? Number.MAX_SAFE_INTEGER);
+
+      if (
+        !qualifyingStore ||
+        sortOrder > bestSortOrder ||
+        (sortOrder === bestSortOrder && expiryMs > bestExpiryMs)
+      ) {
+        qualifyingStore = {
+          ...membership.store,
+          subscriptionStatus: effectiveStatus,
+        };
+        bestSortOrder = sortOrder;
+        bestExpiryMs = expiryMs;
+      }
     }
   }
 
@@ -174,7 +231,8 @@ export async function resolveUserStoreBranchEntitlement(userId: string) {
     ownedCount: ownedMemberships.length,
     hasUnlimited,
     maxAllowed,
-    activeBusinessStore,
+    qualifyingStore,
+    activeBusinessStore: qualifyingStore,
   };
 }
 

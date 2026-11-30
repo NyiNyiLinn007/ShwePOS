@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { ApiError, handleApiError, requirePermission, validateCsrf } from '@/lib/apiAuth';
+import { canOverrideOtherShifts } from '@/lib/permissions';
 import { shiftCashMovementSchema } from '@/lib/validations';
 import { roundMoney, toNumber } from '@/lib/number';
 import { summarizeShiftCash } from '@/lib/shiftUtils';
@@ -43,7 +44,12 @@ export async function POST(
       if (shift.status !== 'OPEN') {
         throw new ApiError('Cannot record cash movements on a closed shift', 409);
       }
-      if (shift.userId !== user.id && user.role === 'CASHIER') {
+      const canOverride = canOverrideOtherShifts(
+        user.store.permissions,
+        user.store.isOwner,
+        user.store.roleSystemKey
+      );
+      if (shift.userId !== user.id && !canOverride) {
         throw new ApiError('You can only record cash movements on your own shift', 403);
       }
 

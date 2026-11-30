@@ -19,7 +19,9 @@ export async function POST(request: NextRequest) {
   try {
     const session = await auth();
     if (!session?.user?.id) {
-      return NextResponse.json({ ok: true });
+      const response = NextResponse.json({ ok: true });
+      response.cookies.delete(ACTIVE_STORE_COOKIE);
+      return response;
     }
 
     const tokenVersion =

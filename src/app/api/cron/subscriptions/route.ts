@@ -38,23 +38,44 @@ export async function GET(request: NextRequest) {
     let trialsExpired = 0;
     let enteredGrace = 0;
     let downgradedToFree = 0;
+    let skippedConcurrent = 0;
+    let failedStores = 0;
 
     for (const store of candidateStores) {
-      const transition = evaluateLifecycleTransition(store, platform.gracePeriodDays, now);
-      if (!transition.changed) continue;
+      try {
+        const transition = evaluateLifecycleTransition(store, platform.gracePeriodDays, now);
+        if (!transition.changed) continue;
 
-      await prisma.store.update({
-        where: { id: store.id },
-        data: {
-          planCode: transition.nextPlanCode,
-          subscriptionStatus: transition.nextStatus,
-          graceEndsAt: transition.nextGraceEndsAt,
-        },
-      });
+        // Optimistic concurrency guard: only transition if subscription state & dates
+        // haven't been updated concurrently by a payment approval, voucher, or Super Admin (H-12)
+        const updated = await prisma.store.updateMany({
+          where: {
+            id: store.id,
+            planCode: store.planCode,
+            subscriptionStatus: store.subscriptionStatus,
+            trialEndsAt: store.trialEndsAt,
+            currentPeriodEnd: store.currentPeriodEnd,
+            graceEndsAt: store.graceEndsAt,
+          },
+          data: {
+            planCode: transition.nextPlanCode,
+            subscriptionStatus: transition.nextStatus,
+            graceEndsAt: transition.nextGraceEndsAt,
+          },
+        });
 
-      if (transition.reason === 'TRIAL_EXPIRED') trialsExpired += 1;
-      else if (transition.reason === 'ENTERED_GRACE') enteredGrace += 1;
-      else if (transition.reason === 'GRACE_EXPIRED') downgradedToFree += 1;
+        if (updated.count === 0) {
+          skippedConcurrent += 1;
+          continue;
+        }
+
+        if (transition.reason === 'TRIAL_EXPIRED') trialsExpired += 1;
+        else if (transition.reason === 'ENTERED_GRACE') enteredGrace += 1;
+        else if (transition.reason === 'GRACE_EXPIRED') downgradedToFree += 1;
+      } catch (storeErr) {
+        failedStores += 1;
+        console.error(`[cron/subscriptions] Failed processing store ${store.id}:`, storeErr);
+      }
     }
 
     // Prune expired / consumed OTP tokens older than 24h
@@ -75,6 +96,8 @@ export async function GET(request: NextRequest) {
       trialsExpired,
       enteredGrace,
       downgradedToFree,
+      skippedConcurrent,
+      failedStores,
       prunedVerificationTokens: prunedTokens.count,
     });
   } catch (error) {

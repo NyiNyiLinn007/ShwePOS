@@ -171,7 +171,7 @@ export function AdminVouchersTab({ plans }: AdminVouchersTabProps) {
       {/* Batch Generator Form */}
       <form onSubmit={handleGenerate} className="glass-card" style={{ padding: 'var(--space-lg)' }}>
         <h3 className="heading-4" style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 'var(--space-md)' }}>
-          <Tag size={17} style={{ color: 'var(--accent-primary)' }} />
+          <Tag size={17} style={{ color: 'var(--primary)' }} />
           {t('Generate Prepaid Voucher Batch', 'Prepaid Voucher ကုဒ်အသစ်များ ထုတ်လုပ်ရန်')}
         </h3>
 
@@ -371,6 +371,7 @@ export function AdminVouchersTab({ plans }: AdminVouchersTabProps) {
                   <th>{t('Code', 'ကုဒ်')}</th>
                   <th>{t('Plan / Days', 'Plan / ရက်')}</th>
                   <th>{t('Uses', 'အသုံးပြုကြိမ်')}</th>
+                  <th>{t('Expires', 'သက်တမ်းကုန်ရက်')}</th>
                   <th>{t('Batch / Redeemed By', 'အုပ်စု / သုံးစွဲဆိုင်')}</th>
                   <th>{t('Status', 'အခြေအနေ')}</th>
                   <th style={{ textAlign: 'right' }}>{t('Action', 'လုပ်ဆောင်ချက်')}</th>
@@ -379,6 +380,7 @@ export function AdminVouchersTab({ plans }: AdminVouchersTabProps) {
               <tbody>
                 {vouchers.map((v) => {
                   const exhausted = v.usedCount >= v.maxUses;
+                  const expired = Boolean(v.expiresAt && new Date(v.expiresAt).getTime() < Date.now());
                   return (
                     <tr key={v.id}>
                       <td>
@@ -398,6 +400,9 @@ export function AdminVouchersTab({ plans }: AdminVouchersTabProps) {
                       <td style={{ fontVariantNumeric: 'tabular-nums', fontSize: 'var(--text-xs)' }}>
                         {v.usedCount} / {v.maxUses}
                       </td>
+                      <td style={{ fontVariantNumeric: 'tabular-nums', fontSize: 'var(--text-xs)' }}>
+                        {v.expiresAt ? formatDate(v.expiresAt) : t('No expiry', 'သက်တမ်းမရှိ')}
+                      </td>
                       <td style={{ fontSize: 'var(--text-xs)' }}>
                         <div>{v.batchLabel || '—'}</div>
                         {v.redeemedByStore && (
@@ -411,20 +416,24 @@ export function AdminVouchersTab({ plans }: AdminVouchersTabProps) {
                           className={`badge ${
                             exhausted
                               ? 'badge-neutral'
-                              : v.isActive
-                                ? 'badge-success'
-                                : 'badge-danger'
+                              : expired
+                                ? 'badge-warning'
+                                : v.isActive
+                                  ? 'badge-success'
+                                  : 'badge-danger'
                           }`}
                         >
                           {exhausted
                             ? t('Used', 'သုံးပြီး')
-                            : v.isActive
-                              ? t('Active', 'ဖွင့်ထား')
-                              : t('Disabled', 'ပိတ်ထား')}
+                            : expired
+                              ? t('Expired', 'သက်တမ်းကုန်')
+                              : v.isActive
+                                ? t('Active', 'ဖွင့်ထား')
+                                : t('Disabled', 'ပိတ်ထား')}
                         </span>
                       </td>
                       <td style={{ textAlign: 'right' }}>
-                        {!exhausted && (
+                        {!exhausted && !expired && (
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm"

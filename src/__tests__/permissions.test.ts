@@ -7,11 +7,18 @@ import {
   FREE_PLAN_FEATURES,
   MANAGER_PERMISSIONS,
   OWNER_PERMISSIONS,
+  canManageAllQuotations,
+  canManageCustomerCredit,
+  canOverrideOtherShifts,
+  canProcessSaleRefund,
+  canViewAllStoreSales,
+  canViewAllStoreShifts,
   computeEffectivePlanCode,
   deriveLegacyRole,
   hasCapability,
   hasEffectiveModuleAccess,
   hasModulePermission,
+  isPermissionSubset,
   normalizeRolePermissions,
 } from '@/lib/permissions';
 import {
@@ -42,7 +49,10 @@ import {
   isValidCronBearerToken,
   timingSafeHashEqual,
 } from '@/services/authTokenService';
-import { generateVoucherCodeString } from '@/services/billingService';
+import {
+  generateSubscriptionInvoiceNumber,
+  generateVoucherCodeString,
+} from '@/services/billingService';
 import { isPublicPath } from '@/lib/auth.config';
 
 describe('Custom Store Role & Permission Matrix', () => {
@@ -503,5 +513,157 @@ describe('Billing, Vouchers, Subscription Cron Lifecycle & Cron Auth', () => {
       }).success,
       false
     );
+  });
+});
+
+describe('Audit v3 Security, RBAC, Grace-Period & Report Clamping Invariants', () => {
+  it('enforces isPermissionSubset to block privilege escalation and locks Cashier customer ledger access', () => {
+    assert.equal(isPermissionSubset(CASHIER_PERMISSIONS, MANAGER_PERMISSIONS), true);
+    assert.equal(isPermissionSubset(MANAGER_PERMISSIONS, CASHIER_PERMISSIONS), false);
+    assert.equal(isPermissionSubset(OWNER_PERMISSIONS, MANAGER_PERMISSIONS), false);
+
+    // Capability escalation check: Manager without exportData cannot grant exportData
+    const restrictedManager = normalizeRolePermissions({
+      ...MANAGER_PERMISSIONS,
+      capabilities: { ...MANAGER_PERMISSIONS.capabilities, exportData: false },
+    });
+    assert.equal(isPermissionSubset(MANAGER_PERMISSIONS, restrictedManager), false);
+
+    // Cashier default permissions have customers module disabled (POS-only lookup)
+    assert.deepEqual(CASHIER_PERMISSIONS.modules.customers, {
+      view: false,
+      edit: false,
+      delete: false,
+    });
+
+    // Legacy DB CASHIER rows that still had customers.edit=true must still fail canManageCustomerCredit
+    const legacyCashierWithCustomers = normalizeRolePermissions({
+      ...CASHIER_PERMISSIONS,
+      modules: {
+        ...CASHIER_PERMISSIONS.modules,
+        customers: { view: true, edit: true, delete: false },
+      },
+    });
+    assert.equal(canManageCustomerCredit(legacyCashierWithCustomers, false, 'CASHIER'), false);
+    assert.equal(canManageCustomerCredit(MANAGER_PERMISSIONS, false, 'MANAGER'), true);
+    assert.equal(canManageCustomerCredit(EMPTY_PERMISSIONS, true, 'OWNER'), true);
+  });
+
+  it('evaluates refund, cross-staff sales/shifts, and quotation cancellation RBAC helpers accurately', () => {
+    // Manager with sales:edit + processRefundVoid (without sales:delete) CAN process refunds/voids
+    const managerNoSalesDelete = normalizeRolePermissions({
+      ...MANAGER_PERMISSIONS,
+      modules: {
+        ...MANAGER_PERMISSIONS.modules,
+        sales: { view: true, edit: true, delete: false },
+      },
+      capabilities: {
+        ...MANAGER_PERMISSIONS.capabilities,
+        processRefundVoid: true,
+      },
+    });
+    assert.equal(canProcessSaleRefund(managerNoSalesDelete, false), true);
+
+    // Cashier without processRefundVoid cannot refund even with sales:edit
+    assert.equal(canProcessSaleRefund(CASHIER_PERMISSIONS, false), false);
+    assert.equal(canProcessSaleRefund(EMPTY_PERMISSIONS, true), true);
+
+    // Cross-staff scoping for sales, shifts & quotations
+    assert.equal(canViewAllStoreSales(CASHIER_PERMISSIONS, false, 'CASHIER'), false);
+    assert.equal(canViewAllStoreSales(MANAGER_PERMISSIONS, false, 'MANAGER'), true);
+    assert.equal(canViewAllStoreShifts(CASHIER_PERMISSIONS, false, 'CASHIER'), false);
+    assert.equal(canViewAllStoreShifts(MANAGER_PERMISSIONS, false, 'MANAGER'), true);
+    assert.equal(canOverrideOtherShifts(CASHIER_PERMISSIONS, false, 'CASHIER'), false);
+    assert.equal(canOverrideOtherShifts(MANAGER_PERMISSIONS, false, 'MANAGER'), true);
+    assert.equal(canManageAllQuotations(CASHIER_PERMISSIONS, false, 'CASHIER'), false);
+    assert.equal(canManageAllQuotations(MANAGER_PERMISSIONS, false, 'MANAGER'), true);
+  });
+
+  it('respects configured gracePeriodDays lazily between cron runs and preserves trial days on early payment', () => {
+    const now = new Date('2026-11-29T12:00:00Z');
+
+    // ACTIVE store whose currentPeriodEnd passed 1 day ago (cron hasn't set graceEndsAt yet)
+    // With 3-day grace period configured, store enters PAST_DUE instead of immediate FREE/EXPIRED!
+    const lazyGrace = computeEffectivePlanCode(
+      {
+        planCode: 'PRO',
+        subscriptionStatus: 'ACTIVE',
+        trialEndsAt: null,
+        currentPeriodEnd: new Date('2026-11-28T12:00:00Z'),
+        graceEndsAt: null,
+      },
+      now,
+      3
+    );
+    assert.deepEqual(lazyGrace, { effectivePlanCode: 'PRO', effectiveStatus: 'PAST_DUE' });
+
+    // Once gracePeriodDays also elapsed, lazily falls back to FREE/EXPIRED
+    const expiredAfterLazyGrace = computeEffectivePlanCode(
+      {
+        planCode: 'PRO',
+        subscriptionStatus: 'ACTIVE',
+        trialEndsAt: null,
+        currentPeriodEnd: new Date('2026-11-25T11:00:00Z'),
+        graceEndsAt: null,
+      },
+      now,
+      3
+    );
+    assert.deepEqual(expiredAfterLazyGrace, {
+      effectivePlanCode: 'FREE',
+      effectiveStatus: 'EXPIRED',
+    });
+
+    // Paying for the SAME plan while still on TRIALING preserves remaining trial days
+    const trialEnds = new Date('2026-12-06T12:00:00Z');
+    const earlyTrialUpgrade = computeNextSubscriptionPeriod({
+      currentPlanCode: 'PRO',
+      currentStatus: 'TRIALING',
+      currentPeriodEnd: null,
+      trialEndsAt: trialEnds,
+      targetPlanCode: 'PRO',
+      durationDays: 30,
+      now,
+    });
+    assert.equal(earlyTrialUpgrade.periodStart.toISOString(), trialEnds.toISOString());
+    assert.equal(earlyTrialUpgrade.periodEnd.toISOString(), '2027-01-05T12:00:00.000Z');
+
+    // Subscription invoice numbers use 8 uppercase hex chars for collision resistance
+    assert.match(generateSubscriptionInvoiceNumber(now), /^SUB-20261129-[0-9A-F]{8}$/);
+  });
+
+  it('normalizes non-ISO report dates before clamping and refuses to collapse reversed/invalid ranges', () => {
+    const now = new Date('2026-11-29T18:00:00Z'); // 2026-11-30 MMT
+
+    // Non-ISO string "Jan 1, 2020" would bypass naive lexical comparison ('J' > '2') if not normalized!
+    const nonIso = clampReportDateRange({
+      startDate: 'Jan 1, 2020',
+      endDate: '2026-11-30',
+      reportHistoryDays: 30,
+      now,
+    });
+    assert.equal(nonIso.wasClamped, true);
+    assert.equal(nonIso.effectiveStartDate, '2026-11-01');
+    assert.equal(nonIso.effectiveEndDate, '2026-11-30');
+
+    // Reversed date range (start > end) is NOT silently collapsed to a valid single-day range
+    const reversed = clampReportDateRange({
+      startDate: '2025-05-10',
+      endDate: '2025-05-01',
+      reportHistoryDays: 30,
+      now,
+    });
+    assert.equal(reversed.wasClamped, false);
+    assert.equal(reversed.effectiveStartDate > reversed.effectiveEndDate, true);
+
+    // Invalid date string is preserved so downstream report service returns HTTP 400
+    const invalid = clampReportDateRange({
+      startDate: 'not-a-date',
+      endDate: '2026-11-30',
+      reportHistoryDays: 30,
+      now,
+    });
+    assert.equal(invalid.wasClamped, false);
+    assert.equal(invalid.effectiveStartDate, 'not-a-date');
   });
 });

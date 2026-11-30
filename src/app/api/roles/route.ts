@@ -5,6 +5,7 @@ import { assertPlanFeature } from '@/lib/plans';
 import { createStoreRoleSchema } from '@/lib/validations';
 import {
   hasModulePermission,
+  isPermissionSubset,
   normalizeRolePermissions,
 } from '@/lib/permissions';
 import { logAudit } from '@/services/auditService';
@@ -75,6 +76,13 @@ export async function POST(request: NextRequest) {
     }
 
     const normalizedPermissions = normalizeRolePermissions(parsed.data.permissions);
+    if (!user.store.isOwner && !isPermissionSubset(normalizedPermissions, user.store.permissions)) {
+      throw new ApiError(
+        'You cannot create a role with permissions or capabilities that you do not possess',
+        403,
+        'ROLE_PERMISSION_DENIED'
+      );
+    }
 
     const created = await prisma.storeRole.create({
       data: {

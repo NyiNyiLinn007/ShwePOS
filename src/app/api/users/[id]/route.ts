@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs';
 import { ApiError, requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
 import { assertStoreQuota } from '@/lib/plans';
 import { updateUserSchema } from '@/lib/validations';
-import { deriveLegacyRole, normalizeRolePermissions } from '@/lib/permissions';
+import { deriveLegacyRole, isPermissionSubset, normalizeRolePermissions } from '@/lib/permissions';
 import { logAudit } from '@/services/auditService';
 
 function mapRoleKeyFromLegacy(legacyRole: string): 'OWNER' | 'MANAGER' | 'CASHIER' {
@@ -60,17 +60,23 @@ export async function PUT(
 
     const nextIsOwner = targetRole.systemKey === 'OWNER';
     const nextMemberActive = parsed.isActive !== undefined ? parsed.isActive : membership.isActive;
-
-    if (!membership.isActive && nextMemberActive) {
-      await assertStoreQuota({
-        storeId: operator.storeId,
-        planQuotas: operator.store.planQuotas,
-        quota: 'users',
-      });
-    }
+    const targetPerms = normalizeRolePermissions(targetRole.permissions);
 
     if ((nextIsOwner || membership.isOwner) && !operator.store.isOwner) {
       throw new ApiError('Only store owners can modify Owner accounts or roles', 403);
+    }
+
+    if (!operator.store.isOwner && targetRole.id !== membership.storeRoleId) {
+      if (id === operator.id) {
+        throw new ApiError('You cannot change your own role', 403, 'ROLE_PERMISSION_DENIED');
+      }
+      if (!isPermissionSubset(targetPerms, operator.store.permissions)) {
+        throw new ApiError(
+          'You cannot assign a role with permissions exceeding your own',
+          403,
+          'ROLE_PERMISSION_DENIED'
+        );
+      }
     }
 
     if (id === operator.id) {
@@ -80,6 +86,20 @@ export async function PUT(
       if (membership.isOwner && !nextIsOwner) {
         throw new ApiError('You cannot remove your own Owner role', 400);
       }
+    }
+
+    // Protect Platform Super Admin credentials from tenant-level takeover (C-7)
+    const isProtectedPlatformAdmin = existing.isPlatformAdmin && !operator.isPlatformAdmin;
+    const requestedGlobalCredentialChange =
+      Boolean(parsed.password && parsed.password.trim().length > 0) ||
+      (parsed.email !== undefined && parsed.email.toLowerCase().trim() !== existing.email) ||
+      (parsed.name !== undefined && parsed.name !== existing.name) ||
+      (parsed.phone !== undefined && (parsed.phone || null) !== existing.phone);
+    if (isProtectedPlatformAdmin && requestedGlobalCredentialChange) {
+      throw new ApiError(
+        'Platform Administrator account credentials cannot be modified from a store',
+        403
+      );
     }
 
     // Check whether this user belongs to unrelated stores (protects shared multi-store credentials)
@@ -99,7 +119,7 @@ export async function PUT(
     );
 
     const email = parsed.email ? parsed.email.toLowerCase().trim() : undefined;
-    if (!hasUnrelatedStore && email && email !== existing.email) {
+    if (!hasUnrelatedStore && !isProtectedPlatformAdmin && email && email !== existing.email) {
       const emailTaken = await prisma.user.findUnique({ where: { email } });
       if (emailTaken) {
         return NextResponse.json(
@@ -112,11 +132,11 @@ export async function PUT(
     const nextLegacyRole = deriveLegacyRole(
       targetRole.systemKey,
       nextIsOwner,
-      normalizeRolePermissions(targetRole.permissions)
+      targetPerms
     );
 
     const userUpdateData: Record<string, unknown> = {};
-    if (!hasUnrelatedStore) {
+    if (!hasUnrelatedStore && !isProtectedPlatformAdmin) {
       if (parsed.name !== undefined) userUpdateData.name = parsed.name;
       if (email !== undefined) userUpdateData.email = email;
       if (parsed.phone !== undefined) userUpdateData.phone = parsed.phone || null;
@@ -128,6 +148,9 @@ export async function PUT(
         if (parsed.isActive !== undefined) {
           userUpdateData.isActive = parsed.isActive;
         }
+      } else if (nextMemberActive && !existing.isActive) {
+        // Re-enable global User.isActive when reactivating a multi-branch user whose account was disabled (M-7)
+        userUpdateData.isActive = true;
       }
     }
 
@@ -148,6 +171,16 @@ export async function PUT(
     }
 
     const updated = await prisma.$transaction(async (tx) => {
+      if (!membership.isActive && nextMemberActive) {
+        await assertStoreQuota({
+          storeId: operator.storeId,
+          planQuotas: operator.store.planQuotas,
+          quota: 'users',
+          tx,
+          lockStore: true,
+        });
+      }
+
       if (demotingOrDeactivatingOwner) {
         const remainingOwners = await tx.storeMember.count({
           where: {
@@ -293,7 +326,9 @@ export async function DELETE(
         where: { id },
         data: {
           sessionVersion: { increment: 1 },
-          ...(otherActiveMemberships === 0 ? { isActive: false } : {}),
+          ...(otherActiveMemberships === 0 && !membership.user.isPlatformAdmin
+            ? { isActive: false }
+            : {}),
         },
       });
 

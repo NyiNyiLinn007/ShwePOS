@@ -12,7 +12,13 @@ import { setActiveCustomerDisplayStoreId } from '@/lib/customerDisplayChannel';
  */
 const SETTINGS_FRESH_MS = 5 * 60 * 1000;
 
-export function SettingsInitializer({ activeStoreId }: { activeStoreId?: string }) {
+export function SettingsInitializer({
+  activeStoreId,
+  activeUserId,
+}: {
+  activeStoreId?: string;
+  activeUserId?: string;
+}) {
   const updateSettings = useSettingsStore((s) => s.updateSettings);
   const setLoaded = useSettingsStore((s) => s.setLoaded);
   const resetForStore = useSettingsStore((s) => s.resetForStore);
@@ -20,8 +26,8 @@ export function SettingsInitializer({ activeStoreId }: { activeStoreId?: string 
   useEffect(() => {
     if (activeStoreId) {
       setActiveCustomerDisplayStoreId(activeStoreId);
-      useCartStore.getState().syncStoreScope(activeStoreId);
-      useOfflineQueueStore.getState().syncStoreScope(activeStoreId);
+      useCartStore.getState().syncStoreScope(activeStoreId, activeUserId);
+      useOfflineQueueStore.getState().syncStoreScope(activeStoreId, activeUserId);
     }
 
     const { loaded, lastSyncedAt, storeId: cachedStoreId } = useSettingsStore.getState();
@@ -70,7 +76,7 @@ export function SettingsInitializer({ activeStoreId }: { activeStoreId?: string 
     };
 
     void fetchSettings();
-  }, [activeStoreId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeStoreId, activeUserId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return null;
 }

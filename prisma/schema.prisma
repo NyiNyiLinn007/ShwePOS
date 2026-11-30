@@ -175,7 +175,9 @@ model SubscriptionRequest {
   submittedBy User  @relation("SubReqSubmittedBy", fields: [submittedByUserId], references: [id])
   reviewedBy  User? @relation("SubReqReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
 
-  @@unique([paymentProvider, transactionRef])
+  // Note: active-request uniqueness (PENDING/APPROVED) is enforced via PostgreSQL partial unique index
+  // "SubscriptionRequest_active_provider_ref_uidx" so previously REJECTED typos can be resubmitted (H-11).
+  @@index([paymentProvider, transactionRef])
   @@index([storeId, createdAt])
   @@index([status, createdAt])
 }

@@ -13,6 +13,10 @@ import { loginCredentialsSchema } from '@/lib/validations';
 class EmailNotVerifiedError extends CredentialsSignin {
   code = 'EMAIL_NOT_VERIFIED';
 }
+
+class StoreSuspendedError extends CredentialsSignin {
+  code = 'STORE_SUSPENDED';
+}
 import {
   consumeRateLimit,
   getClientIp,
@@ -99,6 +103,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           user.storeMemberships.find((m) => m.storeId === user.defaultStoreId)?.storeId ??
           user.storeMemberships[0]?.storeId ??
           null;
+
+        if (!user.isPlatformAdmin && resolvedStoreId === null) {
+          throw new StoreSuspendedError();
+        }
 
         // Bump sessionVersion and update lastLoginAt on every successful login
         // This invalidates any existing JWT tokens with older sessionVersion

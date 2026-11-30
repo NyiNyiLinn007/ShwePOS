@@ -48,10 +48,12 @@ export interface SyncQueueResult {
 
 interface OfflineQueueState {
   storeId: string | null;
+  scopeKey: string | null;
   queuedSales: QueuedSalePayload[];
   failedSales: FailedQueuedSale[];
   isSyncing: boolean;
-  syncStoreScope: (storeId: string) => void;
+  syncStoreScope: (storeId: string, userId?: string) => void;
+  detachOnLogout: () => void;
   enqueueSale: (sale: QueuedSalePayload) => void;
   removeQueuedSale: (clientSaleId: string) => void;
   retryFailedSale: (clientSaleId: string) => void;
@@ -102,25 +104,58 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
   persist(
     (set, get) => ({
       storeId: null,
+      scopeKey: null,
       queuedSales: [],
       failedSales: [],
       isSyncing: false,
 
-      syncStoreScope: (nextStoreId: string) => {
+      syncStoreScope: (nextStoreId: string, userId?: string) => {
+        const nextScopeKey = userId ? `${nextStoreId}:${userId}` : nextStoreId;
         const state = get();
-        if (state.storeId === nextStoreId) return;
-        if (state.storeId) {
-          // Persist previous store's offline queue bucket so offline bills are never lost or cross-posted
-          writeStoreQueueBucket(state.storeId, state.queuedSales, state.failedSales);
-          const nextBucket = readStoreQueueBucket(nextStoreId);
+        const prevScopeKey = state.scopeKey ?? state.storeId;
+        if (prevScopeKey === nextScopeKey && state.storeId === nextStoreId) return;
+
+        if (prevScopeKey && prevScopeKey !== nextScopeKey) {
+          // Persist previous store/user offline queue bucket so offline bills are never lost or cross-posted
+          writeStoreQueueBucket(prevScopeKey, state.queuedSales, state.failedSales);
+          const nextBucket = readStoreQueueBucket(nextScopeKey);
           set({
             storeId: nextStoreId,
+            scopeKey: nextScopeKey,
             queuedSales: nextBucket.queuedSales,
             failedSales: nextBucket.failedSales,
           });
+        } else if (!prevScopeKey) {
+          // On fresh hydration/login, restore this store+user's saved offline bucket if active list is empty
+          if (state.queuedSales.length === 0 && state.failedSales.length === 0) {
+            const nextBucket = readStoreQueueBucket(nextScopeKey);
+            set({
+              storeId: nextStoreId,
+              scopeKey: nextScopeKey,
+              queuedSales: nextBucket.queuedSales,
+              failedSales: nextBucket.failedSales,
+            });
+          } else {
+            set({ storeId: nextStoreId, scopeKey: nextScopeKey });
+          }
         } else {
-          set({ storeId: nextStoreId });
+          set({ storeId: nextStoreId, scopeKey: nextScopeKey });
         }
+      },
+
+      detachOnLogout: () => {
+        const state = get();
+        const prevScopeKey = state.scopeKey ?? state.storeId;
+        if (prevScopeKey && (state.queuedSales.length > 0 || state.failedSales.length > 0)) {
+          writeStoreQueueBucket(prevScopeKey, state.queuedSales, state.failedSales);
+        }
+        set({
+          storeId: null,
+          scopeKey: null,
+          queuedSales: [],
+          failedSales: [],
+          isSyncing: false,
+        });
       },
 
       enqueueSale: (sale) => {
@@ -177,12 +212,17 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
         let lastError: string | null = null;
 
         try {
+          const activeStoreId = get().storeId;
           for (const item of [...state.queuedSales]) {
             try {
+              const payloadWithStore =
+                activeStoreId && !item.payload.expectedStoreId
+                  ? { ...item.payload, expectedStoreId: activeStoreId }
+                  : item.payload;
               const res = await fetch('/api/sales', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(item.payload),
+                body: JSON.stringify(payloadWithStore),
               });
               const contentType = res.headers.get('content-type') || '';
               if (res.redirected || (res.ok && !contentType.includes('application/json'))) {
@@ -197,9 +237,11 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
                 synced += 1;
               } else {
                 let errMsg = `HTTP ${res.status}`;
+                let errCode = '';
                 try {
                   const errBody = await res.json();
                   if (errBody?.error) errMsg = String(errBody.error);
+                  if (errBody?.code) errCode = String(errBody.code);
                 } catch {
                   // keep HTTP status fallback
                 }
@@ -207,21 +249,61 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
 
                 const isPermanentConflict =
                   res.status === 409 &&
+                  errCode !== 'STORE_MISMATCH' &&
                   (/quotation/i.test(errMsg) ||
                     /order total changed/i.test(errMsg) ||
                     /usage limit/i.test(errMsg));
 
-                if (res.status === 401 || res.status === 403) {
+                if (res.status === 401) {
                   // Session expired — KEEP in queue and pause sync until user re-authenticates
                   authRequired = true;
                   failed += 1;
                   break;
+                } else if (res.status === 403) {
+                  // Non-auth 403 (plan quota, plan feature lock, role/capability denial):
+                  // NEVER misclassify as session expired; record lastError and avoid head-of-line blocking valid bills
+                  if (errCode === 'PLAN_LIMIT_REACHED') {
+                    set((prev) => ({
+                      queuedSales: prev.queuedSales.map((q) =>
+                        q.clientSaleId === item.clientSaleId ? { ...q, lastError: errMsg } : q
+                      ),
+                    }));
+                    failed += 1;
+                    break;
+                  }
+                  if (errCode === 'CAPABILITY_DENIED' || errCode === 'ROLE_PERMISSION_DENIED') {
+                    set((prev) => ({
+                      queuedSales: prev.queuedSales.filter(
+                        (q) => q.clientSaleId !== item.clientSaleId
+                      ),
+                      failedSales: [
+                        {
+                          ...item,
+                          lastError: errMsg,
+                          errorMessage: errMsg,
+                          failedAt: new Date().toISOString(),
+                        },
+                        ...prev.failedSales.filter((f) => f.clientSaleId !== item.clientSaleId),
+                      ].slice(0, 50),
+                    }));
+                    failed += 1;
+                    continue;
+                  }
+                  // PLAN_FEATURE_LOCKED or store-specific 403 — keep safely in queue with error message and continue syncing other bills
+                  set((prev) => ({
+                    queuedSales: prev.queuedSales.map((q) =>
+                      q.clientSaleId === item.clientSaleId ? { ...q, lastError: errMsg } : q
+                    ),
+                  }));
+                  failed += 1;
+                  continue;
                 } else if (
+                  errCode === 'STORE_MISMATCH' ||
                   (res.status === 409 && !isPermanentConflict) ||
                   res.status === 429 ||
                   res.status >= 500
                 ) {
-                  // Recoverable conflict (e.g., open shift required / stock restock / rate limit / transient 5xx)
+                  // Recoverable conflict (store switched in another tab / open shift required / stock restock / transient 5xx)
                   // KEEP in queuedSales and record lastError so user can inspect, resolve, retry, or discard
                   set((prev) => ({
                     queuedSales: prev.queuedSales.map((q) =>
@@ -229,6 +311,9 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
                     ),
                   }));
                   failed += 1;
+                  if (errCode === 'STORE_MISMATCH') {
+                    break;
+                  }
                 } else {
                   // 400/422 validation or permanent 409 conflict — move to persistent failedSales review list
                   set((prev) => ({
@@ -264,6 +349,7 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
       name: 'shwepos-offline-sales-queue',
       partialize: (state) => ({
         storeId: state.storeId,
+        scopeKey: state.scopeKey,
         queuedSales: state.queuedSales,
         failedSales: state.failedSales,
       }),

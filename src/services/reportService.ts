@@ -106,7 +106,10 @@ export async function generateSalesAndProfitReport(
 
   const diffMs = end.getTime() - start.getTime();
   const diffDays = diffMs / (1000 * 60 * 60 * 24);
-  if (diffDays < 0 || diffDays > 366) {
+  if (diffDays < 0) {
+    throw new ApiError('Start date cannot be after end date', 400);
+  }
+  if (diffDays > 366) {
     throw new ApiError('Date range cannot exceed 366 days', 400);
   }
 

@@ -41,7 +41,10 @@ const sessionDetailInclude = {
   },
 };
 
-export async function listStocktakeSessions(storeId: string): Promise<StocktakeSessionDTO[]> {
+export async function listStocktakeSessions(
+  storeId: string,
+  canViewCost = true
+): Promise<StocktakeSessionDTO[]> {
   const sessions = await prisma.stocktakeSession.findMany({
     where: { storeId },
     include: {
@@ -54,11 +57,12 @@ export async function listStocktakeSessions(storeId: string): Promise<StocktakeS
   });
   return serializePrismaData(sessions).map((s) => ({
     ...s,
+    totalVarianceValue: canViewCost ? s.totalVarianceValue : 0,
     status: s.status as StocktakeSessionDTO['status'],
   }));
 }
 
-export async function getStocktakeSession(id: string, storeId: string) {
+export async function getStocktakeSession(id: string, storeId: string, canViewCost = true) {
   const session = await prisma.stocktakeSession.findFirst({
     where: { id, storeId },
     include: sessionDetailInclude,
@@ -66,7 +70,19 @@ export async function getStocktakeSession(id: string, storeId: string) {
   if (!session) {
     throw new ApiError('Stocktake session not found', 404);
   }
-  return serializePrismaData(session);
+  const serialized = serializePrismaData(session);
+  if (!canViewCost) {
+    return {
+      ...serialized,
+      totalVarianceValue: 0,
+      items: serialized.items.map((item) => ({
+        ...item,
+        unitCost: 0,
+        varianceValue: 0,
+      })),
+    };
+  }
+  return serialized;
 }
 
 export async function createStocktakeSession(input: CreateStocktakeInput, user: AuthUser) {

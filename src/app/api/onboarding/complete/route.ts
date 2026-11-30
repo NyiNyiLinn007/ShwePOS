@@ -22,22 +22,15 @@ export async function POST(request: NextRequest) {
 
     const data = parsed.data;
     await prisma.$transaction(async (tx) => {
-      if (data.businessName) {
-        await tx.store.update({
-          where: { id: user.storeId },
-          data: {
-            name: data.businessName,
-            phone: data.phone !== undefined ? data.phone || null : undefined,
-            address: data.address !== undefined ? data.address || null : undefined,
-            onboardingCompleted: true,
-          },
-        });
-      } else {
-        await tx.store.update({
-          where: { id: user.storeId },
-          data: { onboardingCompleted: true },
-        });
-      }
+      await tx.store.update({
+        where: { id: user.storeId },
+        data: {
+          ...(data.businessName ? { name: data.businessName } : {}),
+          ...(data.phone !== undefined ? { phone: data.phone || null } : {}),
+          ...(data.address !== undefined ? { address: data.address || null } : {}),
+          onboardingCompleted: true,
+        },
+      });
 
       await tx.settings.upsert({
         where: { storeId: user.storeId },

@@ -272,7 +272,7 @@ export function BillingClient({ initialData, canEditBilling }: BillingClientProp
       <div className="page-header">
         <div className="page-title-group">
           <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <CreditCard size={22} strokeWidth={1.75} style={{ color: 'var(--accent-primary)' }} />
+            <CreditCard size={22} strokeWidth={1.75} style={{ color: 'var(--primary)' }} />
             {t('Subscription & Billing', 'Plan စာရင်းသွင်းမှုနှင့် ငွေပေးချေခြင်း')}
           </h1>
           <p className="page-subtitle mm-text">
@@ -321,7 +321,7 @@ export function BillingClient({ initialData, canEditBilling }: BillingClientProp
                 <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>
                   {formatDate(expiryDate)}
                   {daysRemaining !== null && (
-                    <span style={{ color: 'var(--accent-primary)', marginLeft: 6 }}>
+                    <span style={{ color: 'var(--primary)', marginLeft: 6 }}>
                       ({daysRemaining}d)
                     </span>
                   )}
@@ -364,7 +364,7 @@ export function BillingClient({ initialData, canEditBilling }: BillingClientProp
                         ? 'var(--danger)'
                         : m.stat.percentUsed >= 80
                           ? 'var(--warning)'
-                          : 'var(--accent-primary)',
+                          : 'var(--primary)',
                     }}
                   />
                 </div>
@@ -391,7 +391,7 @@ export function BillingClient({ initialData, canEditBilling }: BillingClientProp
             >
               <div>
                 <h3 className="heading-4" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Sparkles size={17} style={{ color: 'var(--accent-primary)' }} />
+                  <Sparkles size={17} style={{ color: 'var(--primary)' }} />
                   {t('Upgrade or Renew via KBZPay / WavePay', 'KBZPay / WavePay ဖြင့် အဆင့်မြှင့် / သက်တမ်းတိုးမည်')}
                 </h3>
                 <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 2 }}>
@@ -435,8 +435,8 @@ export function BillingClient({ initialData, canEditBilling }: BillingClientProp
                 style={{
                   padding: '10px 14px',
                   borderRadius: 'var(--radius-md)',
-                  background: 'color-mix(in srgb, var(--accent-primary) 10%, var(--bg-tertiary))',
-                  border: '1px solid color-mix(in srgb, var(--accent-primary) 35%, var(--border-default))',
+                  background: 'color-mix(in srgb, var(--primary) 10%, var(--bg-tertiary))',
+                  border: '1px solid color-mix(in srgb, var(--primary) 35%, var(--border-default))',
                   display: 'flex',
                   justifyContent: 'space-between',
                   alignItems: 'center',
@@ -445,7 +445,7 @@ export function BillingClient({ initialData, canEditBilling }: BillingClientProp
                 <span style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>
                   {t('Amount Payable', 'ပေးချေရမည့် ပမာဏ')}
                 </span>
-                <strong style={{ fontSize: '1.2rem', fontVariantNumeric: 'tabular-nums', color: 'var(--accent-primary)' }}>
+                <strong style={{ fontSize: '1.2rem', fontVariantNumeric: 'tabular-nums', color: 'var(--primary)' }}>
                   {formatCurrency(payableMmk)}
                 </strong>
               </div>
@@ -639,7 +639,7 @@ export function BillingClient({ initialData, canEditBilling }: BillingClientProp
               >
                 <div>
                   <h3 className="heading-4" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <Tag size={17} style={{ color: 'var(--accent-primary)' }} />
+                    <Tag size={17} style={{ color: 'var(--primary)' }} />
                     {t('Redeem Prepaid Voucher', 'Prepaid Voucher ကုဒ် အသုံးပြုမည်')}
                   </h3>
                   <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 2 }}>

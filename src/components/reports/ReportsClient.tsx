@@ -267,12 +267,20 @@ function PieTooltip({
 /* ---------- Component ---------- */
 
 interface ReportsClientProps {
+  storeId?: string;
   canUseAdvancedReports?: boolean;
+  canViewCostAndProfit?: boolean;
+  canExportData?: boolean;
+  canCreatePurchase?: boolean;
   currentPlanCode?: string;
 }
 
 export function ReportsClient({
+  storeId,
   canUseAdvancedReports = true,
+  canViewCostAndProfit = true,
+  canExportData = true,
+  canCreatePurchase = true,
   currentPlanCode = 'PRO',
 }: ReportsClientProps) {
   const { language, t } = useI18n();
@@ -393,23 +401,27 @@ export function ReportsClient({
           </p>
         </div>
         <div className="page-actions" style={{ display: 'flex', gap: 'var(--space-sm)' }}>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={!data}
-            onClick={() => {
-              if (!data) return;
-              downloadReportCsv(data, activeRange.start, activeRange.end);
-              addToast(
-                t('Report exported to CSV', 'အစီရင်ခံစာ CSV ထုတ်ယူပြီးပါပြီ'),
-                'success'
-              );
-            }}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-          >
-            <Download size={15} strokeWidth={1.75} />
-            {t('Export CSV', 'CSV ထုတ်ရန်')}
-          </button>
+          {canExportData && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={!data}
+              onClick={() => {
+                if (!data) return;
+                const effectiveStart = data.planLimit?.effectiveStartDate || activeRange.start;
+                const effectiveEnd = data.planLimit?.effectiveEndDate || activeRange.end;
+                downloadReportCsv(data, effectiveStart, effectiveEnd);
+                addToast(
+                  t('Report exported to CSV', 'အစီရင်ခံစာ CSV ထုတ်ယူပြီးပါပြီ'),
+                  'success'
+                );
+              }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <Download size={15} strokeWidth={1.75} />
+              {t('Export CSV', 'CSV ထုတ်ရန်')}
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-primary"
@@ -525,12 +537,12 @@ export function ReportsClient({
               padding: '10px 14px',
               marginBottom: 'var(--space-md)',
               borderRadius: 'var(--radius-md)',
-              background: 'color-mix(in srgb, var(--accent-primary) 12%, var(--bg-secondary))',
-              border: '1px solid color-mix(in srgb, var(--accent-primary) 35%, var(--border-default))',
+              background: 'color-mix(in srgb, var(--primary) 12%, var(--bg-secondary))',
+              border: '1px solid color-mix(in srgb, var(--primary) 35%, var(--border-default))',
               fontSize: 'var(--text-xs)',
             }}
           >
-            <Info size={15} style={{ color: 'var(--accent-primary)', flexShrink: 0 }} />
+            <Info size={15} style={{ color: 'var(--primary)', flexShrink: 0 }} />
             <span>
               {language === 'mm'
                 ? `${currentPlanCode} Plan တွင် နောက်ဆုံး ${data.planLimit.reportHistoryDays} ရက်စာ (${data.planLimit.earliestAllowedDate} မှစ၍) အစီရင်ခံစာကိုသာ ကြည့်နိုင်ပါသည်။ အကန့်အသတ်မရှိ ကြည့်ရန် Pro Plan အဆင့်မြှင့်တင်ပါ။`
@@ -541,19 +553,27 @@ export function ReportsClient({
 
         {activeTab === 'inventory' &&
           (canUseAdvancedReports ? (
-            <InventoryAnalyticsTab />
+            <InventoryAnalyticsTab
+              storeId={storeId}
+              canViewCostAndProfit={canViewCostAndProfit}
+              canCreatePurchase={canCreatePurchase}
+            />
           ) : (
             <PlanUpgradeGate feature="advancedReports" currentPlanCode={currentPlanCode} />
           ))}
         {activeTab === 'aging' &&
           (canUseAdvancedReports ? (
-            <AgingReportTab />
+            <AgingReportTab canExportData={canExportData} />
           ) : (
             <PlanUpgradeGate feature="advancedReports" currentPlanCode={currentPlanCode} />
           ))}
         {activeTab === 'cashier' &&
           (canUseAdvancedReports ? (
-            <CashierPerformanceTab startDate={activeRange.start} endDate={activeRange.end} />
+            <CashierPerformanceTab
+              startDate={activeRange.start}
+              endDate={activeRange.end}
+              canExportData={canExportData}
+            />
           ) : (
             <PlanUpgradeGate feature="advancedReports" currentPlanCode={currentPlanCode} />
           ))}
@@ -590,17 +610,19 @@ export function ReportsClient({
                   )}
                 </div>
               </div>
-              <div className="stat-card">
-                <div className="stat-icon" style={{ background: 'var(--success-light)', color: 'var(--success)' }}>
-                  <TrendingUp size={20} strokeWidth={1.75} />
-                </div>
-                <div className="stat-content">
-                  <div className="stat-label">{t('Gross Profit', 'အကြမ်းအမြတ်')}</div>
-                  <div className="stat-value" style={{ color: data.summary.totalProfit >= 0 ? 'var(--success)' : 'var(--danger)' }}>
-                    {formatCurrency(data.summary.totalProfit)}
+              {canViewCostAndProfit && (
+                <div className="stat-card">
+                  <div className="stat-icon" style={{ background: 'var(--success-light)', color: 'var(--success)' }}>
+                    <TrendingUp size={20} strokeWidth={1.75} />
+                  </div>
+                  <div className="stat-content">
+                    <div className="stat-label">{t('Gross Profit', 'အကြမ်းအမြတ်')}</div>
+                    <div className="stat-value" style={{ color: data.summary.totalProfit >= 0 ? 'var(--success)' : 'var(--danger)' }}>
+                      {formatCurrency(data.summary.totalProfit)}
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
               <div className="stat-card">
                 <div className="stat-icon" style={{ background: 'var(--danger-light)', color: 'var(--danger)' }}>
                   <Wallet size={20} strokeWidth={1.75} />
@@ -610,25 +632,27 @@ export function ReportsClient({
                   <div className="stat-value">{formatCurrency(data.summary.totalExpenses ?? 0)}</div>
                 </div>
               </div>
-              <div className="stat-card">
-                <div className="stat-icon" style={{ background: 'rgba(6,182,212,0.12)', color: '#06B6D4' }}>
-                  <DollarSign size={20} strokeWidth={1.75} />
-                </div>
-                <div className="stat-content">
-                  <div className="stat-label">{t('Net Profit', 'အသားတင်အမြတ်')}</div>
-                  <div
-                    className="stat-value"
-                    style={{
-                      color:
-                        (data.summary.netProfit ?? data.summary.totalProfit) >= 0
-                          ? 'var(--success)'
-                          : 'var(--danger)',
-                    }}
-                  >
-                    {formatCurrency(data.summary.netProfit ?? data.summary.totalProfit)}
+              {canViewCostAndProfit && (
+                <div className="stat-card">
+                  <div className="stat-icon" style={{ background: 'rgba(6,182,212,0.12)', color: '#06B6D4' }}>
+                    <DollarSign size={20} strokeWidth={1.75} />
+                  </div>
+                  <div className="stat-content">
+                    <div className="stat-label">{t('Net Profit', 'အသားတင်အမြတ်')}</div>
+                    <div
+                      className="stat-value"
+                      style={{
+                        color:
+                          (data.summary.netProfit ?? data.summary.totalProfit) >= 0
+                            ? 'var(--success)'
+                            : 'var(--danger)',
+                      }}
+                    >
+                      {formatCurrency(data.summary.netProfit ?? data.summary.totalProfit)}
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
               <div className="stat-card">
                 <div className="stat-icon" style={{ background: 'var(--info-light)', color: 'var(--info)' }}>
                   <Receipt size={20} strokeWidth={1.75} />
@@ -900,8 +924,12 @@ export function ReportsClient({
                           <th>{t('Product', 'ကုန်ပစ္စည်း')}</th>
                           <th style={{ textAlign: 'right' }}>{t('Qty Sold', 'ရောင်းအရေအတွက်')}</th>
                           <th style={{ textAlign: 'right' }}>{t('Revenue', 'ဝင်ငွေ')}</th>
-                          <th style={{ textAlign: 'right' }}>{t('Profit', 'အမြတ်')}</th>
-                          <th style={{ textAlign: 'right' }}>{t('Margin', 'အမြတ်နှုန်း')}</th>
+                          {canViewCostAndProfit && (
+                            <>
+                              <th style={{ textAlign: 'right' }}>{t('Profit', 'အမြတ်')}</th>
+                              <th style={{ textAlign: 'right' }}>{t('Margin', 'အမြတ်နှုန်း')}</th>
+                            </>
+                          )}
                         </tr>
                       </thead>
                       <tbody>
@@ -943,28 +971,32 @@ export function ReportsClient({
                             >
                               {formatCurrency(product.revenue)}
                             </td>
-                            <td
-                              style={{
-                                textAlign: 'right',
-                                fontFamily: 'var(--font-mono)',
-                                fontSize: 'var(--text-sm)',
-                                color: product.profit >= 0 ? 'var(--success)' : 'var(--danger)',
-                              }}
-                            >
-                              {formatCurrency(product.profit)}
-                            </td>
-                            <td
-                              style={{
-                                textAlign: 'right',
-                                fontSize: 'var(--text-sm)',
-                              }}
-                            >
-                              <span
-                                className={`badge ${product.profitMargin >= 30 ? 'badge-success' : product.profitMargin >= 15 ? 'badge-primary' : 'badge-neutral'}`}
-                              >
-                                {product.profitMargin}%
-                              </span>
-                            </td>
+                            {canViewCostAndProfit && (
+                              <>
+                                <td
+                                  style={{
+                                    textAlign: 'right',
+                                    fontFamily: 'var(--font-mono)',
+                                    fontSize: 'var(--text-sm)',
+                                    color: product.profit >= 0 ? 'var(--success)' : 'var(--danger)',
+                                  }}
+                                >
+                                  {formatCurrency(product.profit)}
+                                </td>
+                                <td
+                                  style={{
+                                    textAlign: 'right',
+                                    fontSize: 'var(--text-sm)',
+                                  }}
+                                >
+                                  <span
+                                    className={`badge ${product.profitMargin >= 30 ? 'badge-success' : product.profitMargin >= 15 ? 'badge-primary' : 'badge-neutral'}`}
+                                  >
+                                    {product.profitMargin}%
+                                  </span>
+                                </td>
+                              </>
+                            )}
                           </tr>
                         ))}
                       </tbody>
@@ -980,8 +1012,8 @@ export function ReportsClient({
       <ReportSummaryPrintModal
         isOpen={showPrintModal}
         data={data}
-        startDate={activeRange.start}
-        endDate={activeRange.end}
+        startDate={data?.planLimit?.effectiveStartDate || activeRange.start}
+        endDate={data?.planLimit?.effectiveEndDate || activeRange.end}
         onClose={() => setShowPrintModal(false)}
       />
     </>

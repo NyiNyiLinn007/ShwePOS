@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { ApiError, handleApiError, requirePermission, validateCsrf } from '@/lib/apiAuth';
+import { canViewAllStoreShifts } from '@/lib/permissions';
 import { openShiftSchema } from '@/lib/validations';
 import { toNumber } from '@/lib/number';
 import { summarizeShiftCash } from '@/lib/shiftUtils';
@@ -58,10 +59,14 @@ export async function GET(request: NextRequest) {
     const user = await requirePermission('shifts', 'view');
     const { searchParams } = new URL(request.url);
     const currentOnly = searchParams.get('current') === 'true';
-    const where =
-      user.role === 'CASHIER'
-        ? { storeId: user.storeId, userId: user.id }
-        : { storeId: user.storeId };
+    const canSeeAllShifts = canViewAllStoreShifts(
+      user.store.permissions,
+      user.store.isOwner,
+      user.store.roleSystemKey
+    );
+    const where = canSeeAllShifts
+      ? { storeId: user.storeId }
+      : { storeId: user.storeId, userId: user.id };
 
     const [currentRaw, shifts] = await Promise.all([
       prisma.shift.findFirst({

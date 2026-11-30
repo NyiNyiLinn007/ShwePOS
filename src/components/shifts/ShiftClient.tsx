@@ -46,9 +46,20 @@ interface Shift {
 interface ShiftClientProps {
   userRole: string;
   userName: string;
+  currentUserId?: string;
+  canEditShifts?: boolean;
+  canOverrideShifts?: boolean;
+  canViewAllShifts?: boolean;
 }
 
-export default function ShiftClient({ userRole, userName }: ShiftClientProps) {
+export default function ShiftClient({
+  userRole,
+  userName,
+  currentUserId,
+  canEditShifts = true,
+  canOverrideShifts,
+  canViewAllShifts,
+}: ShiftClientProps) {
   const { language, t } = useI18n();
   const { addToast } = useToast();
   const { businessName, businessNameMm, address, phone } = useSettingsStore();
@@ -74,7 +85,8 @@ export default function ShiftClient({ userRole, userName }: ShiftClientProps) {
   const [overrideActualCash, setOverrideActualCash] = useState('');
   const [overrideNotes, setOverrideNotes] = useState('');
 
-  const isManager = userRole === 'ADMIN' || userRole === 'MANAGER';
+  const canOverride = canOverrideShifts ?? (userRole === 'ADMIN' || userRole === 'MANAGER');
+  const showsAllShifts = canViewAllShifts ?? canOverride;
 
   async function submitOverrideClose() {
     if (!overrideShiftTarget) return;
@@ -157,7 +169,11 @@ export default function ShiftClient({ userRole, userName }: ShiftClientProps) {
     }
   }, [current]);
 
-  const canCloseCurrent = current && (current.userId === current.user.id || isManager);
+  const canCloseCurrent = Boolean(
+    current &&
+      canEditShifts &&
+      ((currentUserId ? current.userId === currentUserId : true) || canOverride)
+  );
   const variancePreview = useMemo(() => {
     if (!current || actualCash.trim() === '') return null;
     const value = Number(actualCash);
@@ -306,26 +322,30 @@ export default function ShiftClient({ userRole, userName }: ShiftClientProps) {
                 >
                   <Printer size={14} strokeWidth={1.75} /> {t('Print X-Report', 'ကြားဖြတ်စာရင်းပရင့်')}
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => {
-                    setShowCloseForm(false);
-                    setMovementMode(movementMode === 'PAID_IN' ? null : 'PAID_IN');
-                  }}
-                >
-                  <ArrowDownToLine size={14} strokeWidth={1.75} /> {t('Paid In', 'ငွေသွင်း')}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => {
-                    setShowCloseForm(false);
-                    setMovementMode(movementMode === 'PAID_OUT' ? null : 'PAID_OUT');
-                  }}
-                >
-                  <ArrowUpFromLine size={14} strokeWidth={1.75} /> {t('Paid Out', 'ငွေထုတ်')}
-                </button>
+                {canCloseCurrent && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        setShowCloseForm(false);
+                        setMovementMode(movementMode === 'PAID_IN' ? null : 'PAID_IN');
+                      }}
+                    >
+                      <ArrowDownToLine size={14} strokeWidth={1.75} /> {t('Paid In', 'ငွေသွင်း')}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        setShowCloseForm(false);
+                        setMovementMode(movementMode === 'PAID_OUT' ? null : 'PAID_OUT');
+                      }}
+                    >
+                      <ArrowUpFromLine size={14} strokeWidth={1.75} /> {t('Paid Out', 'ငွေထုတ်')}
+                    </button>
+                  </>
+                )}
                 <Link className="btn btn-primary btn-sm" href="/pos">{t('continueSelling')}</Link>
               </div>
             </div>
@@ -498,7 +518,7 @@ export default function ShiftClient({ userRole, userName }: ShiftClientProps) {
                 <label className="input-label" htmlFor="opening-notes">{t('Note (optional)', 'မှတ်ချက် (ရွေးချယ်ရန်)')}</label>
                 <input id="opening-notes" className="input" value={openingNotes} onChange={(event) => setOpeningNotes(event.target.value)} maxLength={500} placeholder={t('Morning float, drawer number…', 'မနက်ခင်းအဖွင့်ငွေ၊ ငွေသေတ္တာနံပါတ်…')} />
               </div>
-              <button className="btn btn-primary btn-lg" type="button" onClick={openShift} disabled={saving}>{saving ? t('openingShift') : t('openShift')}</button>
+              <button className="btn btn-primary btn-lg" type="button" onClick={openShift} disabled={saving || !canEditShifts}>{saving ? t('openingShift') : t('openShift')}</button>
             </div>
           </section>
         )}
@@ -507,7 +527,7 @@ export default function ShiftClient({ userRole, userName }: ShiftClientProps) {
           <div className="shift-card-header">
             <div>
               <h2 id="shift-history-title" className="heading-4">{t('shiftHistory')}</h2>
-              <p className="shift-muted">{isManager ? t('allCashierShifts') : t('recentShifts')}</p>
+              <p className="shift-muted">{showsAllShifts ? t('allCashierShifts') : t('recentShifts')}</p>
             </div>
             <span className="badge badge-neutral">{shifts.length}</span>
           </div>
@@ -529,7 +549,7 @@ export default function ShiftClient({ userRole, userName }: ShiftClientProps) {
                       <td><span className={`badge ${shift.status === 'OPEN' ? 'badge-success' : 'badge-neutral'}`}>{shift.status === 'OPEN' ? t('openStatus') : t('closedStatus')}</span></td>
                       <td style={{ textAlign: 'right' }}>
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                          {isManager && shift.status === 'OPEN' && (
+                          {canOverride && shift.status === 'OPEN' && (
                             <button
                               type="button"
                               className="btn btn-secondary btn-sm"

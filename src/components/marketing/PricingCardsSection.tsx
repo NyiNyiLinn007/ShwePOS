@@ -102,7 +102,7 @@ export function PricingCardsSection({
               style={{
                 padding: 'var(--space-xl)',
                 border: isPro
-                  ? '2px solid var(--accent-primary)'
+                  ? '2px solid var(--primary)'
                   : '1px solid var(--border-default)',
                 display: 'flex',
                 flexDirection: 'column',

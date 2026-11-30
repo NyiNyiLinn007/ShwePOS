@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs';
 import { ApiError, requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
 import { assertStoreQuota } from '@/lib/plans';
 import { createUserSchema } from '@/lib/validations';
-import { deriveLegacyRole, normalizeRolePermissions } from '@/lib/permissions';
+import { deriveLegacyRole, isPermissionSubset, normalizeRolePermissions } from '@/lib/permissions';
 import { logAudit } from '@/services/auditService';
 
 function mapRoleKeyFromLegacy(legacyRole: string): 'OWNER' | 'MANAGER' | 'CASHIER' {
@@ -80,14 +80,6 @@ export async function POST(request: NextRequest) {
     const { name, password, role, storeRoleId, phone, isActive } = parsed;
     const email = parsed.email.toLowerCase().trim();
 
-    if (isActive !== false) {
-      await assertStoreQuota({
-        storeId: operator.storeId,
-        planQuotas: operator.store.planQuotas,
-        quota: 'users',
-      });
-    }
-
     // Resolve target StoreRole within operator's active store
     const targetRole = storeRoleId
       ? await prisma.storeRole.findFirst({
@@ -105,14 +97,22 @@ export async function POST(request: NextRequest) {
     }
 
     const assignsOwner = targetRole.systemKey === 'OWNER';
+    const targetPerms = normalizeRolePermissions(targetRole.permissions);
     if (assignsOwner && !operator.store.isOwner) {
       throw new ApiError('Only store owners can assign the Owner role', 403);
+    }
+    if (!operator.store.isOwner && !isPermissionSubset(targetPerms, operator.store.permissions)) {
+      throw new ApiError(
+        'You cannot assign a role with permissions exceeding your own',
+        403,
+        'ROLE_PERMISSION_DENIED'
+      );
     }
 
     const legacyRole = deriveLegacyRole(
       targetRole.systemKey,
       assignsOwner,
-      normalizeRolePermissions(targetRole.permissions)
+      targetPerms
     );
 
     const existingUser = await prisma.user.findUnique({
@@ -153,30 +153,47 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      const member = await prisma.storeMember.create({
-        data: {
-          storeId: operator.storeId,
-          userId: existingUser.id,
-          storeRoleId: targetRole.id,
-          isOwner: assignsOwner,
-          isActive: isActive !== undefined ? isActive : true,
-        },
-        include: {
-          user: {
-            select: {
-              id: true,
-              name: true,
-              email: true,
-              phone: true,
-              isActive: true,
-              createdAt: true,
-              updatedAt: true,
+      const member = await prisma.$transaction(async (tx) => {
+        if (isActive !== false) {
+          await assertStoreQuota({
+            storeId: operator.storeId,
+            planQuotas: operator.store.planQuotas,
+            quota: 'users',
+            tx,
+            lockStore: true,
+          });
+        }
+        if (isActive !== false && !existingUser.isActive && !existingUser.isPlatformAdmin) {
+          await tx.user.update({
+            where: { id: existingUser.id },
+            data: { isActive: true },
+          });
+        }
+        return tx.storeMember.create({
+          data: {
+            storeId: operator.storeId,
+            userId: existingUser.id,
+            storeRoleId: targetRole.id,
+            isOwner: assignsOwner,
+            isActive: isActive !== undefined ? isActive : true,
+          },
+          include: {
+            user: {
+              select: {
+                id: true,
+                name: true,
+                email: true,
+                phone: true,
+                isActive: true,
+                createdAt: true,
+                updatedAt: true,
+              },
+            },
+            storeRole: {
+              select: { id: true, name: true, systemKey: true },
             },
           },
-          storeRole: {
-            select: { id: true, name: true, systemKey: true },
-          },
-        },
+        });
       });
 
       await logAudit({
@@ -216,6 +233,16 @@ export async function POST(request: NextRequest) {
     const hashedPassword = await bcrypt.hash(password, 10);
 
     const created = await prisma.$transaction(async (tx) => {
+      if (isActive !== false) {
+        await assertStoreQuota({
+          storeId: operator.storeId,
+          planQuotas: operator.store.planQuotas,
+          quota: 'users',
+          tx,
+          lockStore: true,
+        });
+      }
+
       const user = await tx.user.create({
         data: {
           name,

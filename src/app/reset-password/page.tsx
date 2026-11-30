@@ -152,7 +152,7 @@ function ResetPasswordForm() {
               marginBottom: 'var(--space-md)',
               borderRadius: 'var(--radius-md)',
               background: 'var(--bg-tertiary)',
-              border: '1px dashed var(--accent-primary)',
+              border: '1px dashed var(--primary)',
               fontSize: 'var(--text-xs)',
               textAlign: 'center',
             }}
@@ -302,7 +302,7 @@ function ResetPasswordForm() {
               : t('Resend Code', 'ကုဒ်ပြန်ပို့မည်')}
           </button>
 
-          <Link href="/login" style={{ color: 'var(--accent-primary)', fontWeight: 600 }}>
+          <Link href="/login" style={{ color: 'var(--primary)', fontWeight: 600 }}>
             {t('Back to Sign In', 'ဝင်ရောက်ရန် စာမျက်နှာသို့')}
           </Link>
         </div>

@@ -62,6 +62,9 @@ interface QuotationsClientProps {
   customers: CustomerOption[];
   products: ProductOption[];
   defaultTaxRate: number;
+  currentUserId?: string;
+  canEdit?: boolean;
+  canManageAll?: boolean;
 }
 
 function defaultValidDate(): string {
@@ -73,6 +76,9 @@ export function QuotationsClient({
   customers,
   products,
   defaultTaxRate,
+  currentUserId,
+  canEdit = true,
+  canManageAll = true,
 }: QuotationsClientProps) {
   const router = useRouter();
   const { language, t } = useI18n();
@@ -368,14 +374,16 @@ export function QuotationsClient({
           </p>
         </div>
         <div className="page-actions">
-          <button
-            className="btn btn-primary"
-            onClick={() => setShowCreateModal(true)}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-          >
-            <Plus size={16} strokeWidth={2} />
-            {t('New Quotation', 'ကမ်းလှမ်းလွှာအသစ်')}
-          </button>
+          {canEdit && (
+            <button
+              className="btn btn-primary"
+              onClick={() => setShowCreateModal(true)}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <Plus size={16} strokeWidth={2} />
+              {t('New Quotation', 'ကမ်းလှမ်းလွှာအသစ်')}
+            </button>
+          )}
         </div>
       </div>
 
@@ -392,14 +400,16 @@ export function QuotationsClient({
                 'လက္ကား/ကုမ္ပဏီဖောက်သည်များအတွက် ပထမဆုံး ဈေးနှုန်းကမ်းလှမ်းလွှာ ဖန်တီးပါ။'
               )}
             </div>
-            <button
-              className="btn btn-primary"
-              onClick={() => setShowCreateModal(true)}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-            >
-              <Plus size={16} strokeWidth={2} />
-              {t('New Quotation', 'ကမ်းလှမ်းလွှာအသစ်')}
-            </button>
+            {canEdit && (
+              <button
+                className="btn btn-primary"
+                onClick={() => setShowCreateModal(true)}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              >
+                <Plus size={16} strokeWidth={2} />
+                {t('New Quotation', 'ကမ်းလှမ်းလွှာအသစ်')}
+              </button>
+            )}
           </div>
         ) : (
           <div className="table-container">
@@ -462,14 +472,16 @@ export function QuotationsClient({
                                   <ShoppingCart size={15} strokeWidth={1.75} />
                                 </button>
                               )}
-                              <button
-                                className="btn btn-ghost btn-sm"
-                                onClick={() => handleCancelQuotation(q.id)}
-                                title={t('Cancel', 'ပယ်ဖျက်ရန်')}
-                                style={{ color: 'var(--danger)' }}
-                              >
-                                <Ban size={15} strokeWidth={1.75} />
-                              </button>
+                              {(canManageAll || (canEdit && (!currentUserId || q.userId === currentUserId))) && (
+                                <button
+                                  className="btn btn-ghost btn-sm"
+                                  onClick={() => handleCancelQuotation(q.id)}
+                                  title={t('Cancel', 'ပယ်ဖျက်ရန်')}
+                                  style={{ color: 'var(--danger)' }}
+                                >
+                                  <Ban size={15} strokeWidth={1.75} />
+                                </button>
+                              )}
                             </>
                           )}
                         </div>

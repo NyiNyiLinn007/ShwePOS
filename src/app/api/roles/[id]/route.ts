@@ -3,7 +3,7 @@ import prisma from '@/lib/prisma';
 import { ApiError, handleApiError, requirePermission, validateCsrf } from '@/lib/apiAuth';
 import { assertPlanFeature } from '@/lib/plans';
 import { updateStoreRoleSchema } from '@/lib/validations';
-import { normalizeRolePermissions } from '@/lib/permissions';
+import { isPermissionSubset, normalizeRolePermissions } from '@/lib/permissions';
 import { logAudit } from '@/services/auditService';
 
 export async function PUT(
@@ -24,6 +24,9 @@ export async function PUT(
     }
     if (existing.systemKey === 'OWNER') {
       throw new ApiError('The built-in Owner role cannot be modified', 400);
+    }
+    if (!user.store.isOwner && existing.id === user.store.storeRoleId) {
+      throw new ApiError('You cannot modify your own assigned role', 403, 'ROLE_PERMISSION_DENIED');
     }
 
     const parsed = updateStoreRoleSchema.safeParse(await request.json());
@@ -53,23 +56,54 @@ export async function PUT(
       }
     }
 
+    const prevPermissions = normalizeRolePermissions(existing.permissions);
     const nextPermissions =
       parsed.data.permissions !== undefined
         ? normalizeRolePermissions(parsed.data.permissions)
-        : normalizeRolePermissions(existing.permissions);
+        : prevPermissions;
 
-    const updated = await prisma.storeRole.update({
-      where: { id: existing.id },
-      data: {
-        name: nextName,
-        ...(parsed.data.description !== undefined && {
-          description: parsed.data.description?.trim() || null,
-        }),
-        permissions: nextPermissions as unknown as object,
-      },
-      include: {
-        _count: { select: { members: true } },
-      },
+    if (!user.store.isOwner && !isPermissionSubset(nextPermissions, user.store.permissions)) {
+      throw new ApiError(
+        'You cannot grant permissions or capabilities that you do not possess',
+        403,
+        'ROLE_PERMISSION_DENIED'
+      );
+    }
+
+    const permissionsRevoked = !isPermissionSubset(prevPermissions, nextPermissions);
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const roleRow = await tx.storeRole.update({
+        where: { id: existing.id },
+        data: {
+          name: nextName,
+          ...(parsed.data.description !== undefined && {
+            description: parsed.data.description?.trim() || null,
+          }),
+          permissions: nextPermissions as unknown as object,
+        },
+        include: {
+          _count: { select: { members: true } },
+        },
+      });
+
+      if (permissionsRevoked) {
+        await tx.user.updateMany({
+          where: {
+            id: { not: user.id },
+            storeMemberships: {
+              some: {
+                storeId: user.storeId,
+                storeRoleId: existing.id,
+                isActive: true,
+              },
+            },
+          },
+          data: { sessionVersion: { increment: 1 } },
+        });
+      }
+
+      return roleRow;
     });
 
     await logAudit({

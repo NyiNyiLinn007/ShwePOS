@@ -86,6 +86,8 @@ interface ProductFormModalProps {
   isOpen: boolean;
   isEditing: boolean;
   canDeactivate?: boolean;
+  canViewCost?: boolean;
+  canUseMultiUnit?: boolean;
   formData: ProductFormInput;
   formErrors: Record<string, string>;
   categories: ProductCategoryOption[];
@@ -102,6 +104,8 @@ export function ProductFormModal({
   isOpen,
   isEditing,
   canDeactivate = true,
+  canViewCost = true,
+  canUseMultiUnit = true,
   formData,
   formErrors,
   categories,
@@ -268,24 +272,26 @@ export function ProductFormModal({
             </div>
 
             {/* Cost Price */}
-            <div className="input-group">
-              <label className="input-label">{t('Cost Price (K)', 'အရင်းဈေး (ကျပ်)')} *</label>
-              <input
-                type="number"
-                min="0"
-                step="any"
-                className={`input ${formErrors.costPrice ? 'input-error' : ''}`}
-                placeholder="0"
-                value={formData.costPrice}
-                onChange={(e) => onChange('costPrice', e.target.value)}
-                style={{ fontFamily: 'var(--font-mono)' }}
-              />
-              {formErrors.costPrice && (
-                <span style={{ fontSize: 'var(--text-xs)', color: 'var(--danger)' }}>
-                  {formErrors.costPrice}
-                </span>
-              )}
-            </div>
+            {canViewCost && (
+              <div className="input-group">
+                <label className="input-label">{t('Cost Price (K)', 'အရင်းဈေး (ကျပ်)')} *</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  className={`input ${formErrors.costPrice ? 'input-error' : ''}`}
+                  placeholder="0"
+                  value={formData.costPrice}
+                  onChange={(e) => onChange('costPrice', e.target.value)}
+                  style={{ fontFamily: 'var(--font-mono)' }}
+                />
+                {formErrors.costPrice && (
+                  <span style={{ fontSize: 'var(--text-xs)', color: 'var(--danger)' }}>
+                    {formErrors.costPrice}
+                  </span>
+                )}
+              </div>
+            )}
 
             {/* Selling Price */}
             <div className="input-group">
@@ -470,30 +476,45 @@ export function ProductFormModal({
                     'Wholesale / Multi-Unit Packaging (Optional)',
                     'လက်ကား / ယူနစ်ခွဲ ထုပ်ပိုးမှုများ (ဥပမာ - ဖာ၊ ဒါဇင်)'
                   )}
+                  {!canUseMultiUnit && (
+                    <span className="badge badge-warning" style={{ fontSize: 10 }}>
+                      Pro
+                    </span>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() =>
-                    onChange('productUnits', [
-                      ...formData.productUnits,
-                      {
-                        unitName: 'box',
-                        nameMm: '',
-                        conversionFactor: '12',
-                        sellingPrice: String(
-                          Math.round((Number(formData.sellingPrice) || 0) * 12)
-                        ),
-                        barcode: '',
-                      },
-                    ])
-                  }
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                >
-                  <Plus size={13} strokeWidth={2} />
-                  {t('Add Unit', 'ယူနစ်ထပ်ထည့်ရန်')}
-                </button>
+                {canUseMultiUnit && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() =>
+                      onChange('productUnits', [
+                        ...formData.productUnits,
+                        {
+                          unitName: 'box',
+                          nameMm: '',
+                          conversionFactor: '12',
+                          sellingPrice: String(
+                            Math.round((Number(formData.sellingPrice) || 0) * 12)
+                          ),
+                          barcode: '',
+                        },
+                      ])
+                    }
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                  >
+                    <Plus size={13} strokeWidth={2} />
+                    {t('Add Unit', 'ယူနစ်ထပ်ထည့်ရန်')}
+                  </button>
+                )}
               </div>
+              {!canUseMultiUnit && (
+                <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginBottom: formData.productUnits.length > 0 ? 'var(--space-sm)' : 0 }}>
+                  {t(
+                    'Creating or modifying wholesale packaging units requires the Pro plan. Existing units remain safely preserved.',
+                    'လက်ကား / ယူနစ်ခွဲ အသစ်ထည့်ရန် သို့မဟုတ် ပြင်ဆင်ရန် Pro Plan လိုအပ်ပါသည်။ ရှိပြီးသား ယူနစ်များကို လုံခြုံစွာ ဆက်လက်ထိန်းသိမ်းထားပါသည်။'
+                  )}
+                </p>
+              )}
               {formData.productUnits.length === 0 ? (
                 <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
                   {t(
@@ -628,7 +649,7 @@ export function ProductFormModal({
             </div>
 
             {/* Price margin info */}
-            {Number(formData.costPrice) > 0 && Number(formData.sellingPrice) > 0 && (
+            {canViewCost && Number(formData.costPrice) > 0 && Number(formData.sellingPrice) > 0 && (
               <div
                 style={{
                   gridColumn: '1 / -1',

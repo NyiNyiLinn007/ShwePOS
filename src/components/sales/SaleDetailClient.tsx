@@ -29,9 +29,11 @@ import { SaleRefundModal, SaleRefundAction } from '@/components/sales/SaleRefund
 export function SaleDetailClient({
   sale: initialSale,
   userRole = 'CASHIER',
+  canManageRefund: canManageRefundProp,
 }: {
   sale: SaleRecord;
   userRole?: string;
+  canManageRefund?: boolean;
 }) {
   const { language, t } = useI18n();
   const [sale, setSale] = useState<SaleRecord>(initialSale);
@@ -41,7 +43,8 @@ export function SaleDetailClient({
   const [showA4Invoice, setShowA4Invoice] = useState(false);
   const [actionType, setActionType] = useState<SaleRefundAction>('REFUNDED');
 
-  const canManageRefund = userRole === 'ADMIN' || userRole === 'MANAGER';
+  const canManageRefund =
+    canManageRefundProp ?? (userRole === 'ADMIN' || userRole === 'MANAGER');
 
   function openActionModal(type: SaleRefundAction) {
     setActionType(type);

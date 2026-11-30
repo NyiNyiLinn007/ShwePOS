@@ -267,28 +267,30 @@ export function AdminSlipsTab({ onSlipReviewed }: AdminSlipsTabProps) {
 
       {/* Reject Reason Modal */}
       {rejectTarget && (
-        <div className="modal-overlay" onClick={() => setRejectTarget(null)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460 }}>
+        <div className="modal-backdrop" onClick={() => setRejectTarget(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460 }}>
             <div className="modal-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3 className="heading-4">{t('Reject Payment Slip', 'ငွေလွှဲ Slip ပယ်ချရန်')}</h3>
               <button type="button" className="btn btn-ghost btn-icon" onClick={() => setRejectTarget(null)}>
                 <X size={18} />
               </button>
             </div>
-            <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', margin: '8px 0 12px' }}>
-              {rejectTarget.storeName} • {rejectTarget.paymentProvider} ({rejectTarget.transactionRef})
-            </p>
-            <div className="input-group">
-              <label className="input-label">{t('Rejection Reason (Shown to Store Owner)', 'ပယ်ချရသည့် အကြောင်းရင်း')} *</label>
-              <textarea
-                className="input"
-                rows={3}
-                value={rejectReason}
-                onChange={(e) => setRejectReason(e.target.value)}
-                placeholder={t('e.g. Amount mismatch or transaction reference not found', 'ဥပမာ- ငွေပမာဏ မကိုက်ညီပါ သို့မဟုတ် ငွေလွှဲနံပါတ် မတွေ့ပါ')}
-              />
+            <div className="modal-body">
+              <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', margin: '0 0 12px' }}>
+                {rejectTarget.storeName} • {rejectTarget.paymentProvider} ({rejectTarget.transactionRef})
+              </p>
+              <div className="input-group">
+                <label className="input-label">{t('Rejection Reason (Shown to Store Owner)', 'ပယ်ချရသည့် အကြောင်းရင်း')} *</label>
+                <textarea
+                  className="input"
+                  rows={3}
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                  placeholder={t('e.g. Amount mismatch or transaction reference not found', 'ဥပမာ- ငွေပမာဏ မကိုက်ညီပါ သို့မဟုတ် ငွေလွှဲနံပါတ် မတွေ့ပါ')}
+                />
+              </div>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 'var(--space-md)' }}>
+            <div className="modal-footer">
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRejectTarget(null)}>
                 {t('Cancel', 'မလုပ်တော့ပါ')}
               </button>

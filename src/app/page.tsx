@@ -1,5 +1,7 @@
 import { redirect } from 'next/navigation';
 import { getVerifiedPageSession } from '@/lib/pageAuth';
+import { NAV_ITEMS } from '@/lib/constants';
+import { hasModulePermission, type ModuleKey } from '@/lib/permissions';
 import { getAllPlanConfigs, getPlatformConfig } from '@/lib/planCache';
 import { DashboardShell } from '@/components/layout/DashboardShell';
 import { DashboardServerView } from '@/components/dashboard/DashboardServerView';
@@ -16,17 +18,69 @@ export default async function RootPage() {
   if (authResult.status === 'expired') {
     redirect('/login?reason=session_expired');
   }
+  if (authResult.status === 'suspended') {
+    redirect('/login?reason=store_suspended');
+  }
 
   if (authResult.status === 'ok') {
+    const { session } = authResult;
+    if (session.user.isPlatformAdmin && !session.user.storeId) {
+      redirect('/admin');
+    }
+    const canViewDashboard = hasModulePermission(
+      session.user.store.permissions,
+      'dashboard',
+      'view',
+      session.user.store.isOwner
+    );
+    if (!canViewDashboard) {
+      const firstAllowed = NAV_ITEMS.find(
+        (item) =>
+          item.href !== '/' &&
+          hasModulePermission(
+            session.user.store.permissions,
+            item.key as ModuleKey,
+            'view',
+            session.user.store.isOwner
+          )
+      );
+      if (firstAllowed) {
+        redirect(firstAllowed.href);
+      }
+      if (session.user.isPlatformAdmin) {
+        redirect('/admin');
+      }
+      return (
+        <DashboardShell
+          session={session}
+          announcement={{
+            en: platformConfig.announcementBannerEn,
+            mm: platformConfig.announcementBannerMm,
+          }}
+          maintenanceMode={platformConfig.maintenanceMode}
+        >
+          <div className="page-body">
+            <div className="empty-state">
+              <div className="empty-state-title">Dashboard Access Restricted</div>
+              <div className="empty-state-text">
+                Your store role does not include Dashboard view access. Please contact your Store Owner.
+              </div>
+            </div>
+          </div>
+        </DashboardShell>
+      );
+    }
+
     return (
       <DashboardShell
-        session={authResult.session}
+        session={session}
         announcement={{
           en: platformConfig.announcementBannerEn,
           mm: platformConfig.announcementBannerMm,
         }}
+        maintenanceMode={platformConfig.maintenanceMode}
       >
-        <DashboardServerView session={authResult.session} />
+        <DashboardServerView session={session} />
       </DashboardShell>
     );
   }

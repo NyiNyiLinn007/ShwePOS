@@ -368,7 +368,7 @@ export function LandingPage({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      color: 'var(--accent-primary)',
+                      color: 'var(--primary)',
                     }}
                   >
                     <Icon size={20} strokeWidth={1.75} />

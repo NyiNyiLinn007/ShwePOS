@@ -1,5 +1,6 @@
 import prisma from '@/lib/prisma';
 import { ApiError, type AuthUser } from '@/lib/apiAuth';
+import { assertStoreQuota } from '@/lib/plans';
 import { logAudit } from '@/services/auditService';
 
 const DEMO_CATEGORIES = [
@@ -32,6 +33,25 @@ export async function loadSampleDemoData(user: AuthUser) {
   }
 
   return prisma.$transaction(async (tx) => {
+    // Enforce active product quota atomically before seeding demo products (H-14)
+    const demoSkus = DEMO_PRODUCTS.map((p) => p.sku);
+    const existingDemoProducts = await tx.product.findMany({
+      where: { storeId: user.storeId, sku: { in: demoSkus } },
+      select: { sku: true },
+    });
+    const existingSkuSet = new Set(existingDemoProducts.map((p) => p.sku));
+    const missingDemoCount = DEMO_PRODUCTS.filter((p) => !existingSkuSet.has(p.sku)).length;
+    if (missingDemoCount > 0) {
+      await assertStoreQuota({
+        storeId: user.storeId,
+        planQuotas: user.store.planQuotas,
+        quota: 'products',
+        tx,
+        lockStore: true,
+        additionalCount: missingDemoCount,
+      });
+    }
+
     const categoryIdBySlug = new Map<string, string>();
     let categoriesCreated = 0;
 

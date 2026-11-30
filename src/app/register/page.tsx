@@ -284,11 +284,11 @@ export default function RegisterPage() {
           }}
         >
           {t('By registering, you agree to our', 'အကောင့်ဖွင့်ခြင်းဖြင့် ကျွန်ုပ်တို့၏')}{' '}
-          <Link href="/terms" style={{ color: 'var(--accent-primary)', textDecoration: 'underline' }}>
+          <Link href="/terms" style={{ color: 'var(--primary)', textDecoration: 'underline' }}>
             {t('Terms of Service', 'အသုံးပြုမှုစည်းကမ်းချက်')}
           </Link>{' '}
           &amp;{' '}
-          <Link href="/privacy" style={{ color: 'var(--accent-primary)', textDecoration: 'underline' }}>
+          <Link href="/privacy" style={{ color: 'var(--primary)', textDecoration: 'underline' }}>
             {t('Privacy Policy', 'ကိုယ်ရေးလုံခြုံမှုမူဝါဒ')}
           </Link>
           .
@@ -304,7 +304,7 @@ export default function RegisterPage() {
           }}
         >
           {t('Already have an account?', 'အကောင့်ရှိပြီးသားလား?')}{' '}
-          <Link href="/login" style={{ color: 'var(--accent-primary)', fontWeight: 600 }}>
+          <Link href="/login" style={{ color: 'var(--primary)', fontWeight: 600 }}>
             {t('Sign In', 'ဝင်ရောက်မည်')}
           </Link>
         </div>

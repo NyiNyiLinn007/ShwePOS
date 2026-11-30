@@ -25,12 +25,17 @@ import {
 interface SuppliersClientProps {
   initialSuppliers: SupplierRecord[];
   userRole: string;
+  canEdit?: boolean;
+  canDelete?: boolean;
 }
 
 export function SuppliersClient({
   initialSuppliers,
   userRole,
+  canEdit = true,
+  canDelete,
 }: SuppliersClientProps) {
+  const allowDelete = canDelete ?? userRole === 'ADMIN';
   const router = useRouter();
   const { t } = useI18n();
   const { addToast } = useToast();
@@ -252,15 +257,17 @@ export function SuppliersClient({
           </p>
         </div>
         <div className="page-actions">
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={openAdd}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-          >
-            <Plus size={16} strokeWidth={2} />
-            {t('Add Supplier', 'ပေးသွင်းသူထည့်ရန်')}
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={openAdd}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <Plus size={16} strokeWidth={2} />
+              {t('Add Supplier', 'ပေးသွင်းသူထည့်ရန်')}
+            </button>
+          )}
         </div>
       </div>
 
@@ -393,7 +400,7 @@ export function SuppliersClient({
                     </td>
                     <td>
                       <div className="table-actions">
-                        {s.creditBalance > 0 && (
+                        {canEdit && s.creditBalance > 0 && (
                           <button
                             type="button"
                             className="btn btn-ghost btn-sm"
@@ -412,15 +419,17 @@ export function SuppliersClient({
                         >
                           <Eye size={15} strokeWidth={1.75} />
                         </button>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={() => openEdit(s)}
-                          title={t('edit')}
-                        >
-                          <Pencil size={15} strokeWidth={1.75} />
-                        </button>
-                        {userRole === 'ADMIN' && s.isActive !== false && (
+                        {canEdit && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => openEdit(s)}
+                            title={t('edit')}
+                          >
+                            <Pencil size={15} strokeWidth={1.75} />
+                          </button>
+                        )}
+                        {allowDelete && s.isActive !== false && (
                           <button
                             type="button"
                             className="btn btn-ghost btn-sm"
@@ -431,7 +440,7 @@ export function SuppliersClient({
                             <Trash2 size={15} strokeWidth={1.75} />
                           </button>
                         )}
-                        {userRole === 'ADMIN' && s.isActive === false && (
+                        {allowDelete && s.isActive === false && (
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm"

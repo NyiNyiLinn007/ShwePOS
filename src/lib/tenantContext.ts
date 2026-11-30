@@ -1,4 +1,5 @@
 import { cookies } from 'next/headers';
+import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import type { UserRole } from '@/lib/constants';
 import {
@@ -13,7 +14,7 @@ import {
   type PlanFeatureFlags,
   type RolePermissions,
 } from '@/lib/permissions';
-import { getPlanConfig } from '@/lib/planCache';
+import { getPlanConfig, getPlatformConfig } from '@/lib/planCache';
 
 export { computeEffectivePlanCode };
 
@@ -168,6 +169,51 @@ export async function resolveAuthUserFromDb(params: {
 
   const activeMemberships = user.storeMemberships.filter((m) => m.store.isActive);
   if (activeMemberships.length === 0) {
+    // Allow Platform Super Admin to stay authenticated for /admin even if their own store is suspended/absent (M-4)
+    if (user.isPlatformAdmin) {
+      const fallbackMembership = user.storeMemberships[0];
+      const fallbackStoreId = fallbackMembership?.storeId ?? '';
+      return {
+        status: 'ok',
+        user: {
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          role: 'ADMIN',
+          sessionVersion: user.sessionVersion,
+          isPlatformAdmin: true,
+          storeId: fallbackStoreId,
+          store: {
+            id: fallbackStoreId,
+            name: fallbackMembership?.store.name ?? 'Platform Admin',
+            slug: fallbackMembership?.store.slug ?? 'platform-admin',
+            businessType: fallbackMembership?.store.businessType ?? 'RETAIL',
+            planCode: 'BUSINESS',
+            effectivePlanCode: 'BUSINESS',
+            subscriptionStatus: 'ACTIVE',
+            trialEndsAt: null,
+            currentPeriodEnd: null,
+            graceEndsAt: null,
+            onboardingCompleted: true,
+            hasDemoData: false,
+            planFeatures: { ...ALL_TRUE_PLAN_FEATURES },
+            planQuotas: {
+              maxProducts: -1,
+              maxUsers: -1,
+              maxMonthlySales: -1,
+              maxStores: -1,
+              reportHistoryDays: -1,
+            },
+            storeRoleId: fallbackMembership?.storeRole.id ?? '',
+            roleName: 'Platform Admin',
+            roleSystemKey: 'OWNER',
+            isOwner: true,
+            permissions: normalizeRolePermissions(OWNER_PERMISSIONS),
+          },
+          stores: [],
+        },
+      };
+    }
     const hasSuspended = user.storeMemberships.some((m) => !m.store.isActive);
     if (hasSuspended) {
       return {
@@ -194,7 +240,23 @@ export async function resolveAuthUserFromDb(params: {
     }
   }
 
-  const { effectivePlanCode, effectiveStatus } = computeEffectivePlanCode(selected.store);
+  const now = new Date();
+  const platformConfig = await getPlatformConfig();
+  const { effectivePlanCode, effectiveStatus } = computeEffectivePlanCode(
+    selected.store,
+    now,
+    platformConfig.gracePeriodDays
+  );
+  const resolvedGraceEndsAt =
+    selected.store.graceEndsAt ??
+    (effectiveStatus === 'PAST_DUE' &&
+    selected.store.currentPeriodEnd &&
+    platformConfig.gracePeriodDays > 0
+      ? new Date(
+          selected.store.currentPeriodEnd.getTime() +
+            platformConfig.gracePeriodDays * 24 * 60 * 60 * 1000
+        )
+      : null);
 
   let planFeatures: PlanFeatureFlags;
   let planQuotas = {
@@ -275,7 +337,7 @@ export async function resolveAuthUserFromDb(params: {
         subscriptionStatus: effectiveStatus,
         trialEndsAt: selected.store.trialEndsAt?.toISOString() ?? null,
         currentPeriodEnd: selected.store.currentPeriodEnd?.toISOString() ?? null,
-        graceEndsAt: selected.store.graceEndsAt?.toISOString() ?? null,
+        graceEndsAt: resolvedGraceEndsAt?.toISOString() ?? null,
         onboardingCompleted: selected.store.onboardingCompleted,
         hasDemoData: selected.store.hasDemoData,
         isOwner: selected.isOwner,
@@ -317,11 +379,13 @@ export async function createStoreWithOwner(params: {
   trialEndsAt?: Date | null;
   currentPeriodStart?: Date | null;
   currentPeriodEnd?: Date | null;
+  graceEndsAt?: Date | null;
   onboardingCompleted?: boolean;
+  tx?: Prisma.TransactionClient;
 }) {
   const slug = slugifyStoreName(params.name);
 
-  return prisma.$transaction(async (tx) => {
+  const run = async (tx: Prisma.TransactionClient) => {
     const store = await tx.store.create({
       data: {
         name: params.name.trim(),
@@ -334,6 +398,7 @@ export async function createStoreWithOwner(params: {
         trialEndsAt: params.trialEndsAt ?? null,
         currentPeriodStart: params.currentPeriodStart ?? null,
         currentPeriodEnd: params.currentPeriodEnd ?? null,
+        graceEndsAt: params.graceEndsAt ?? null,
         onboardingCompleted: params.onboardingCompleted ?? false,
       },
     });
@@ -381,5 +446,10 @@ export async function createStoreWithOwner(params: {
     });
 
     return { store, ownerRole };
-  });
+  };
+
+  if (params.tx) {
+    return run(params.tx);
+  }
+  return prisma.$transaction((tx) => run(tx));
 }

@@ -85,7 +85,7 @@ export function AdminClient({
       <div className="page-header">
         <div className="page-title-group">
           <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <Shield size={22} strokeWidth={1.75} style={{ color: 'var(--accent-primary)' }} />
+            <Shield size={22} strokeWidth={1.75} style={{ color: 'var(--primary)' }} />
             {t('Platform Super Admin Console', 'ပလက်ဖောင်း Super Admin စီမံခန့်ခွဲမှု')}
           </h1>
           <p className="page-subtitle mm-text">

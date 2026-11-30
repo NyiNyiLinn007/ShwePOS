@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { updateProductSchema } from '@/lib/validations';
 import { requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { hasCapability } from '@/lib/permissions';
 import { assertPlanFeature, assertStoreQuota } from '@/lib/plans';
 import { serializePrismaData, toNumber } from '@/lib/number';
 import { isFractionalUnit, parseMyanmarDateBoundary } from '@/lib/utils';
@@ -39,7 +40,18 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
       );
     }
 
-    return NextResponse.json(serializePrismaData(product));
+    const canViewCost = hasCapability(
+      user.store.permissions,
+      'viewCostAndProfit',
+      user.store.isOwner
+    );
+    const serialized = serializePrismaData(product);
+    if (!canViewCost) {
+      const { costPrice: _omit, ...rest } = serialized;
+      return NextResponse.json(rest);
+    }
+
+    return NextResponse.json(serialized);
   } catch (error) {
     return handleApiError(error, 'Failed to fetch product');
   }
@@ -88,14 +100,6 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         { error: 'Insufficient permissions to deactivate products' },
         { status: 403 }
       );
-    }
-
-    if (existing.isActive === false && parsed.data.isActive === true) {
-      await assertStoreQuota({
-        storeId: user.storeId,
-        planQuotas: user.store.planQuotas,
-        quota: 'products',
-      });
     }
 
     const effectiveUnit = parsed.data.unit ?? existing.unit;
@@ -273,8 +277,16 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       }
     }
 
+    const canViewCost = hasCapability(
+      user.store.permissions,
+      'viewCostAndProfit',
+      user.store.isOwner
+    );
     const { productUnits: _ignoredUnits, ...restData } = parsed.data;
     const updateData: Record<string, unknown> = { ...restData };
+    if (!canViewCost) {
+      delete updateData.costPrice;
+    }
     if (normalizedBarcode !== undefined) {
       updateData.barcode = normalizedBarcode;
     }
@@ -285,6 +297,16 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
     }
 
     const product = await prisma.$transaction(async (tx) => {
+      if (existing.isActive === false && parsed.data.isActive === true) {
+        await assertStoreQuota({
+          storeId: user.storeId,
+          planQuotas: user.store.planQuotas,
+          quota: 'products',
+          tx,
+          lockStore: true,
+        });
+      }
+
       if (cleanUnits !== undefined) {
         const existingUnits = await tx.productUnit.findMany({
           where: { storeId: user.storeId, productId: id },
@@ -406,7 +428,13 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       return updated;
     });
 
-    return NextResponse.json(serializePrismaData(product));
+    const serialized = serializePrismaData(product);
+    if (!canViewCost) {
+      const { costPrice: _omit, ...rest } = serialized;
+      return NextResponse.json(rest);
+    }
+
+    return NextResponse.json(serialized);
   } catch (error) {
     return handleApiError(error, 'Failed to update product');
   }

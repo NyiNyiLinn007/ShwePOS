@@ -1,6 +1,11 @@
 import prisma from '@/lib/prisma';
 import { CustomersClient } from '@/components/customers/CustomersClient';
 import { requirePagePermission } from '@/lib/pageAuth';
+import {
+  canManageCustomerCredit,
+  canViewAllStoreSales,
+  hasModulePermission,
+} from '@/lib/permissions';
 import { toNumber } from '@/lib/number';
 
 export const dynamic = 'force-dynamic';
@@ -8,6 +13,29 @@ export const dynamic = 'force-dynamic';
 export default async function CustomersPage() {
   const session = await requirePagePermission('customers', 'view');
   const storeId = session.user.storeId;
+  const canEdit = hasModulePermission(
+    session.user.store.permissions,
+    'customers',
+    'edit',
+    session.user.store.isOwner
+  );
+  const canDelete = hasModulePermission(
+    session.user.store.permissions,
+    'customers',
+    'delete',
+    session.user.store.isOwner
+  );
+  const canManageCredit = canManageCustomerCredit(
+    session.user.store.permissions,
+    session.user.store.isOwner,
+    session.user.store.roleSystemKey
+  );
+  const canViewAllSales = canViewAllStoreSales(
+    session.user.store.permissions,
+    session.user.store.isOwner,
+    session.user.store.roleSystemKey
+  );
+  const saleScope = canViewAllSales ? { storeId } : { storeId, userId: session.user.id };
 
   const saleSelect = {
     id: true,
@@ -26,7 +54,7 @@ export default async function CustomersPage() {
       where: { storeId },
       include: {
         sales: {
-          where: { storeId },
+          where: saleScope,
           select: saleSelect,
           orderBy: { createdAt: 'desc' },
           take: 20,
@@ -137,5 +165,13 @@ export default async function CustomersPage() {
     };
   });
 
-  return <CustomersClient initialCustomers={customersWithStats} userRole={session.user.role} />;
+  return (
+    <CustomersClient
+      initialCustomers={customersWithStats}
+      userRole={session.user.role}
+      canEdit={canEdit}
+      canDelete={canDelete}
+      canManageCredit={canManageCredit}
+    />
+  );
 }

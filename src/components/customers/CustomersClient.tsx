@@ -36,10 +36,20 @@ const ITEMS_PER_PAGE = 12;
 interface CustomersClientProps {
   initialCustomers: CustomerData[];
   userRole?: string;
+  canEdit?: boolean;
+  canDelete?: boolean;
+  canManageCredit?: boolean;
 }
 
-export function CustomersClient({ initialCustomers, userRole = 'ADMIN' }: CustomersClientProps) {
-  const isAdmin = userRole === 'ADMIN';
+export function CustomersClient({
+  initialCustomers,
+  userRole = 'ADMIN',
+  canEdit = true,
+  canDelete,
+  canManageCredit,
+}: CustomersClientProps) {
+  const allowDelete = canDelete ?? userRole === 'ADMIN';
+  const allowCreditManage = canManageCredit ?? userRole !== 'CASHIER';
   const router = useRouter();
   const { addToast } = useToast();
   const { language, t } = useI18n();
@@ -439,29 +449,33 @@ export function CustomersClient({ initialCustomers, userRole = 'ADMIN' }: Custom
           </p>
         </div>
         <div className="page-actions" style={{ display: 'flex', gap: 'var(--space-sm)', flexWrap: 'wrap' }}>
-          <button
-            className="btn btn-secondary"
-            onClick={handleReconcileCredit}
-            disabled={reconciling}
-            title={t(
-              'Recalculate customer credit balances from unpaid credit sales & repayments',
-              'အကြွေးရောင်းဘောင်ချာနှင့် အကြွေးဆပ်မှတ်တမ်းများမှ ကြွေးကျန်များကို ပြန်လည်တိုက်ဆိုင်ရန်'
-            )}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-          >
-            <RefreshCw size={15} strokeWidth={1.75} />
-            {reconciling
-              ? t('Syncing...', 'တိုက်ဆိုင်နေသည်...')
-              : t('Sync Credit', 'အကြွေးတိုက်ဆိုင်ရန်')}
-          </button>
-          <button
-            className="btn btn-primary"
-            onClick={openAddModal}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-          >
-            <Plus size={16} strokeWidth={2} />
-            {t('Add Customer', 'ဖောက်သည်ထည့်ရန်')}
-          </button>
+          {allowCreditManage && (
+            <button
+              className="btn btn-secondary"
+              onClick={handleReconcileCredit}
+              disabled={reconciling}
+              title={t(
+                'Recalculate customer credit balances from unpaid credit sales & repayments',
+                'အကြွေးရောင်းဘောင်ချာနှင့် အကြွေးဆပ်မှတ်တမ်းများမှ ကြွေးကျန်များကို ပြန်လည်တိုက်ဆိုင်ရန်'
+              )}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <RefreshCw size={15} strokeWidth={1.75} />
+              {reconciling
+                ? t('Syncing...', 'တိုက်ဆိုင်နေသည်...')
+                : t('Sync Credit', 'အကြွေးတိုက်ဆိုင်ရန်')}
+            </button>
+          )}
+          {canEdit && (
+            <button
+              className="btn btn-primary"
+              onClick={openAddModal}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <Plus size={16} strokeWidth={2} />
+              {t('Add Customer', 'ဖောက်သည်ထည့်ရန်')}
+            </button>
+          )}
         </div>
       </div>
 
@@ -685,14 +699,16 @@ export function CustomersClient({ initialCustomers, userRole = 'ADMIN' }: Custom
                           >
                             <Eye size={15} strokeWidth={1.75} />
                           </button>
-                          <button
-                            className="btn btn-ghost btn-sm"
-                            onClick={() => openEditModal(customer)}
-                            title={t('Edit customer', 'ဖောက်သည်ပြင်ဆင်ရန်')}
-                          >
-                            <Pencil size={15} strokeWidth={1.75} />
-                          </button>
-                          {isAdmin && (
+                          {canEdit && (
+                            <button
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => openEditModal(customer)}
+                              title={t('Edit customer', 'ဖောက်သည်ပြင်ဆင်ရန်')}
+                            >
+                              <Pencil size={15} strokeWidth={1.75} />
+                            </button>
+                          )}
+                          {allowDelete && (
                             <button
                               className="btn btn-ghost btn-sm"
                               onClick={() => setDeleteTarget(customer)}

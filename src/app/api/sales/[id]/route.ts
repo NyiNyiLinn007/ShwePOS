@@ -1,10 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  ApiError,
+  requireAuth,
   requirePermission,
-  requireCapability,
   handleApiError,
   validateCsrf,
 } from '@/lib/apiAuth';
+import {
+  canProcessSaleRefund,
+  hasEffectiveModuleAccess,
+} from '@/lib/permissions';
 import { updateSaleStatusSchema } from '@/lib/validations';
 import { getSaleById, refundOrVoidSale } from '@/services/saleService';
 
@@ -28,8 +33,24 @@ export async function PUT(
 ) {
   try {
     await validateCsrf(request);
-    await requirePermission('sales', 'edit');
-    const user = await requireCapability('processRefundVoid');
+    const user = await requireAuth();
+    const viewAccess = hasEffectiveModuleAccess({
+      planFeatures: user.store.planFeatures,
+      permissions: user.store.permissions,
+      module: 'sales',
+      action: 'view',
+      isOwner: user.store.isOwner,
+    });
+    if (!viewAccess.allowed) {
+      throw new ApiError('Your role does not have permission to view sales', 403, 'ROLE_PERMISSION_DENIED');
+    }
+    if (!canProcessSaleRefund(user.store.permissions, user.store.isOwner)) {
+      throw new ApiError(
+        'Your role does not have permission to process refunds or voids',
+        403,
+        'CAPABILITY_DENIED'
+      );
+    }
     const { id } = await params;
     const body = await request.json();
 

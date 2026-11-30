@@ -40,6 +40,21 @@ export function setActiveCustomerDisplayStoreId(storeId: string): void {
   }
 }
 
+export function clearCustomerDisplayStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(ACTIVE_STORE_KEY);
+    const toRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(BASE_STORAGE_KEY)) toRemove.push(key);
+    }
+    for (const key of toRemove) localStorage.removeItem(key);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function getScopedKeys(storeId?: string): { channelName: string; storageKey: string } {
   let effectiveId = storeId;
   if (!effectiveId && typeof window !== 'undefined') {

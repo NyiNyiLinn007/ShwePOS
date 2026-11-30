@@ -18,6 +18,8 @@ interface PromotionsClientProps {
   initialPromotions: PromotionDTO[];
   categories: OptionItem[];
   products: OptionItem[];
+  canEdit?: boolean;
+  canDelete?: boolean;
 }
 
 interface PromoFormState {
@@ -66,6 +68,8 @@ export function PromotionsClient({
   initialPromotions,
   categories,
   products,
+  canEdit = true,
+  canDelete = true,
 }: PromotionsClientProps) {
   const { language, t } = useI18n();
   const { addToast } = useToast();
@@ -244,14 +248,16 @@ export function PromotionsClient({
           </p>
         </div>
         <div className="page-actions">
-          <button
-            className="btn btn-primary"
-            onClick={openAdd}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-          >
-            <Plus size={16} strokeWidth={2} />
-            {t('New Promotion', 'ပရိုမိုးရှင်းအသစ်')}
-          </button>
+          {canEdit && (
+            <button
+              className="btn btn-primary"
+              onClick={openAdd}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <Plus size={16} strokeWidth={2} />
+              {t('New Promotion', 'ပရိုမိုးရှင်းအသစ်')}
+            </button>
+          )}
         </div>
       </div>
 
@@ -268,14 +274,16 @@ export function PromotionsClient({
                 'ရာသီပွဲတော်လျှော့ဈေး၊ X ခုဝယ် Y ခုလက်ဆောင် သို့မဟုတ် Promo Code များ ဖန်တီးပါ။'
               )}
             </div>
-            <button
-              className="btn btn-primary"
-              onClick={openAdd}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-            >
-              <Plus size={16} strokeWidth={2} />
-              {t('New Promotion', 'ပရိုမိုးရှင်းအသစ်')}
-            </button>
+            {canEdit && (
+              <button
+                className="btn btn-primary"
+                onClick={openAdd}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              >
+                <Plus size={16} strokeWidth={2} />
+                {t('New Promotion', 'ပရိုမိုးရှင်းအသစ်')}
+              </button>
+            )}
           </div>
         ) : (
           <div className="table-container">
@@ -350,21 +358,25 @@ export function PromotionsClient({
                       </td>
                       <td>
                         <div className="table-actions">
-                          <button
-                            className="btn btn-ghost btn-sm"
-                            onClick={() => openEdit(promo)}
-                            title={t('Edit', 'ပြင်ဆင်ရန်')}
-                          >
-                            <Pencil size={15} strokeWidth={1.75} />
-                          </button>
-                          <button
-                            className="btn btn-ghost btn-sm"
-                            onClick={() => handleDelete(promo)}
-                            title={t('Delete', 'ဖျက်ရန်')}
-                            style={{ color: 'var(--danger)' }}
-                          >
-                            <Trash2 size={15} strokeWidth={1.75} />
-                          </button>
+                          {canEdit && (
+                            <button
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => openEdit(promo)}
+                              title={t('Edit', 'ပြင်ဆင်ရန်')}
+                            >
+                              <Pencil size={15} strokeWidth={1.75} />
+                            </button>
+                          )}
+                          {canDelete && (
+                            <button
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => handleDelete(promo)}
+                              title={t('Delete', 'ဖျက်ရန်')}
+                              style={{ color: 'var(--danger)' }}
+                            >
+                              <Trash2 size={15} strokeWidth={1.75} />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

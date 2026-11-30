@@ -17,10 +17,16 @@ interface DashboardShellProps {
     en: string | null;
     mm: string | null;
   };
+  maintenanceMode?: boolean;
   children: React.ReactNode;
 }
 
-function DashboardShellInner({ session, announcement, children }: DashboardShellProps) {
+function DashboardShellInner({
+  session,
+  announcement,
+  maintenanceMode = false,
+  children,
+}: DashboardShellProps) {
   const lastValidateRef = useRef<number>(Date.now());
 
   // Auto-refresh server data when tab regains visibility/focus (debounced 30s)
@@ -60,7 +66,7 @@ function DashboardShellInner({ session, announcement, children }: DashboardShell
 
   return (
     <div className="app-layout">
-      <SettingsInitializer activeStoreId={session.user.storeId} />
+      <SettingsInitializer activeStoreId={session.user.storeId} activeUserId={session.user.id} />
       <Sidebar
         userName={session.user.name}
         userRole={session.user.role}
@@ -70,7 +76,12 @@ function DashboardShellInner({ session, announcement, children }: DashboardShell
         stores={session.user.stores}
       />
       <main className="main-content">
-        <SubscriptionBanner activeStore={session.user.store} announcement={announcement} />
+        <SubscriptionBanner
+          activeStore={session.user.store}
+          announcement={announcement}
+          maintenanceMode={maintenanceMode}
+          isPlatformAdmin={session.user.isPlatformAdmin}
+        />
         <OnboardingModal activeStore={session.user.store} />
         {children}
       </main>
@@ -78,10 +89,19 @@ function DashboardShellInner({ session, announcement, children }: DashboardShell
   );
 }
 
-export function DashboardShell({ session, announcement, children }: DashboardShellProps) {
+export function DashboardShell({
+  session,
+  announcement,
+  maintenanceMode = false,
+  children,
+}: DashboardShellProps) {
   return (
     <SessionProvider session={session} refetchOnWindowFocus={false}>
-      <DashboardShellInner session={session} announcement={announcement}>
+      <DashboardShellInner
+        session={session}
+        announcement={announcement}
+        maintenanceMode={maintenanceMode}
+      >
         {children}
       </DashboardShellInner>
     </SessionProvider>

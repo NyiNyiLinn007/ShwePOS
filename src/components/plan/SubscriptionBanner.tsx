@@ -16,9 +16,16 @@ interface SubscriptionBannerProps {
     en: string | null;
     mm: string | null;
   };
+  maintenanceMode?: boolean;
+  isPlatformAdmin?: boolean;
 }
 
-export function SubscriptionBanner({ activeStore, announcement }: SubscriptionBannerProps) {
+export function SubscriptionBanner({
+  activeStore,
+  announcement,
+  maintenanceMode = false,
+  isPlatformAdmin = false,
+}: SubscriptionBannerProps) {
   const router = useRouter();
   const { language, t } = useI18n();
   const { addToast } = useToast();
@@ -49,7 +56,14 @@ export function SubscriptionBanner({ activeStore, announcement }: SubscriptionBa
   const showDemoClear = activeStore.isOwner && activeStore.hasDemoData && !demoCleared;
 
   const hasAnnouncement = Boolean(announcementText && !dismissedAnnouncement);
-  if (!hasAnnouncement && !showTrial && !showPastDue && !showExpired && !showDemoClear) {
+  if (
+    !maintenanceMode &&
+    !hasAnnouncement &&
+    !showTrial &&
+    !showPastDue &&
+    !showExpired &&
+    !showDemoClear
+  ) {
     return null;
   }
 
@@ -88,6 +102,47 @@ export function SubscriptionBanner({ activeStore, announcement }: SubscriptionBa
           marginBottom: 'var(--space-md)',
         }}
       >
+        {maintenanceMode && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 10,
+              padding: '8px 14px',
+              borderRadius: 'var(--radius-md)',
+              background: 'color-mix(in srgb, var(--danger) 12%, var(--bg-secondary))',
+              border: '1px solid color-mix(in srgb, var(--danger) 40%, var(--border-default))',
+              fontSize: 'var(--text-xs)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <AlertTriangle size={15} style={{ color: 'var(--danger)', flexShrink: 0 }} />
+              <span>
+                {isPlatformAdmin
+                  ? t(
+                      'Platform Maintenance Mode is currently ON. New signups are paused and users see this notice.',
+                      'ပလက်ဖောင်း ပြုပြင်ထိန်းသိမ်းမှုမုဒ် (Maintenance Mode) ဖွင့်ထားပါသည်။ ဆိုင်အသစ်မှတ်ပုံတင်ခြင်း ယာယီရပ်ထားပါသည်။'
+                    )
+                  : t(
+                      'ShwePOS is currently undergoing scheduled maintenance. Some actions may be temporarily limited.',
+                      'ShwePOS စနစ် ပြုပြင်ထိန်းသိမ်းနေပါသည်။ လုပ်ဆောင်ချက်အချို့ ခေတ္တကန့်သတ်ထားနိုင်ပါသည်။'
+                    )}
+              </span>
+            </div>
+            {isPlatformAdmin && (
+              <Link
+                href="/admin"
+                className="btn btn-secondary btn-sm"
+                style={{ padding: '4px 10px', fontSize: 'var(--text-xs)' }}
+              >
+                {t('Admin Settings', 'Admin ဆက်တင်')}
+              </Link>
+            )}
+          </div>
+        )}
+
         {hasAnnouncement && (
           <div
             style={{
@@ -103,7 +158,7 @@ export function SubscriptionBanner({ activeStore, announcement }: SubscriptionBa
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Info size={15} style={{ color: 'var(--accent-primary)', flexShrink: 0 }} />
+              <Info size={15} style={{ color: 'var(--primary)', flexShrink: 0 }} />
               <span>{announcementText}</span>
             </div>
             <button
@@ -128,13 +183,13 @@ export function SubscriptionBanner({ activeStore, announcement }: SubscriptionBa
               gap: 10,
               padding: '8px 14px',
               borderRadius: 'var(--radius-md)',
-              background: 'color-mix(in srgb, var(--accent-primary) 12%, var(--bg-secondary))',
-              border: '1px solid color-mix(in srgb, var(--accent-primary) 35%, var(--border-default))',
+              background: 'color-mix(in srgb, var(--primary) 12%, var(--bg-secondary))',
+              border: '1px solid color-mix(in srgb, var(--primary) 35%, var(--border-default))',
               fontSize: 'var(--text-xs)',
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Sparkles size={15} style={{ color: 'var(--accent-primary)', flexShrink: 0 }} />
+              <Sparkles size={15} style={{ color: 'var(--primary)', flexShrink: 0 }} />
               <span>
                 {language === 'mm'
                   ? `${activeStore.planCode} အစမ်းသုံးကာလ − ${trialDaysLeft} ရက် ကျန်ပါသေးသည်။`
@@ -150,13 +205,15 @@ export function SubscriptionBanner({ activeStore, announcement }: SubscriptionBa
               >
                 {t('Compare Plans', 'Plan နှိုင်းယှဉ်မည်')}
               </button>
-              <Link
-                href="/billing"
-                className="btn btn-primary btn-sm"
-                style={{ padding: '4px 10px', fontSize: 'var(--text-xs)' }}
-              >
-                {t('Upgrade Now', 'အဆင့်မြှင့်မည်')}
-              </Link>
+              {activeStore.isOwner && (
+                <Link
+                  href="/billing"
+                  className="btn btn-primary btn-sm"
+                  style={{ padding: '4px 10px', fontSize: 'var(--text-xs)' }}
+                >
+                  {t('Upgrade Now', 'အဆင့်မြှင့်မည်')}
+                </Link>
+              )}
             </div>
           </div>
         )}
@@ -184,13 +241,15 @@ export function SubscriptionBanner({ activeStore, announcement }: SubscriptionBa
                   : `Your ${activeStore.planCode} subscription is past due${graceDaysLeft !== null ? ` (${graceDaysLeft} grace day(s) left)` : ''}. Renew now to avoid downgrade to Free.`}
               </span>
             </div>
-            <Link
-              href="/billing"
-              className="btn btn-primary btn-sm"
-              style={{ padding: '4px 10px', fontSize: 'var(--text-xs)' }}
-            >
-              {t('Renew Plan', 'သက်တမ်းတိုးမည်')}
-            </Link>
+            {activeStore.isOwner && (
+              <Link
+                href="/billing"
+                className="btn btn-primary btn-sm"
+                style={{ padding: '4px 10px', fontSize: 'var(--text-xs)' }}
+              >
+                {t('Renew Plan', 'သက်တမ်းတိုးမည်')}
+              </Link>
+            )}
           </div>
         )}
 
@@ -218,13 +277,15 @@ export function SubscriptionBanner({ activeStore, announcement }: SubscriptionBa
                 )}
               </span>
             </div>
-            <Link
-              href="/billing"
-              className="btn btn-primary btn-sm"
-              style={{ padding: '4px 10px', fontSize: 'var(--text-xs)' }}
-            >
-              {t('Upgrade Plan', 'Plan အဆင့်မြှင့်မည်')}
-            </Link>
+            {activeStore.isOwner && (
+              <Link
+                href="/billing"
+                className="btn btn-primary btn-sm"
+                style={{ padding: '4px 10px', fontSize: 'var(--text-xs)' }}
+              >
+                {t('Upgrade Plan', 'Plan အဆင့်မြှင့်မည်')}
+              </Link>
+            )}
           </div>
         )}
 
@@ -244,7 +305,7 @@ export function SubscriptionBanner({ activeStore, announcement }: SubscriptionBa
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Package size={15} style={{ color: 'var(--accent-primary)', flexShrink: 0 }} />
+              <Package size={15} style={{ color: 'var(--primary)', flexShrink: 0 }} />
               <span>
                 {t(
                   'Sample demo products are currently loaded in this store. Clear them anytime when ready to add real stock.',
@@ -270,6 +331,7 @@ export function SubscriptionBanner({ activeStore, announcement }: SubscriptionBa
         open={showPlans}
         onClose={() => setShowPlans(false)}
         currentPlanCode={activeStore.effectivePlanCode}
+        canManageBilling={activeStore.isOwner}
       />
     </>
   );

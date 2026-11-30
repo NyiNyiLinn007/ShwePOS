@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { handleApiError, requirePermission, validateCsrf } from '@/lib/apiAuth';
+import { ApiError, handleApiError, requireAuth, requirePermission, validateCsrf } from '@/lib/apiAuth';
+import { hasModulePermission } from '@/lib/permissions';
+import { assertPlanFeature } from '@/lib/plans';
 import { updateQuotationSchema } from '@/lib/validations';
 import { deleteQuotation, updateQuotation } from '@/services/quotationService';
 
@@ -31,7 +33,13 @@ export async function DELETE(
 ) {
   try {
     await validateCsrf(request);
-    const user = await requirePermission('quotations', 'delete');
+    const user = await requireAuth();
+    assertPlanFeature(user.store.planFeatures, 'quotations');
+    const canEdit = hasModulePermission(user.store.permissions, 'quotations', 'edit', user.store.isOwner);
+    const canDelete = hasModulePermission(user.store.permissions, 'quotations', 'delete', user.store.isOwner);
+    if (!canEdit && !canDelete) {
+      throw new ApiError('Your role does not have permission to cancel quotations', 403, 'ROLE_PERMISSION_DENIED');
+    }
     const { id } = await params;
     const cancelled = await deleteQuotation(id, user);
     return NextResponse.json(cancelled);

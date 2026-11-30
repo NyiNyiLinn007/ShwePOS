@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { handleApiError, requirePermission, validateCsrf } from '@/lib/apiAuth';
+import { ApiError, handleApiError, requirePermission, validateCsrf } from '@/lib/apiAuth';
 import { redeemVoucherSchema } from '@/lib/validations';
 import { redeemVoucherForStore } from '@/services/billingService';
 
@@ -7,6 +7,9 @@ export async function POST(request: NextRequest) {
   try {
     await validateCsrf(request);
     const user = await requirePermission('settings', 'edit');
+    if (!user.store.isOwner) {
+      throw new ApiError('Only the store owner can redeem subscription vouchers', 403);
+    }
 
     const parsed = redeemVoucherSchema.safeParse(await request.json());
     if (!parsed.success) {

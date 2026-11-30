@@ -1,6 +1,6 @@
 import prisma from '@/lib/prisma';
 import { ApiError, AuthUser } from '@/lib/apiAuth';
-import { hasCapability } from '@/lib/permissions';
+import { canViewAllStoreSales, hasCapability } from '@/lib/permissions';
 import { assertPlanFeature, assertStoreQuota } from '@/lib/plans';
 import { CreateSaleInput, UpdateSaleStatusInput } from '@/lib/validations';
 import { roundMoney, serializePrismaData, toNumber } from '@/lib/number';
@@ -60,16 +60,45 @@ export interface ListSalesFilters {
   limit?: number;
 }
 
+function stripSaleCostFields<T>(data: T, canViewCost: boolean): T {
+  if (canViewCost || !data || typeof data !== 'object') return data;
+  if (Array.isArray(data)) {
+    return data.map((entry) => stripSaleCostFields(entry, canViewCost)) as unknown as T;
+  }
+  const obj = { ...(data as Record<string, unknown>) };
+  if (Array.isArray(obj.items)) {
+    obj.items = obj.items.map((item) => {
+      if (item && typeof item === 'object') {
+        const { costPrice: _omit, ...rest } = item as Record<string, unknown>;
+        return rest;
+      }
+      return item;
+    });
+  }
+  return obj as T;
+}
+
 export async function listSales(filters: ListSalesFilters, user: AuthUser) {
   const safePage = Number.isFinite(filters.page) ? Number(filters.page) : 1;
   const safeLimit = Number.isFinite(filters.limit) ? Number(filters.limit) : 50;
   const page = Math.max(1, Math.floor(safePage));
   const limit = Math.min(500, Math.max(1, Math.floor(safeLimit)));
 
+  const canSeeAll = canViewAllStoreSales(
+    user.store.permissions,
+    user.store.isOwner,
+    user.store.roleSystemKey
+  );
+  const canViewCost = hasCapability(
+    user.store.permissions,
+    'viewCostAndProfit',
+    user.store.isOwner
+  );
+
   const where: Record<string, unknown> = {
     storeId: user.storeId,
   };
-  if (user.role === 'CASHIER') {
+  if (!canSeeAll) {
     where.userId = user.id;
   }
 
@@ -122,7 +151,7 @@ export async function listSales(filters: ListSalesFilters, user: AuthUser) {
   ]);
 
   return {
-    sales: serializePrismaData(sales),
+    sales: stripSaleCostFields(serializePrismaData(sales), canViewCost),
     pagination: {
       page,
       limit,
@@ -133,6 +162,17 @@ export async function listSales(filters: ListSalesFilters, user: AuthUser) {
 }
 
 export async function getSaleById(id: string, user: AuthUser) {
+  const canSeeAll = canViewAllStoreSales(
+    user.store.permissions,
+    user.store.isOwner,
+    user.store.roleSystemKey
+  );
+  const canViewCost = hasCapability(
+    user.store.permissions,
+    'viewCostAndProfit',
+    user.store.isOwner
+  );
+
   const sale = await prisma.sale.findFirst({
     where: { id, storeId: user.storeId },
     include: {
@@ -166,11 +206,11 @@ export async function getSaleById(id: string, user: AuthUser) {
     },
   });
 
-  if (!sale || (user.role === 'CASHIER' && sale.userId !== user.id)) {
+  if (!sale || (!canSeeAll && sale.userId !== user.id)) {
     throw new ApiError('Sale not found', 404);
   }
 
-  return serializePrismaData(sale);
+  return stripSaleCostFields(serializePrismaData(sale), canViewCost);
 }
 
 export async function createSale(
@@ -188,26 +228,41 @@ export async function createSale(
     promotionCode,
     skipAutoPromotions,
     quotationId,
+    expectedStoreId,
     clientSaleId,
     paymentReference,
     notes,
   } = input;
+
+  if (expectedStoreId && expectedStoreId !== user.storeId) {
+    throw new ApiError(
+      'Active store changed since this offline sale was queued. Switch back to the original store to sync.',
+      409,
+      'STORE_MISMATCH'
+    );
+  }
+
+  const canViewCost = hasCapability(
+    user.store.permissions,
+    'viewCostAndProfit',
+    user.store.isOwner
+  );
+  const canOverridePrice = hasCapability(
+    user.store.permissions,
+    'posPriceOverride',
+    user.store.isOwner
+  );
 
   const cleanPaymentReference = paymentReference?.trim() || null;
 
   if (clientSaleId) {
     const existingSale = await findExistingSaleByClientSaleId(user.storeId, clientSaleId);
     if (existingSale) {
-      return { sale: serializePrismaData(existingSale), created: false };
+      return { sale: stripSaleCostFields(serializePrismaData(existingSale), canViewCost), created: false };
     }
   }
 
-  // Enforce plan quotas & feature flags before opening transaction
-  await assertStoreQuota({
-    storeId: user.storeId,
-    planQuotas: user.store.planQuotas,
-    quota: 'monthlySales',
-  });
+  // Enforce plan feature flags before opening transaction
   if (quotationId) {
     assertPlanFeature(user.store.planFeatures, 'quotations');
   }
@@ -229,6 +284,15 @@ export async function createSale(
     try {
       const sale = await prisma.$transaction(
         async (tx) => {
+          // Enforce monthly sales quota atomically inside transaction with Store lock (H-14)
+          await assertStoreQuota({
+            storeId: user.storeId,
+            planQuotas: user.store.planQuotas,
+            quota: 'monthlySales',
+            tx,
+            lockStore: true,
+          });
+
           const dateStr = getMyanmarDateCompact();
 
           const counter = await tx.invoiceCounter.upsert({
@@ -322,6 +386,46 @@ export async function createSale(
             }
           }
 
+          const nowTs = new Date();
+          let approvedQuotationPrices: Map<string, Set<number>> | null = null;
+          let approvedQuotationDiscount = 0;
+
+          if (quotationId) {
+            const approvedQuote = await tx.quotation.findFirst({
+              where: {
+                id: quotationId,
+                storeId: user.storeId,
+                status: { in: ['DRAFT', 'SENT', 'ACCEPTED'] },
+                validUntil: { gte: nowTs },
+              },
+              select: {
+                id: true,
+                discountAmount: true,
+                items: {
+                  select: {
+                    productId: true,
+                    unitFactor: true,
+                    unitPrice: true,
+                  },
+                },
+              },
+            });
+            if (!approvedQuote) {
+              throw new ApiError(
+                'Quotation is expired, cancelled, or already converted to a sale',
+                409
+              );
+            }
+            approvedQuotationDiscount = roundMmk(toNumber(approvedQuote.discountAmount));
+            approvedQuotationPrices = new Map<string, Set<number>>();
+            for (const qItem of approvedQuote.items) {
+              const qKey = `${qItem.productId}:${roundQuantity(toNumber(qItem.unitFactor))}`;
+              const bucket = approvedQuotationPrices.get(qKey) ?? new Set<number>();
+              bucket.add(roundMmk(toNumber(qItem.unitPrice)));
+              approvedQuotationPrices.set(qKey, bucket);
+            }
+          }
+
           let subtotal = 0;
           let totalDiscount = 0;
           const stockDeductions = new Map<string, number>();
@@ -333,6 +437,11 @@ export async function createSale(
             overridePrice: number;
             costPrice: number;
             belowCost: boolean;
+          }> = [];
+          const manualItemDiscounts: Array<{
+            productId: string;
+            productName: string;
+            discount: number;
           }> = [];
           const saleItemsData: Array<{
             productId: string;
@@ -384,10 +493,12 @@ export async function createSale(
 
             const sellingPrice =
               item.unitPrice !== undefined ? roundMmk(item.unitPrice) : roundMmk(catalogPrice);
-            if (sellingPrice !== roundMmk(catalogPrice)) {
-              if (
-                !hasCapability(user.store.permissions, 'posPriceOverride', user.store.isOwner)
-              ) {
+            const quoteKey = `${product.id}:${roundQuantity(unitFactor)}`;
+            const matchesApprovedQuotePrice = Boolean(
+              approvedQuotationPrices?.get(quoteKey)?.has(sellingPrice)
+            );
+            if (sellingPrice !== roundMmk(catalogPrice) && !matchesApprovedQuotePrice) {
+              if (!canOverridePrice) {
                 throw new ApiError(
                   'Your role does not permit custom POS unit price overrides',
                   403,
@@ -408,8 +519,22 @@ export async function createSale(
             if ((item.discount || 0) < 0) {
               throw new ApiError('Discount cannot be negative', 400);
             }
+            if ((item.discount || 0) > 0 && !canOverridePrice) {
+              throw new ApiError(
+                'Your role does not permit manual POS line-item discounts',
+                403,
+                'CAPABILITY_DENIED'
+              );
+            }
             const { gross: itemSubtotal, discount: itemDiscount, total: itemTotal } =
               calculateLineAmounts(sellingPrice, qty, item.discount || 0);
+            if (itemDiscount > 0) {
+              manualItemDiscounts.push({
+                productId: product.id,
+                productName: product.name,
+                discount: itemDiscount,
+              });
+            }
 
             subtotal = roundMmk(subtotal + itemSubtotal);
             totalDiscount = roundMmk(totalDiscount + itemDiscount);
@@ -434,10 +559,16 @@ export async function createSale(
           const totalItemDiscount = totalDiscount;
           const maxRemainingAfterItem = Math.max(0, subtotal - totalItemDiscount);
           const cartDiscountAmount = roundMmk(Math.min(cartDiscount || 0, maxRemainingAfterItem));
+          if (cartDiscountAmount > approvedQuotationDiscount && !canOverridePrice) {
+            throw new ApiError(
+              'Your role does not permit manual POS cart discounts',
+              403,
+              'CAPABILITY_DENIED'
+            );
+          }
           const maxRemainingAfterCart = Math.max(0, maxRemainingAfterItem - cartDiscountAmount);
 
           // Server-side Best Single Promotion evaluation (integer MMK rounding)
-          const nowTs = new Date();
           const activePromosRaw =
             skipAutoPromotions || !user.store.planFeatures.promotions
               ? []
@@ -866,7 +997,12 @@ export async function createSale(
             }
           }
 
-          if (priceOverrides.length > 0) {
+          const manualCartDiscount = Math.max(0, cartDiscountAmount - approvedQuotationDiscount);
+          if (
+            priceOverrides.length > 0 ||
+            manualItemDiscounts.length > 0 ||
+            manualCartDiscount > 0
+          ) {
             await logAudit(
               {
                 storeId: user.storeId,
@@ -874,10 +1010,12 @@ export async function createSale(
                 action: 'PRICE_OVERRIDE',
                 entityType: 'SALE',
                 entityId: newSale.id,
-                summary: `Custom unit price override on ${invoiceNumber} (${priceOverrides.length} item(s))`,
+                summary: `POS price/discount override on ${invoiceNumber} (${priceOverrides.length} price, ${manualItemDiscounts.length} item disc, ${manualCartDiscount} K cart disc)`,
                 metadata: {
                   invoiceNumber,
                   overrides: priceOverrides,
+                  manualItemDiscounts,
+                  manualCartDiscount,
                 },
               },
               tx
@@ -889,13 +1027,13 @@ export async function createSale(
         { maxWait: 10000, timeout: 15000 }
       );
 
-      return { sale: serializePrismaData(sale), created: true };
+      return { sale: stripSaleCostFields(serializePrismaData(sale), canViewCost), created: true };
     } catch (e: unknown) {
       if (isUniqueConstraintError(e)) {
         if (clientSaleId) {
           const existingSale = await findExistingSaleByClientSaleId(user.storeId, clientSaleId);
           if (existingSale) {
-            return { sale: serializePrismaData(existingSale), created: false };
+            return { sale: stripSaleCostFields(serializePrismaData(existingSale), canViewCost), created: false };
           }
         }
         lastError = e;

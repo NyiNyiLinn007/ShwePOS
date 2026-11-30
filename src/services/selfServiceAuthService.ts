@@ -14,6 +14,13 @@ export async function registerSelfServiceAccount(
   clientIp: string
 ) {
   const platform = await getPlatformConfig();
+  if (platform.maintenanceMode) {
+    throw new ApiError(
+      'ShwePOS is currently undergoing scheduled maintenance. New signups are temporarily paused.',
+      503,
+      'MAINTENANCE_MODE'
+    );
+  }
   if (!platform.allowSelfRegistration) {
     throw new ApiError(
       'Public registration is currently paused by the platform administrator.',
@@ -43,143 +50,114 @@ export async function registerSelfServiceAccount(
 
   const existingUser = await prisma.user.findUnique({
     where: { email },
-    include: {
-      storeMemberships: {
-        where: { isOwner: true },
-        take: 1,
-        select: { storeId: true },
-      },
-    },
+    select: { id: true, emailVerifiedAt: true },
   });
 
-  if (existingUser && existingUser.emailVerifiedAt) {
+  if (existingUser) {
+    if (existingUser.emailVerifiedAt) {
+      throw new ApiError(
+        'An account with this email already exists. Please sign in instead.',
+        409,
+        'EMAIL_ALREADY_EXISTS'
+      );
+    }
+    // Never overwrite password, isActive, or Store fields of an existing unverified account
+    // from an unauthenticated registration call (prevents pre-account takeover & trial resets).
     throw new ApiError(
-      'An account with this email already exists. Please sign in instead.',
+      'An unverified account with this email already exists. Please verify your email with your OTP code or use Forgot Password.',
       409,
-      'EMAIL_ALREADY_EXISTS'
+      'EMAIL_PENDING_VERIFICATION'
     );
   }
 
   const trialPlanCodeCandidate = platform.defaultTrialPlanCode || 'PRO';
   const trialPlanRow = await getPlanConfig(trialPlanCodeCandidate);
-  const effectiveTrialPlanCode = trialPlanRow ? trialPlanRow.code : 'FREE';
   const trialDays = Math.max(0, platform.defaultTrialDays);
   const now = new Date();
-  const hasTrial = effectiveTrialPlanCode !== 'FREE' && trialDays > 0;
+  const hasTrial = Boolean(
+    trialPlanRow &&
+      trialPlanRow.isActive &&
+      trialPlanRow.code !== 'FREE' &&
+      trialDays > 0
+  );
+  // CRITICAL: If trialDays === 0 or trial plan is inactive, assign FREE (never lifetime paid plan)
+  const assignedPlanCode = hasTrial && trialPlanRow ? trialPlanRow.code : 'FREE';
   const trialEndsAt = hasTrial ? new Date(now.getTime() + trialDays * 24 * 60 * 60 * 1000) : null;
   const requireEmailVerification = platform.requireEmailVerification;
 
-  if (existingUser && !existingUser.emailVerifiedAt) {
-    // Allow unverified user to restart signup cleanly without getting permanently locked out
-    await prisma.$transaction(async (tx) => {
-      await tx.user.update({
-        where: { id: existingUser.id },
-        data: {
-          name: fullName,
-          password: hashedPassword,
-          phone,
-          isActive: true,
-          ...(requireEmailVerification ? {} : { emailVerifiedAt: now }),
-        },
-      });
-      const existingStoreId = existingUser.storeMemberships[0]?.storeId;
-      if (existingStoreId) {
-        await tx.store.update({
-          where: { id: existingStoreId },
-          data: {
-            name: shopName,
-            businessType,
-            phone,
-            planCode: effectiveTrialPlanCode,
-            subscriptionStatus: hasTrial ? 'TRIALING' : 'ACTIVE',
-            trialEndsAt,
-          },
-        });
-        await tx.settings.updateMany({
-          where: { storeId: existingStoreId },
-          data: {
-            businessName: shopName,
-            businessNameMm: shopName,
-            phone,
-          },
-        });
-      }
+  const slug = slugifyStoreName(shopName);
+  await prisma.$transaction(async (tx) => {
+    const user = await tx.user.create({
+      data: {
+        name: fullName,
+        email,
+        password: hashedPassword,
+        role: 'ADMIN',
+        phone,
+        isActive: true,
+        isPlatformAdmin: false,
+        emailVerifiedAt: requireEmailVerification ? null : now,
+      },
     });
-  } else {
-    const slug = slugifyStoreName(shopName);
-    await prisma.$transaction(async (tx) => {
-      const user = await tx.user.create({
-        data: {
-          name: fullName,
-          email,
-          password: hashedPassword,
-          role: 'ADMIN',
-          phone,
-          isActive: true,
-          isPlatformAdmin: false,
-          emailVerifiedAt: requireEmailVerification ? null : now,
-        },
-      });
 
-      const store = await tx.store.create({
-        data: {
-          name: shopName,
-          slug,
-          businessType,
-          phone,
-          planCode: effectiveTrialPlanCode,
-          subscriptionStatus: hasTrial ? 'TRIALING' : 'ACTIVE',
-          trialEndsAt,
-          onboardingCompleted: false,
-          hasDemoData: false,
-          isActive: true,
-        },
-      });
-
-      await tx.settings.create({
-        data: {
-          storeId: store.id,
-          businessName: shopName,
-          businessNameMm: shopName,
-          phone,
-          taxRate: 0,
-          currencySymbol: 'K',
-        },
-      });
-
-      const roleSeeds = buildDefaultStoreRolesSeed(store.id);
-      let ownerRoleId = '';
-      for (const seed of roleSeeds) {
-        const createdRole = await tx.storeRole.create({
-          data: {
-            storeId: seed.storeId,
-            name: seed.name,
-            description: seed.description,
-            systemKey: seed.systemKey,
-            permissions: seed.permissions as unknown as object,
-          },
-        });
-        if (seed.systemKey === 'OWNER') {
-          ownerRoleId = createdRole.id;
-        }
-      }
-
-      await tx.storeMember.create({
-        data: {
-          storeId: store.id,
-          userId: user.id,
-          storeRoleId: ownerRoleId,
-          isOwner: true,
-          isActive: true,
-        },
-      });
-
-      await tx.user.update({
-        where: { id: user.id },
-        data: { defaultStoreId: store.id },
-      });
+    const store = await tx.store.create({
+      data: {
+        name: shopName,
+        slug,
+        businessType,
+        phone,
+        planCode: assignedPlanCode,
+        subscriptionStatus: hasTrial ? 'TRIALING' : 'ACTIVE',
+        trialEndsAt,
+        onboardingCompleted: false,
+        hasDemoData: false,
+        isActive: true,
+      },
     });
-  }
+
+    await tx.settings.create({
+      data: {
+        storeId: store.id,
+        businessName: shopName,
+        businessNameMm: shopName,
+        phone,
+        taxRate: 0,
+        currencySymbol: 'K',
+      },
+    });
+
+    const roleSeeds = buildDefaultStoreRolesSeed(store.id);
+    let ownerRoleId = '';
+    for (const seed of roleSeeds) {
+      const createdRole = await tx.storeRole.create({
+        data: {
+          storeId: seed.storeId,
+          name: seed.name,
+          description: seed.description,
+          systemKey: seed.systemKey,
+          permissions: seed.permissions as unknown as object,
+        },
+      });
+      if (seed.systemKey === 'OWNER') {
+        ownerRoleId = createdRole.id;
+      }
+    }
+
+    await tx.storeMember.create({
+      data: {
+        storeId: store.id,
+        userId: user.id,
+        storeRoleId: ownerRoleId,
+        isOwner: true,
+        isActive: true,
+      },
+    });
+
+    await tx.user.update({
+      where: { id: user.id },
+      data: { defaultStoreId: store.id },
+    });
+  });
 
   let otpResult:
     | { maskedEmail: string; expiresInMinutes: number; cooldownSeconds: number; devCode?: string }
@@ -199,7 +177,7 @@ export async function registerSelfServiceAccount(
     requiresVerification: requireEmailVerification,
     email,
     maskedEmail: otpResult?.maskedEmail ?? maskEmailAddress(email),
-    trialPlanCode: effectiveTrialPlanCode,
+    trialPlanCode: assignedPlanCode,
     trialDays: hasTrial ? trialDays : 0,
     ...(otpResult?.devCode ? { devCode: otpResult.devCode } : {}),
   };
@@ -242,27 +220,44 @@ export async function resendVerificationOtp(params: {
   clientIp: string;
 }) {
   const email = normalizeRateLimitPart(params.email);
+
+  // Enforce IP & email rate limits unconditionally BEFORE querying DB (prevents enumeration & lookup amplification)
+  const [ipLimit, emailLimit] = await Promise.all([
+    consumeRateLimit(`otp:ip:${params.purpose}:${params.clientIp}`, {
+      limit: 15,
+      windowMs: 60 * 60 * 1000,
+    }),
+    consumeRateLimit(`otp:email:${params.purpose}:${email}`, {
+      limit: 6,
+      windowMs: 60 * 60 * 1000,
+    }),
+  ]);
+  if (!ipLimit.allowed || !emailLimit.allowed) {
+    throw new ApiError(
+      'Too many verification requests. Please wait before requesting another code.',
+      429,
+      'RATE_LIMITED'
+    );
+  }
+
+  const genericResponse = {
+    sent: true,
+    maskedEmail: maskEmailAddress(email),
+    cooldownSeconds: 60,
+  };
+
   const user = await prisma.user.findUnique({
     where: { email },
     select: { id: true, name: true, isActive: true, emailVerifiedAt: true },
   });
 
-  // Always return generic success to prevent email enumeration
+  // Always return identical generic success to prevent email enumeration
   if (!user || !user.isActive) {
-    return {
-      sent: true,
-      maskedEmail: maskEmailAddress(email),
-      cooldownSeconds: 60,
-    };
+    return genericResponse;
   }
 
   if (params.purpose === 'EMAIL_VERIFY' && user.emailVerifiedAt) {
-    return {
-      sent: true,
-      alreadyVerified: true,
-      maskedEmail: maskEmailAddress(email),
-      cooldownSeconds: 60,
-    };
+    return genericResponse;
   }
 
   const res = await issueVerificationOtp({
@@ -270,6 +265,8 @@ export async function resendVerificationOtp(params: {
     purpose: params.purpose,
     recipientName: user.name,
     clientIp: params.clientIp,
+    skipRateLimit: true,
+    suppressCooldownError: true,
   });
 
   return {

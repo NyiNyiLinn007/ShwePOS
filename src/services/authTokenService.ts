@@ -19,11 +19,22 @@ export function generateSixDigitOtp(): string {
   return String(crypto.randomInt(100000, 1000000));
 }
 
+function resolveOtpPepper(): string {
+  const secret = process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET;
+  if (secret && secret.trim().length > 0) {
+    return secret;
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new ApiError('Authentication secret is not configured on the server.', 500);
+  }
+  return 'shwepos-otp-pepper';
+}
+
 export function hashOtpToken(
   email: string,
   purpose: VerificationPurpose,
   code: string,
-  pepper = process.env.AUTH_SECRET || 'shwepos-otp-pepper'
+  pepper = resolveOtpPepper()
 ): string {
   const normalizedEmail = email.trim().toLowerCase();
   const normalizedCode = code.trim();
@@ -62,6 +73,8 @@ export async function issueVerificationOtp(params: {
   recipientName?: string | null;
   clientIp: string;
   skipCooldown?: boolean;
+  skipRateLimit?: boolean;
+  suppressCooldownError?: boolean;
 }): Promise<{
   maskedEmail: string;
   expiresInMinutes: number;
@@ -69,25 +82,34 @@ export async function issueVerificationOtp(params: {
   devCode?: string;
 }> {
   const email = normalizeRateLimitPart(params.email);
-  const { purpose, recipientName, clientIp, skipCooldown = false } = params;
+  const {
+    purpose,
+    recipientName,
+    clientIp,
+    skipCooldown = false,
+    skipRateLimit = false,
+    suppressCooldownError = false,
+  } = params;
 
-  const [ipLimit, emailLimit] = await Promise.all([
-    consumeRateLimit(`otp:ip:${purpose}:${clientIp}`, {
-      limit: 15,
-      windowMs: 60 * 60 * 1000,
-    }),
-    consumeRateLimit(`otp:email:${purpose}:${email}`, {
-      limit: 6,
-      windowMs: 60 * 60 * 1000,
-    }),
-  ]);
+  if (!skipRateLimit) {
+    const [ipLimit, emailLimit] = await Promise.all([
+      consumeRateLimit(`otp:ip:${purpose}:${clientIp}`, {
+        limit: 15,
+        windowMs: 60 * 60 * 1000,
+      }),
+      consumeRateLimit(`otp:email:${purpose}:${email}`, {
+        limit: 6,
+        windowMs: 60 * 60 * 1000,
+      }),
+    ]);
 
-  if (!ipLimit.allowed || !emailLimit.allowed) {
-    throw new ApiError(
-      'Too many verification requests. Please wait before requesting another code.',
-      429,
-      'RATE_LIMITED'
-    );
+    if (!ipLimit.allowed || !emailLimit.allowed) {
+      throw new ApiError(
+        'Too many verification requests. Please wait before requesting another code.',
+        429,
+        'RATE_LIMITED'
+      );
+    }
   }
 
   const now = new Date();
@@ -101,6 +123,13 @@ export async function issueVerificationOtp(params: {
       const elapsedSec = Math.floor((now.getTime() - latest.createdAt.getTime()) / 1000);
       if (elapsedSec < OTP_RESEND_COOLDOWN_SECONDS) {
         const waitSec = OTP_RESEND_COOLDOWN_SECONDS - elapsedSec;
+        if (suppressCooldownError) {
+          return {
+            maskedEmail: maskEmailAddress(email),
+            expiresInMinutes: OTP_EXPIRY_MINUTES,
+            cooldownSeconds: OTP_RESEND_COOLDOWN_SECONDS,
+          };
+        }
         throw new ApiError(
           `Please wait ${waitSec} second(s) before requesting a new verification code.`,
           429,
@@ -175,11 +204,17 @@ export async function verifyAndConsumeOtp(params: {
   const email = normalizeRateLimitPart(params.email);
   const { purpose, code, clientIp } = params;
 
-  const verifyLimit = await consumeRateLimit(`otp-verify:${purpose}:${clientIp}:${email}`, {
-    limit: 15,
-    windowMs: 15 * 60 * 1000,
-  });
-  if (!verifyLimit.allowed) {
+  const [ipEmailLimit, emailOnlyLimit] = await Promise.all([
+    consumeRateLimit(`otp-verify:${purpose}:${clientIp}:${email}`, {
+      limit: 15,
+      windowMs: 15 * 60 * 1000,
+    }),
+    consumeRateLimit(`otp-verify:email:${purpose}:${email}`, {
+      limit: 10,
+      windowMs: 15 * 60 * 1000,
+    }),
+  ]);
+  if (!ipEmailLimit.allowed || !emailOnlyLimit.allowed) {
     throw new ApiError(
       'Too many verification attempts. Please request a new code later.',
       429,
@@ -188,75 +223,80 @@ export async function verifyAndConsumeOtp(params: {
   }
 
   const now = new Date();
-  const activeToken = await prisma.verificationToken.findFirst({
-    where: {
-      email,
-      purpose,
-      consumedAt: null,
-    },
-    orderBy: { createdAt: 'desc' },
-  });
-
-  if (!activeToken) {
-    throw new ApiError(
-      'Invalid or expired verification code. Please request a new code.',
-      400,
-      'OTP_INVALID'
-    );
-  }
-
-  if (activeToken.expiresAt.getTime() < now.getTime()) {
-    await prisma.verificationToken.update({
-      where: { id: activeToken.id },
-      data: { consumedAt: now },
-    });
-    throw new ApiError(
-      'This verification code has expired. Please request a new code.',
-      400,
-      'OTP_EXPIRED'
-    );
-  }
-
-  if (activeToken.attempts >= activeToken.maxAttempts) {
-    await prisma.verificationToken.update({
-      where: { id: activeToken.id },
-      data: { consumedAt: now },
-    });
-    throw new ApiError(
-      'Maximum verification attempts exceeded. Please request a new code.',
-      400,
-      'OTP_ATTEMPTS_EXCEEDED'
-    );
-  }
-
   const expectedHash = hashOtpToken(email, purpose, code);
-  const matches = timingSafeHashEqual(activeToken.tokenHash, expectedHash);
 
-  if (!matches) {
-    const nextAttempts = activeToken.attempts + 1;
-    await prisma.verificationToken.update({
-      where: { id: activeToken.id },
-      data: {
-        attempts: nextAttempts,
-        ...(nextAttempts >= activeToken.maxAttempts ? { consumedAt: now } : {}),
+  // Serialize concurrent OTP verification attempts with a row-level FOR UPDATE lock
+  const result = await prisma.$transaction(async (tx) => {
+    const candidate = await tx.verificationToken.findFirst({
+      where: {
+        email,
+        purpose,
+        consumedAt: null,
       },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true },
     });
-    const remaining = Math.max(0, activeToken.maxAttempts - nextAttempts);
-    throw new ApiError(
-      remaining > 0
-        ? `Incorrect verification code. ${remaining} attempt(s) remaining.`
-        : 'Maximum verification attempts exceeded. Please request a new code.',
-      400,
-      'OTP_INVALID'
-    );
-  }
 
-  // Atomic consumption prevents concurrent replay of the same OTP
-  const claimed = await prisma.verificationToken.updateMany({
-    where: { id: activeToken.id, consumedAt: null },
-    data: { consumedAt: now },
+    if (!candidate) {
+      return { ok: false as const, error: new ApiError('Invalid or expired verification code. Please request a new code.', 400, 'OTP_INVALID') };
+    }
+
+    await tx.$executeRaw`SELECT 1 FROM "VerificationToken" WHERE "id" = ${candidate.id} FOR UPDATE`;
+    const activeToken = await tx.verificationToken.findUnique({
+      where: { id: candidate.id },
+    });
+
+    if (!activeToken || activeToken.consumedAt !== null) {
+      return { ok: false as const, error: new ApiError('Verification code has already been used.', 400, 'OTP_INVALID') };
+    }
+
+    if (activeToken.expiresAt.getTime() < now.getTime()) {
+      await tx.verificationToken.update({
+        where: { id: activeToken.id },
+        data: { consumedAt: now },
+      });
+      return { ok: false as const, error: new ApiError('This verification code has expired. Please request a new code.', 400, 'OTP_EXPIRED') };
+    }
+
+    if (activeToken.attempts >= activeToken.maxAttempts) {
+      await tx.verificationToken.update({
+        where: { id: activeToken.id },
+        data: { consumedAt: now },
+      });
+      return { ok: false as const, error: new ApiError('Maximum verification attempts exceeded. Please request a new code.', 400, 'OTP_ATTEMPTS_EXCEEDED') };
+    }
+
+    const matches = timingSafeHashEqual(activeToken.tokenHash, expectedHash);
+    if (!matches) {
+      const nextAttempts = activeToken.attempts + 1;
+      await tx.verificationToken.update({
+        where: { id: activeToken.id },
+        data: {
+          attempts: nextAttempts,
+          ...(nextAttempts >= activeToken.maxAttempts ? { consumedAt: now } : {}),
+        },
+      });
+      const remaining = Math.max(0, activeToken.maxAttempts - nextAttempts);
+      return {
+        ok: false as const,
+        error: new ApiError(
+          remaining > 0
+            ? `Incorrect verification code. ${remaining} attempt(s) remaining.`
+            : 'Maximum verification attempts exceeded. Please request a new code.',
+          400,
+          remaining > 0 ? 'OTP_INVALID' : 'OTP_ATTEMPTS_EXCEEDED'
+        ),
+      };
+    }
+
+    await tx.verificationToken.update({
+      where: { id: activeToken.id },
+      data: { consumedAt: now },
+    });
+    return { ok: true as const };
   });
-  if (claimed.count === 0) {
-    throw new ApiError('Verification code has already been used.', 400, 'OTP_INVALID');
+
+  if (!result.ok) {
+    throw result.error;
   }
 }

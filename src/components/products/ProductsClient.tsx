@@ -81,10 +81,22 @@ interface ProductsClientProps {
   initialProducts: Product[];
   categories: Category[];
   userRole?: string;
+  canEdit?: boolean;
+  canDelete?: boolean;
+  canViewCost?: boolean;
+  canUseMultiUnit?: boolean;
 }
 
-export function ProductsClient({ initialProducts, categories, userRole = 'ADMIN' }: ProductsClientProps) {
-  const isAdmin = userRole === 'ADMIN';
+export function ProductsClient({
+  initialProducts,
+  categories,
+  userRole = 'ADMIN',
+  canEdit = true,
+  canDelete,
+  canViewCost = true,
+  canUseMultiUnit = true,
+}: ProductsClientProps) {
+  const allowDelete = canDelete ?? userRole === 'ADMIN';
   const { addToast } = useToast();
   const { language, t } = useI18n();
 
@@ -391,14 +403,16 @@ export function ProductsClient({ initialProducts, categories, userRole = 'ADMIN'
           <p className="page-subtitle mm-text">{t('Product Management', 'ကုန်ပစ္စည်းစီမံခန့်ခွဲမှု')}</p>
         </div>
         <div className="page-actions">
-          <button
-            className="btn btn-primary"
-            onClick={openAddModal}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-          >
-            <Plus size={16} strokeWidth={2} />
-            {t('Add Product', 'ကုန်ပစ္စည်းထည့်ရန်')}
-          </button>
+          {canEdit && (
+            <button
+              className="btn btn-primary"
+              onClick={openAddModal}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <Plus size={16} strokeWidth={2} />
+              {t('Add Product', 'ကုန်ပစ္စည်းထည့်ရန်')}
+            </button>
+          )}
         </div>
       </div>
 
@@ -446,7 +460,7 @@ export function ProductsClient({ initialProducts, categories, userRole = 'ADMIN'
                 ? t('Try adjusting your search or filter criteria', 'ရှာဖွေမှု သို့မဟုတ် စစ်ထုတ်မှုကို ပြန်ပြင်ကြည့်ပါ')
                 : t('Create your first product to get started', 'စတင်ရန် ပထမကုန်ပစ္စည်းကိုဖန်တီးပါ')}
             </div>
-            {!search && !categoryFilter && (
+            {!search && !categoryFilter && canEdit && (
               <button
                 className="btn btn-primary"
                 onClick={openAddModal}
@@ -467,7 +481,7 @@ export function ProductsClient({ initialProducts, categories, userRole = 'ADMIN'
                     <th>{t('Product', 'ကုန်ပစ္စည်း')}</th>
                     <th>SKU</th>
                     <th>{t('Category', 'အမျိုးအစား')}</th>
-                    <th style={{ textAlign: 'right' }}>{t('Cost', 'ကုန်ကျစရိတ်')}</th>
+                    {canViewCost && <th style={{ textAlign: 'right' }}>{t('Cost', 'ကုန်ကျစရိတ်')}</th>}
                     <th style={{ textAlign: 'right' }}>{t('Selling', 'ရောင်းဈေး')}</th>
                     <th style={{ textAlign: 'right' }}>{t('Stock', 'ကုန်လက်ကျန်')}</th>
                     <th>{t('Status', 'အခြေအနေ')}</th>
@@ -599,9 +613,11 @@ export function ProductsClient({ initialProducts, categories, userRole = 'ADMIN'
                           </span>
                         </td>
 
-                        <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)' }}>
-                          {formatCurrency(product.costPrice)}
-                        </td>
+                        {canViewCost && (
+                          <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)' }}>
+                            {formatCurrency(product.costPrice)}
+                          </td>
+                        )}
 
                         <td
                           style={{
@@ -655,14 +671,16 @@ export function ProductsClient({ initialProducts, categories, userRole = 'ADMIN'
                             >
                               <Barcode size={15} strokeWidth={1.75} />
                             </button>
-                            <button
-                              className="btn btn-ghost btn-sm"
-                              onClick={() => openEditModal(product)}
-                              title={t('Edit product', 'ကုန်ပစ္စည်းပြင်ဆင်ရန်')}
-                            >
-                              <Pencil size={15} strokeWidth={1.75} />
-                            </button>
-                            {isAdmin && (
+                            {canEdit && (
+                              <button
+                                className="btn btn-ghost btn-sm"
+                                onClick={() => openEditModal(product)}
+                                title={t('Edit product', 'ကုန်ပစ္စည်းပြင်ဆင်ရန်')}
+                              >
+                                <Pencil size={15} strokeWidth={1.75} />
+                              </button>
+                            )}
+                            {allowDelete && (
                               <button
                                 className="btn btn-ghost btn-sm"
                                 onClick={() => setDeleteTarget(product)}
@@ -728,7 +746,9 @@ export function ProductsClient({ initialProducts, categories, userRole = 'ADMIN'
       <ProductFormModal
         isOpen={showModal}
         isEditing={!!editingProduct}
-        canDeactivate={isAdmin}
+        canDeactivate={allowDelete}
+        canViewCost={canViewCost}
+        canUseMultiUnit={canUseMultiUnit}
         formData={formData}
         formErrors={formErrors}
         categories={categories}

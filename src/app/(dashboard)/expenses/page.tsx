@@ -1,10 +1,23 @@
 import prisma from '@/lib/prisma';
 import { ExpensesClient } from '@/components/expenses/ExpensesClient';
 import { requirePagePermission } from '@/lib/pageAuth';
+import { hasModulePermission } from '@/lib/permissions';
 import { roundMoney, toNumber } from '@/lib/number';
 
 export default async function ExpensesPage() {
   const session = await requirePagePermission('expenses', 'view');
+  const canEdit = hasModulePermission(
+    session.user.store.permissions,
+    'expenses',
+    'edit',
+    session.user.store.isOwner
+  );
+  const canDelete = hasModulePermission(
+    session.user.store.permissions,
+    'expenses',
+    'delete',
+    session.user.store.isOwner
+  );
 
   const expenses = await prisma.expense.findMany({
     where: { storeId: session.user.storeId },
@@ -37,6 +50,8 @@ export default async function ExpensesPage() {
         })),
         count: expenses.length,
       }}
+      canEdit={canEdit}
+      canDelete={canDelete}
     />
   );
 }

@@ -1,11 +1,18 @@
 import prisma from '@/lib/prisma';
 import { InventoryClient } from '@/components/inventory/InventoryClient';
 import { requirePagePermission } from '@/lib/pageAuth';
+import { hasModulePermission } from '@/lib/permissions';
 import { serializePrismaData } from '@/lib/number';
 
 export default async function InventoryPage() {
   const session = await requirePagePermission('inventory', 'view');
   const storeId = session.user.storeId;
+  const canEdit = hasModulePermission(
+    session.user.store.permissions,
+    'inventory',
+    'edit',
+    session.user.store.isOwner
+  );
 
   const [products, recentMovements] = await Promise.all([
     prisma.product.findMany({
@@ -47,6 +54,7 @@ export default async function InventoryPage() {
     <InventoryClient
       initialProducts={serializePrismaData(products)}
       initialMovements={serializePrismaData(recentMovements)}
+      canEdit={canEdit}
     />
   );
 }

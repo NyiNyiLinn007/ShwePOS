@@ -147,28 +147,47 @@ export function AdminStoresTab({
     if (!editing) return;
     setSaving(true);
     try {
-      const parsedExtend = Number.parseInt(extendDays, 10);
       const payload: Record<string, unknown> = {
-        planCode: editPlan,
-        subscriptionStatus: extra?.isActive === false ? 'SUSPENDED' : editStatus,
         note: note.trim() || undefined,
       };
-      if (extra?.isActive !== undefined) {
-        payload.isActive = extra.isActive;
-      }
-      if (extra?.isActive === false || editStatus === 'SUSPENDED') {
+
+      if (extra?.verifyOwnerEmail) {
+        // Standalone quick action: verify owner email without mutating plan/status (M-13)
+        payload.verifyOwnerEmail = true;
+      } else if (extra?.isActive === false) {
+        // Standalone quick action: suspend store cleanly without applying extendDays (H-15)
         payload.isActive = false;
+        payload.subscriptionStatus = 'SUSPENDED';
         payload.suspendedReason = suspendedReason.trim() || 'Suspended by platform administrator';
       } else if (extra?.isActive === true) {
         payload.isActive = true;
         payload.subscriptionStatus = editStatus === 'SUSPENDED' ? 'ACTIVE' : editStatus;
-      }
-      if (Number.isFinite(parsedExtend) && parsedExtend > 0) {
-        payload.extendDays = parsedExtend;
-        payload.createGrantInvoice = createGrantInvoice;
-      }
-      if (extra?.verifyOwnerEmail) {
-        payload.verifyOwnerEmail = true;
+        if (editPlan !== editing.planCode) {
+          payload.planCode = editPlan;
+        }
+        const parsedExtend = Number.parseInt(extendDays, 10);
+        if (Number.isFinite(parsedExtend) && parsedExtend > 0 && editPlan !== 'FREE') {
+          payload.extendDays = parsedExtend;
+          payload.createGrantInvoice = createGrantInvoice;
+        }
+      } else {
+        const currentStatus = editing.isActive ? editing.subscriptionStatus : 'SUSPENDED';
+        if (editPlan !== editing.planCode) {
+          payload.planCode = editPlan;
+        }
+        if (editStatus !== currentStatus) {
+          payload.subscriptionStatus = editStatus;
+        }
+        if (editStatus === 'SUSPENDED') {
+          payload.isActive = false;
+          payload.suspendedReason = suspendedReason.trim() || 'Suspended by platform administrator';
+        } else {
+          const parsedExtend = Number.parseInt(extendDays, 10);
+          if (Number.isFinite(parsedExtend) && parsedExtend > 0 && editPlan !== 'FREE') {
+            payload.extendDays = parsedExtend;
+            payload.createGrantInvoice = createGrantInvoice;
+          }
+        }
       }
 
       const res = await fetch(`/api/admin/stores/${encodeURIComponent(editing.id)}`, {
@@ -297,7 +316,11 @@ export function AdminStoresTab({
               <tbody>
                 {rows.map((s) => {
                   const expiry =
-                    s.subscriptionStatus === 'TRIALING' ? s.trialEndsAt : s.currentPeriodEnd;
+                    s.effectiveStatus === 'TRIALING'
+                      ? s.trialEndsAt
+                      : s.effectiveStatus === 'PAST_DUE'
+                        ? (s.graceEndsAt ?? s.currentPeriodEnd)
+                        : s.currentPeriodEnd;
                   return (
                     <tr key={s.id}>
                       <td>
@@ -377,9 +400,9 @@ export function AdminStoresTab({
 
       {/* Manage Store Modal */}
       {editing && (
-        <div className="modal-overlay" onClick={() => setEditing(null)}>
+        <div className="modal-backdrop" onClick={() => setEditing(null)}>
           <div
-            className="modal-content"
+            className="modal"
             onClick={(e) => e.stopPropagation()}
             style={{ maxWidth: 560, width: '95vw' }}
           >
@@ -399,7 +422,7 @@ export function AdminStoresTab({
               </button>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)', marginTop: 'var(--space-md)' }}>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-md)' }}>
                 <div className="input-group">
                   <label className="input-label">{t('Plan Tier', 'Plan အမျိုးအစား')}</label>

@@ -23,6 +23,7 @@ import {
 import { ImageLightboxModal } from '@/components/ui/ImageLightboxModal';
 
 interface PaymentModalProps {
+  storeId: string;
   onClose: () => void;
   onSuccess: (saleData: SaleResponse) => void;
   onProcessingChange?: (processing: boolean) => void;
@@ -31,6 +32,11 @@ interface PaymentModalProps {
   hasOpenShift?: boolean | null;
   autoFocusCustomer?: boolean;
   canUseOfflineQueue?: boolean;
+  canUseCreditLedger?: boolean;
+  canUseLoyaltyPoints?: boolean;
+  canUsePromotions?: boolean;
+  canUseQuotations?: boolean;
+  canOverridePrice?: boolean;
 }
 
 export interface SaleResponse {
@@ -125,6 +131,7 @@ const PAYMENT_METHODS: Array<{
 ];
 
 export default function PaymentModal({
+  storeId,
   onClose,
   onSuccess,
   onProcessingChange,
@@ -133,6 +140,11 @@ export default function PaymentModal({
   hasOpenShift,
   autoFocusCustomer = false,
   canUseOfflineQueue = true,
+  canUseCreditLedger = true,
+  canUseLoyaltyPoints = true,
+  canUsePromotions = true,
+  canUseQuotations = true,
+  canOverridePrice = true,
 }: PaymentModalProps) {
   const router = useRouter();
   const customerSearchRef = useRef<HTMLInputElement>(null);
@@ -149,7 +161,8 @@ export default function PaymentModal({
   const businessName = useSettingsStore((s) => s.businessName);
   const businessNameMm = useSettingsStore((s) => s.businessNameMm);
   const businessLogo = useSettingsStore((s) => s.logo);
-  const loyaltyEnabled = useSettingsStore((s) => s.loyaltyEnabled);
+  const settingsLoyaltyEnabled = useSettingsStore((s) => s.loyaltyEnabled);
+  const loyaltyEnabled = settingsLoyaltyEnabled && canUseLoyaltyPoints;
   const loyaltyRedeemRate = useSettingsStore((s) => s.loyaltyRedeemRate);
   const mobileBankingQrUrl = useSettingsStore((s) => s.mobileBankingQrUrl);
   const mobileBankingName = useSettingsStore((s) => s.mobileBankingName);
@@ -234,7 +247,7 @@ export default function PaymentModal({
   const afterPromoDiscount = Math.max(0, afterCartDiscount - promoDiscountAmount);
 
   const maxRedeemablePoints =
-    selectedCustomer?.loyaltyPoints && loyaltyRedeemRate > 0
+    loyaltyEnabled && selectedCustomer?.loyaltyPoints && loyaltyRedeemRate > 0
       ? Math.min(
           selectedCustomer.loyaltyPoints,
           Math.floor(afterPromoDiscount / loyaltyRedeemRate)
@@ -262,35 +275,39 @@ export default function PaymentModal({
       (paymentMethod === 'MOBILE_BANKING' ||
         (paymentMethod === 'SPLIT' && splitLegs.some((l) => l.method === 'MOBILE_BANKING')));
 
-    broadcastCustomerDisplay({
-      mode: shouldShowQr ? 'PAYMENT_QR' : 'CART',
-      businessName,
-      businessNameMm,
-      logo: businessLogo,
-      items: items.map((i) => ({
-        name: i.name,
-        nameMm: i.nameMm,
-        quantity: i.quantity,
-        unit: i.unit,
-        unitPrice: i.unitPrice,
-        lineTotal: Math.max(0, Math.round(i.unitPrice * i.quantity) - (i.discount || 0)),
-      })),
-      subtotal,
-      discountAmount,
-      promoLabel: promoEval.best
-        ? language === 'mm' && promoEval.best.promotion.nameMm
-          ? promoEval.best.promotion.nameMm
-          : promoEval.best.promotion.name
-        : null,
-      taxAmount,
-      grandTotal,
-      qrUrl: shouldShowQr ? mobileBankingQrUrl : null,
-      qrLabel: mobileBankingName || 'KBZPay / WavePay',
-      qrPayableAmount:
-        paymentMethod === 'SPLIT' && splitMobileAmount > 0 ? splitMobileAmount : grandTotal,
-      updatedAt: Date.now(),
-    });
+    broadcastCustomerDisplay(
+      {
+        mode: shouldShowQr ? 'PAYMENT_QR' : 'CART',
+        businessName,
+        businessNameMm,
+        logo: businessLogo,
+        items: items.map((i) => ({
+          name: i.name,
+          nameMm: i.nameMm,
+          quantity: i.quantity,
+          unit: i.unit,
+          unitPrice: i.unitPrice,
+          lineTotal: Math.max(0, Math.round(i.unitPrice * i.quantity) - (i.discount || 0)),
+        })),
+        subtotal,
+        discountAmount,
+        promoLabel: promoEval.best
+          ? language === 'mm' && promoEval.best.promotion.nameMm
+            ? promoEval.best.promotion.nameMm
+            : promoEval.best.promotion.name
+          : null,
+        taxAmount,
+        grandTotal,
+        qrUrl: shouldShowQr ? mobileBankingQrUrl : null,
+        qrLabel: mobileBankingName || 'KBZPay / WavePay',
+        qrPayableAmount:
+          paymentMethod === 'SPLIT' && splitMobileAmount > 0 ? splitMobileAmount : grandTotal,
+        updatedAt: Date.now(),
+      },
+      storeId
+    );
   }, [
+    storeId,
     paymentMethod,
     mobileBankingQrUrl,
     mobileBankingName,
@@ -490,9 +507,10 @@ export default function PaymentModal({
       })),
       customerId: selectedCustomer?.id || null,
       cartDiscount: cartDiscountAmount,
-      promotionCode: promoCode.trim() || null,
-      quotationId: activeQuotationId || null,
-      pointsRedeemed: safePointsRedeemed,
+      promotionCode: canUsePromotions ? promoCode.trim() || null : null,
+      quotationId: canUseQuotations ? activeQuotationId || null : null,
+      pointsRedeemed: loyaltyEnabled ? safePointsRedeemed : 0,
+      expectedStoreId: storeId,
       clientSaleId,
       paymentReference:
         paymentMethod === 'CARD' || paymentMethod === 'MOBILE_BANKING'
@@ -568,16 +586,20 @@ export default function PaymentModal({
 
         // Lock unitPrice and promotion discount on every queued offline sale so catalog or promo
         // expiry before reconnect never drifts the agreed total or cash drawer balance.
+        // For roles without posPriceOverride, avoid injecting manual cartDiscount or catalog overrides.
         const offlineLockedPayload = {
           ...payload,
-          cartDiscount: cartDiscountAmount + promoDiscountAmount,
-          promotionCode: null,
-          skipAutoPromotions: true,
+          expectedStoreId: storeId,
+          cartDiscount: canOverridePrice ? cartDiscountAmount + promoDiscountAmount : cartDiscountAmount,
+          promotionCode: canOverridePrice ? null : payload.promotionCode,
+          skipAutoPromotions: canOverridePrice,
           items: items.map((item) => ({
             productId: item.productId,
             quantity: item.quantity,
             discount: item.discount || 0,
-            unitPrice: item.unitPrice,
+            ...(canOverridePrice || item.unitPrice !== (item.originalUnitPrice ?? item.unitPrice)
+              ? { unitPrice: item.unitPrice }
+              : {}),
             ...(item.productUnitId ? { productUnitId: item.productUnitId } : {}),
           })),
         };
@@ -730,30 +752,47 @@ export default function PaymentModal({
               {t('paymentMethod')}
             </div>
             <div className="flex gap-xs" style={{ flexWrap: 'wrap' }}>
-              {PAYMENT_METHODS.map((method) => (
-                <button
-                  key={method.id}
-                  className={`btn ${
-                    paymentMethod === method.id ? 'btn-primary' : 'btn-secondary'
-                  }`}
-                  onClick={() => {
-                    setPaymentMethod(method.id);
-                    if (method.id === 'CREDIT') {
-                      setPaidAmountStr('');
-                      setPaymentReference('');
-                    } else if (method.id === 'CASH') {
-                      setPaymentReference('');
+              {PAYMENT_METHODS.map((method) => {
+                const isCreditLocked = method.id === 'CREDIT' && !canUseCreditLedger;
+                return (
+                  <button
+                    key={method.id}
+                    className={`btn ${
+                      paymentMethod === method.id ? 'btn-primary' : 'btn-secondary'
+                    }`}
+                    disabled={isCreditLocked}
+                    title={
+                      isCreditLocked
+                        ? t('Credit Ledger requires the Pro plan', 'အကြွေးစာရင်းအတွက် Pro Plan လိုအပ်ပါသည်')
+                        : undefined
                     }
-                  }}
-                  type="button"
-                  style={{ flex: '1 1 80px', flexDirection: 'column', padding: '10px 6px', gap: 4 }}
-                >
-                  <PaymentMethodIcon method={method.id} size={18} />
-                  <span style={{ fontSize: 'var(--text-xs)' }}>
-                    {language === 'mm' ? method.labelMm : method.labelEn}
-                  </span>
-                </button>
-              ))}
+                    onClick={() => {
+                      if (isCreditLocked) return;
+                      setPaymentMethod(method.id);
+                      if (method.id === 'CREDIT') {
+                        setPaidAmountStr('');
+                        setPaymentReference('');
+                      } else if (method.id === 'CASH') {
+                        setPaymentReference('');
+                      }
+                    }}
+                    type="button"
+                    style={{
+                      flex: '1 1 80px',
+                      flexDirection: 'column',
+                      padding: '10px 6px',
+                      gap: 4,
+                      opacity: isCreditLocked ? 0.5 : 1,
+                    }}
+                  >
+                    <PaymentMethodIcon method={method.id} size={18} />
+                    <span style={{ fontSize: 'var(--text-xs)' }}>
+                      {language === 'mm' ? method.labelMm : method.labelEn}
+                      {isCreditLocked ? ' (Pro)' : ''}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -1052,7 +1091,7 @@ export default function PaymentModal({
                     <option value="CASH">{t('cash')}</option>
                     <option value="MOBILE_BANKING">{t('mobileBanking')}</option>
                     <option value="CARD">{t('card')}</option>
-                    <option value="CREDIT">{t('Credit', 'အကြွေး')}</option>
+                    {canUseCreditLedger && <option value="CREDIT">{t('Credit', 'အကြွေး')}</option>}
                   </select>
                   <input
                     type="number"

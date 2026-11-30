@@ -22,6 +22,10 @@ interface CartProps {
   onOpenHeldBills?: () => void;
   taxRate: number;
   activePromotions?: EvaluablePromotion[];
+  canSell?: boolean;
+  canOverridePrice?: boolean;
+  canUsePromotions?: boolean;
+  canUseQuotations?: boolean;
   isMobileOpen?: boolean;
   onClose?: () => void;
 }
@@ -31,6 +35,10 @@ export default function Cart({
   onOpenHeldBills,
   taxRate,
   activePromotions = [],
+  canSell = true,
+  canOverridePrice = true,
+  canUsePromotions = true,
+  canUseQuotations = true,
   isMobileOpen = false,
   onClose,
 }: CartProps) {
@@ -39,6 +47,8 @@ export default function Cart({
   const discount = useCartStore((s) => s.discount);
   const discountType = useCartStore((s) => s.discountType);
   const promoCode = useCartStore((s) => s.promoCode);
+  const activeQuotationId = useCartStore((s) => s.activeQuotationId);
+  const clearActiveQuotation = useCartStore((s) => s.clearActiveQuotation);
   const setPromoCode = useCartStore((s) => s.setPromoCode);
   const heldBills = useCartStore((s) => s.heldBills);
   const removeItem = useCartStore((s) => s.removeItem);
@@ -243,7 +253,7 @@ export default function Cart({
                     )}
                   </div>
                   <div className="pos-cart-item-price" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                    {editingPriceProductId === lineKey ? (
+                    {canOverridePrice && editingPriceProductId === lineKey ? (
                       <input
                         type="number"
                         className="input"
@@ -259,7 +269,7 @@ export default function Cart({
                         placeholder="Price K"
                         style={{ width: 84, padding: '1px 4px', fontSize: 11, textAlign: 'right' }}
                       />
-                    ) : (
+                    ) : canOverridePrice ? (
                       <button
                         type="button"
                         onClick={() => {
@@ -283,8 +293,17 @@ export default function Cart({
                         <span>{formatCurrency(item.unitPrice)}</span>
                         <Pencil size={10} strokeWidth={1.75} style={{ opacity: 0.7 }} />
                       </button>
+                    ) : (
+                      <span
+                        style={{
+                          color: isPriceOverridden ? 'var(--warning)' : 'inherit',
+                          fontWeight: isPriceOverridden ? 700 : undefined,
+                        }}
+                      >
+                        {formatCurrency(item.unitPrice)}
+                      </span>
                     )}
-                    {isPriceOverridden && (
+                    {isPriceOverridden && canOverridePrice && (
                       <>
                         <span style={{ textDecoration: 'line-through', opacity: 0.55, fontSize: 10 }}>
                           {formatCurrency(origPrice)}
@@ -310,7 +329,7 @@ export default function Cart({
                     <span>
                       × {formatQuantity(item.quantity)} {item.unit}
                     </span>
-                    {editingItemDiscountId === lineKey ? (
+                    {canOverridePrice && editingItemDiscountId === lineKey ? (
                       <input
                         type="number"
                         className="input"
@@ -327,7 +346,7 @@ export default function Cart({
                         placeholder="Disc K"
                         style={{ width: 72, padding: '1px 4px', fontSize: 11 }}
                       />
-                    ) : (
+                    ) : canOverridePrice ? (
                       <button
                         type="button"
                         onClick={() => {
@@ -346,7 +365,11 @@ export default function Cart({
                       >
                         {lineDiscount > 0 ? `−${formatCurrency(lineDiscount)}` : `+${t('discount')}`}
                       </button>
-                    )}
+                    ) : lineDiscount > 0 ? (
+                      <span style={{ fontSize: 11, color: 'var(--danger)' }}>
+                        −{formatCurrency(lineDiscount)}
+                      </span>
+                    ) : null}
                   </div>
                   {isBelowCost && (
                     <div
@@ -466,56 +489,60 @@ export default function Cart({
                 >
                   {t('discount')}
                 </span>
-                <button
-                  type="button"
-                  className="badge badge-neutral"
-                  style={{ cursor: 'pointer', border: 'none', padding: '1px 6px', fontSize: 10 }}
-                  onClick={() => setDiscountType(discountType === 'PERCENT' ? 'FIXED' : 'PERCENT')}
-                  title={t('Toggle % or Kyat discount', '% သို့မဟုတ် ကျပ်ဂဏန်း လျှော့ဈေးပြောင်းရန်')}
-                >
-                  {discountType === 'PERCENT' ? '%' : 'K'}
-                </button>
-                {isEditingDiscount ? (
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                    <input
-                      type="number"
-                      className="input"
-                      value={discountInput}
-                      onChange={(e) => setDiscountInput(e.target.value)}
-                      onBlur={handleDiscountSubmit}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') handleDiscountSubmit();
-                        if (e.key === 'Escape') setIsEditingDiscount(false);
-                      }}
-                      autoFocus
-                      min={0}
-                      max={discountType === 'PERCENT' ? 100 : subtotal}
-                      step={1}
-                      style={{
-                        width: '72px',
-                        padding: '2px 6px',
-                        fontSize: 'var(--text-xs)',
-                        textAlign: 'right',
-                      }}
-                    />
-                  </span>
-                ) : (
-                  <span
-                    style={{
-                      fontSize: 'var(--text-xs)',
-                      color: 'var(--text-muted)',
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 3,
-                    }}
-                    onClick={() => {
-                      setDiscountInput(discount.toString());
-                      setIsEditingDiscount(true);
-                    }}
-                  >
-                    ({discountType === 'PERCENT' ? `${discount}%` : formatCurrency(discount)}) <Pencil size={11} strokeWidth={1.75} />
-                  </span>
+                {canOverridePrice && (
+                  <>
+                    <button
+                      type="button"
+                      className="badge badge-neutral"
+                      style={{ cursor: 'pointer', border: 'none', padding: '1px 6px', fontSize: 10 }}
+                      onClick={() => setDiscountType(discountType === 'PERCENT' ? 'FIXED' : 'PERCENT')}
+                      title={t('Toggle % or Kyat discount', '% သို့မဟုတ် ကျပ်ဂဏန်း လျှော့ဈေးပြောင်းရန်')}
+                    >
+                      {discountType === 'PERCENT' ? '%' : 'K'}
+                    </button>
+                    {isEditingDiscount ? (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                        <input
+                          type="number"
+                          className="input"
+                          value={discountInput}
+                          onChange={(e) => setDiscountInput(e.target.value)}
+                          onBlur={handleDiscountSubmit}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleDiscountSubmit();
+                            if (e.key === 'Escape') setIsEditingDiscount(false);
+                          }}
+                          autoFocus
+                          min={0}
+                          max={discountType === 'PERCENT' ? 100 : subtotal}
+                          step={1}
+                          style={{
+                            width: '72px',
+                            padding: '2px 6px',
+                            fontSize: 'var(--text-xs)',
+                            textAlign: 'right',
+                          }}
+                        />
+                      </span>
+                    ) : (
+                      <span
+                        style={{
+                          fontSize: 'var(--text-xs)',
+                          color: 'var(--text-muted)',
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 3,
+                        }}
+                        onClick={() => {
+                          setDiscountInput(discount.toString());
+                          setIsEditingDiscount(true);
+                        }}
+                      >
+                        ({discountType === 'PERCENT' ? `${discount}%` : formatCurrency(discount)}) <Pencil size={11} strokeWidth={1.75} />
+                      </span>
+                    )}
+                  </>
                 )}
               </span>
               <span style={{ color: cartDiscountAmount > 0 ? 'var(--danger)' : undefined }}>
@@ -523,8 +550,45 @@ export default function Cart({
               </span>
             </div>
 
+            {/* Active Quotation Badge (Clearable) */}
+            {activeQuotationId && (
+              <div
+                className="pos-cart-summary-row"
+                style={{
+                  margin: '4px 0',
+                  padding: '4px 8px',
+                  borderRadius: 'var(--radius-sm)',
+                  background: canUseQuotations ? 'var(--info-light)' : 'var(--warning-light)',
+                  color: canUseQuotations ? 'var(--info)' : 'var(--warning)',
+                  fontSize: 11,
+                  fontWeight: 600,
+                }}
+              >
+                <span>
+                  {canUseQuotations
+                    ? t('Linked Wholesale Quotation', 'ချိတ်ဆက်ထားသော Quotation')
+                    : t('Quotation locked on Free plan (ignored at checkout)', 'Free Plan တွင် Quotation မသုံးနိုင်ပါ')}
+                </span>
+                <button
+                  type="button"
+                  onClick={clearActiveQuotation}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    cursor: 'pointer',
+                    color: 'inherit',
+                    padding: 0,
+                    display: 'inline-flex',
+                  }}
+                  title={t('Detach quotation', 'Quotation ဖြုတ်ရန်')}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            )}
+
             {/* Promo Code & Auto-Promotion Row */}
-            {activePromotions.length > 0 && (
+            {canUsePromotions && activePromotions.length > 0 && (
               <div style={{ margin: '6px 0' }}>
                 <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
                   <div style={{ position: 'relative', flex: 1 }}>
@@ -649,6 +713,8 @@ export default function Cart({
             <button
               className="btn btn-primary btn-lg"
               onClick={onOpenPayment}
+              disabled={!canSell}
+              title={!canSell ? t('View-only POS access', 'POS ကြည့်ရှုခွင့်သာ ရှိသည်') : undefined}
               type="button"
               style={{ flex: 2, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
             >

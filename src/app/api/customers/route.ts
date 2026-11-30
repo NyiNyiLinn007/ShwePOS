@@ -1,13 +1,30 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { ApiError, requireAuth, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { canManageCustomerCredit, hasModulePermission } from '@/lib/permissions';
 import { createCustomerSchema } from '@/lib/validations';
 
 const MAX_SEARCH_LENGTH = 100;
 
 export async function GET(request: NextRequest) {
   try {
-    const user = await requirePermission('customers', 'view');
+    const user = await requireAuth();
+    const canViewCustomers = hasModulePermission(
+      user.store.permissions,
+      'customers',
+      'view',
+      user.store.isOwner
+    );
+    const canUsePos = hasModulePermission(
+      user.store.permissions,
+      'pos',
+      'view',
+      user.store.isOwner
+    );
+    if (!canViewCustomers && !canUsePos) {
+      throw new ApiError('Your role does not have permission to view customers', 403, 'ROLE_PERMISSION_DENIED');
+    }
+
     const searchParams = request.nextUrl.searchParams;
     const search = (searchParams.get('search') || '').trim().slice(0, MAX_SEARCH_LENGTH);
     const page = Math.max(1, Number.parseInt(searchParams.get('page') || '1', 10) || 1);
@@ -23,7 +40,8 @@ export async function GET(request: NextRequest) {
         }
       : { storeId: user.storeId };
 
-    if (user.role === 'CASHIER') {
+    // POS-only users or Cashiers receive minimal checkout-safe fields (no email/address/history)
+    if (!canViewCustomers || user.store.roleSystemKey === 'CASHIER') {
       const customers = await prisma.customer.findMany({
         where,
         select: {
@@ -123,7 +141,22 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     await validateCsrf(request);
-    const user = await requirePermission('customers', 'edit');
+    const user = await requireAuth();
+    const canEditCustomers = hasModulePermission(
+      user.store.permissions,
+      'customers',
+      'edit',
+      user.store.isOwner
+    );
+    const canSellPos = hasModulePermission(
+      user.store.permissions,
+      'pos',
+      'edit',
+      user.store.isOwner
+    );
+    if (!canEditCustomers && !canSellPos) {
+      throw new ApiError('Your role does not have permission to create customers', 403, 'ROLE_PERMISSION_DENIED');
+    }
 
     const parsed = createCustomerSchema.parse(await request.json());
     const name = parsed.name.trim();
@@ -141,6 +174,12 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    const canSetCreditLimit = canManageCustomerCredit(
+      user.store.permissions,
+      user.store.isOwner,
+      user.store.roleSystemKey
+    );
+
     const customer = await prisma.customer.create({
       data: {
         storeId: user.storeId,
@@ -149,7 +188,7 @@ export async function POST(request: NextRequest) {
         email: parsed.email?.trim() || null,
         address: parsed.address?.trim() || null,
         creditLimit:
-          user.role !== 'CASHIER' && parsed.creditLimit !== undefined && parsed.creditLimit !== null && parsed.creditLimit > 0
+          canSetCreditLimit && parsed.creditLimit !== undefined && parsed.creditLimit !== null && parsed.creditLimit > 0
             ? parsed.creditLimit
             : null,
       },

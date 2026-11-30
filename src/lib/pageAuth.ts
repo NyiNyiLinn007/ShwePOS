@@ -57,7 +57,7 @@ export const getVerifiedPageSession = cache(async () => {
     return { status: 'expired' as const };
   }
   if (resolved.status === 'suspended' || resolved.status === 'no_store') {
-    return { status: 'expired' as const };
+    return { status: 'suspended' as const };
   }
 
   const verified: VerifiedPageSession = {
@@ -92,6 +92,9 @@ export async function requirePageAuth(): Promise<VerifiedPageSession> {
   }
   if (result.status === 'expired') {
     redirect('/login?reason=session_expired');
+  }
+  if (result.status === 'suspended') {
+    redirect('/login?reason=store_suspended');
   }
   return result.session;
 }

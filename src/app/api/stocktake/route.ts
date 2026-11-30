@@ -1,12 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { handleApiError, requirePermission, validateCsrf } from '@/lib/apiAuth';
+import { hasCapability } from '@/lib/permissions';
 import { createStocktakeSchema } from '@/lib/validations';
 import { createStocktakeSession, listStocktakeSessions } from '@/services/stocktakeService';
 
 export async function GET() {
   try {
     const user = await requirePermission('stocktake', 'view');
-    const sessions = await listStocktakeSessions(user.storeId);
+    const canViewCost = hasCapability(
+      user.store.permissions,
+      'viewCostAndProfit',
+      user.store.isOwner
+    );
+    const sessions = await listStocktakeSessions(user.storeId, canViewCost);
     return NextResponse.json(sessions, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     return handleApiError(error, 'Failed to fetch stocktake sessions');

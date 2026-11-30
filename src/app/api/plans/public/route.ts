@@ -9,9 +9,11 @@ export async function GET() {
       getPlatformConfig(),
     ]);
 
+    const publicPlans = plans.map(({ updatedBy: _redacted, ...rest }) => rest);
+
     return NextResponse.json(
       {
-        plans,
+        plans: publicPlans,
         trial: {
           planCode: platform.defaultTrialPlanCode,
           days: platform.defaultTrialDays,

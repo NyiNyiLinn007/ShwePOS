@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/contexts/ToastContext';
 import { resizeImageToDataUrl } from '@/lib/image';
@@ -25,6 +25,11 @@ export function AdminPlatformConfigTab({
   const [config, setConfig] = useState<PlatformConfigDTO>(initialConfig);
   const [saving, setSaving] = useState(false);
   const [previewImage, setPreviewImage] = useState<{ src: string; title: string } | null>(null);
+
+  // Sync local editor state when parent refreshes platform settings from server (L-6)
+  useEffect(() => {
+    setConfig(initialConfig);
+  }, [initialConfig]);
 
   function updateField<K extends keyof PlatformConfigDTO>(key: K, value: PlatformConfigDTO[K]) {
     setConfig((prev) => ({ ...prev, [key]: value }));

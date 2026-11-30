@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { handleApiError, requirePermission, validateCsrf } from '@/lib/apiAuth';
+import { ApiError, handleApiError, requirePermission, validateCsrf } from '@/lib/apiAuth';
+import { canManageCustomerCredit } from '@/lib/permissions';
 import { roundMoney, toNumber } from '@/lib/number';
 import { logAudit } from '@/services/auditService';
 
@@ -14,6 +15,19 @@ export async function POST(request: NextRequest) {
   try {
     await validateCsrf(request);
     const user = await requirePermission('customers', 'edit');
+    if (
+      !canManageCustomerCredit(
+        user.store.permissions,
+        user.store.isOwner,
+        user.store.roleSystemKey
+      )
+    ) {
+      throw new ApiError(
+        'Your role does not permit reconciling store-wide customer credit ledgers',
+        403,
+        'ROLE_PERMISSION_DENIED'
+      );
+    }
 
     const result = await prisma.$transaction(
       async (tx) => {

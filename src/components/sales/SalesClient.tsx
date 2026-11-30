@@ -39,9 +39,15 @@ const ITEMS_PER_PAGE = 15;
 
 interface SalesClientProps {
   initialSales: SaleRecord[];
+  canProcessRefund?: boolean;
+  canExportData?: boolean;
 }
 
-export function SalesClient({ initialSales }: SalesClientProps) {
+export function SalesClient({
+  initialSales,
+  canProcessRefund = false,
+  canExportData = false,
+}: SalesClientProps) {
   const router = useRouter();
   const { addToast } = useToast();
   const { language, t } = useI18n();
@@ -188,14 +194,16 @@ export function SalesClient({ initialSales }: SalesClientProps) {
           </p>
         </div>
         <div className="page-actions">
-          <button
-            className="btn btn-secondary"
-            onClick={handleExportSalesCsv}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-          >
-            <Download size={15} strokeWidth={1.75} />
-            {t('Export CSV', 'CSV ထုတ်ရန်')}
-          </button>
+          {canExportData && (
+            <button
+              className="btn btn-secondary"
+              onClick={handleExportSalesCsv}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <Download size={15} strokeWidth={1.75} />
+              {t('Export CSV', 'CSV ထုတ်ရန်')}
+            </button>
+          )}
         </div>
       </div>
 
@@ -540,6 +548,7 @@ export function SalesClient({ initialSales }: SalesClientProps) {
 
       <SaleQuickViewModal
         sale={selectedSale}
+        canProcessRefund={canProcessRefund}
         onClose={() => setSelectedSale(null)}
         onPrint={(sale) => setPrintTargetSale(sale)}
         onRequestAction={(sale, action) => {

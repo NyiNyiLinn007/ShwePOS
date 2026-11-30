@@ -131,6 +131,7 @@ export const createSaleSchema = z.object({
   promotionCode: z.string().max(50).optional().nullable(),
   skipAutoPromotions: z.boolean().optional().default(false),
   quotationId: z.string().max(100).optional().nullable(),
+  expectedStoreId: z.string().min(1).max(100).optional().nullable(),
   clientSaleId: z.string().uuid('Invalid idempotency key').optional(),
   paymentReference: z.string().max(100).optional().nullable(),
   notes: z.string().max(500).optional().nullable(),

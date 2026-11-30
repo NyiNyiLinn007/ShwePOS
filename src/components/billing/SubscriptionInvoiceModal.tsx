@@ -42,9 +42,9 @@ export function SubscriptionInvoiceModal({
         : t('Admin Grant', 'Admin ခွင့်ပြုချက်');
 
   return (
-    <div className="modal-overlay" onClick={onClose} role="dialog" aria-modal="true">
+    <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
       <div
-        className="modal-content"
+        className="modal"
         onClick={(e) => e.stopPropagation()}
         style={{ maxWidth: 580, width: '95vw' }}
       >
@@ -88,10 +88,10 @@ export function SubscriptionInvoiceModal({
           </div>
         </div>
 
+        <div className="modal-body">
         <div
           id="subscription-invoice-print"
           style={{
-            marginTop: 'var(--space-md)',
             padding: 20,
             background: '#FFFFFF',
             color: '#0F172A',
@@ -104,7 +104,9 @@ export function SubscriptionInvoiceModal({
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '2px solid #0F172A', paddingBottom: 12, marginBottom: 14 }}>
             <div>
               <div style={{ fontSize: 18, fontWeight: 800 }}>ShwePOS</div>
-              <div style={{ fontSize: 11, color: '#475569' }}>Subscription Billing Receipt</div>
+              <div style={{ fontSize: 11, color: '#475569' }}>
+                {t('Subscription Billing Receipt', 'စာရင်းသွင်း ငွေပေးချေမှု ပြေစာ')}
+              </div>
             </div>
             <div style={{ textAlign: 'right' }}>
               <div style={{ fontFamily: 'monospace', fontWeight: 700, fontSize: 13 }}>{invoice.invoiceNumber}</div>
@@ -114,11 +116,11 @@ export function SubscriptionInvoiceModal({
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 16 }}>
             <div>
-              <div style={{ fontSize: 11, color: '#64748B' }}>Billed Store</div>
+              <div style={{ fontSize: 11, color: '#64748B' }}>{t('Billed Store', 'ဆိုင်အမည်')}</div>
               <div style={{ fontWeight: 700 }}>{storeName}</div>
             </div>
             <div style={{ textAlign: 'right' }}>
-              <div style={{ fontSize: 11, color: '#64748B' }}>Activation Method</div>
+              <div style={{ fontSize: 11, color: '#64748B' }}>{t('Activation Method', 'အသက်သွင်းနည်း')}</div>
               <div style={{ fontWeight: 600 }}>{sourceLabel}</div>
             </div>
           </div>
@@ -126,8 +128,8 @@ export function SubscriptionInvoiceModal({
           <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: 14 }}>
             <thead>
               <tr style={{ borderBottom: '1px solid #CBD5E1', textAlign: 'left', fontSize: 11, color: '#475569' }}>
-                <th style={{ padding: '6px 0' }}>Plan &amp; Period</th>
-                <th style={{ padding: '6px 0', textAlign: 'right' }}>Amount</th>
+                <th style={{ padding: '6px 0' }}>{t('Plan & Period', 'Plan နှင့် သက်တမ်း')}</th>
+                <th style={{ padding: '6px 0', textAlign: 'right' }}>{t('Amount', 'ပမာဏ')}</th>
               </tr>
             </thead>
             <tbody>
@@ -141,20 +143,23 @@ export function SubscriptionInvoiceModal({
                   </div>
                 </td>
                 <td style={{ padding: '10px 0', textAlign: 'right', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
-                  {invoice.amountMmk > 0 ? formatCurrency(invoice.amountMmk) : '0 K (Voucher/Grant)'}
+                  {invoice.amountMmk > 0
+                    ? formatCurrency(invoice.amountMmk)
+                    : `${formatCurrency(0)} (${t('Voucher/Grant', 'Voucher/ခွင့်ပြုချက်')})`}
                 </td>
               </tr>
             </tbody>
           </table>
 
           <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, fontSize: 15, paddingTop: 6 }}>
-            <span>TOTAL PAID</span>
+            <span>{t('TOTAL PAID', 'စုစုပေါင်း ပေးချေငွေ')}</span>
             <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(invoice.amountMmk)}</span>
           </div>
 
           <div style={{ marginTop: 18, paddingTop: 10, borderTop: '1px dashed #CBD5E1', fontSize: 11, color: '#64748B', textAlign: 'center' }}>
-            Thank you for choosing ShwePOS — Official Subscription Receipt
+            {t('Thank you for choosing ShwePOS — Official Subscription Receipt', 'ShwePOS ကို ရွေးချယ်အသုံးပြုသည့်အတွက် ကျေးဇူးတင်ပါသည်')}
           </div>
+        </div>
         </div>
       </div>
     </div>

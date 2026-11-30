@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/contexts/ToastContext';
 import { formatCurrency } from '@/lib/utils';
@@ -27,6 +27,11 @@ export function AdminPlansTab({ initialPlans, onPlansUpdated }: AdminPlansTabPro
   const [selectedCode, setSelectedCode] = useState<string>(initialPlans[0]?.code ?? 'FREE');
   const [saving, setSaving] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
+
+  // Sync local editor state when parent refreshes plan configs from server (L-6)
+  useEffect(() => {
+    setPlans(initialPlans);
+  }, [initialPlans]);
 
   const activePlan = plans.find((p) => p.code === selectedCode) ?? plans[0];
 
@@ -153,7 +158,7 @@ export function AdminPlansTab({ initialPlans, onPlansUpdated }: AdminPlansTabPro
           className="glass-card"
           style={{
             padding: 'var(--space-lg)',
-            border: '2px solid var(--accent-primary)',
+            border: '2px solid var(--primary)',
             maxWidth: 360,
           }}
         >
@@ -192,7 +197,7 @@ export function AdminPlansTab({ initialPlans, onPlansUpdated }: AdminPlansTabPro
         {/* Identity & Pricing */}
         <div className="glass-card" style={{ padding: 'var(--space-lg)' }}>
           <h3 className="heading-4" style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 'var(--space-md)' }}>
-            <Sparkles size={17} style={{ color: 'var(--accent-primary)' }} />
+            <Sparkles size={17} style={{ color: 'var(--primary)' }} />
             {t('Plan Identity & Pricing', 'Plan အမည်နှင့် ဈေးနှုန်း')} ({activePlan.code})
           </h3>
 
@@ -440,10 +445,10 @@ export function AdminPlansTab({ initialPlans, onPlansUpdated }: AdminPlansTabPro
                     padding: '10px 12px',
                     borderRadius: 'var(--radius-md)',
                     border: checked
-                      ? '1px solid color-mix(in srgb, var(--accent-primary) 50%, var(--border-default))'
+                      ? '1px solid color-mix(in srgb, var(--primary) 50%, var(--border-default))'
                       : '1px solid var(--border-subtle)',
                     background: checked
-                      ? 'color-mix(in srgb, var(--accent-primary) 6%, var(--bg-secondary))'
+                      ? 'color-mix(in srgb, var(--primary) 6%, var(--bg-secondary))'
                       : 'var(--bg-tertiary)',
                     cursor: 'pointer',
                   }}

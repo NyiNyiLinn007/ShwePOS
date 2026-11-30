@@ -26,6 +26,7 @@ interface UpgradePlansModalProps {
   onClose: () => void;
   currentPlanCode: string;
   highlightPlanCode?: string;
+  canManageBilling?: boolean;
 }
 
 export function UpgradePlansModal({
@@ -33,6 +34,7 @@ export function UpgradePlansModal({
   onClose,
   currentPlanCode,
   highlightPlanCode = 'PRO',
+  canManageBilling = true,
 }: UpgradePlansModalProps) {
   const { language, t } = useI18n();
   const [billingCycle, setBillingCycle] = useState<'MONTHLY' | 'YEARLY'>('MONTHLY');
@@ -78,14 +80,14 @@ export function UpgradePlansModal({
 
   return (
     <div
-      className="modal-overlay"
+      className="modal-backdrop"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label={t('Subscription Plans', 'စာရင်းသွင်း Plan များ')}
     >
       <div
-        className="modal-content"
+        className="modal"
         onClick={(e) => e.stopPropagation()}
         style={{ maxWidth: 960, width: '95vw', maxHeight: '90vh', overflowY: 'auto' }}
       >
@@ -95,7 +97,7 @@ export function UpgradePlansModal({
         >
           <div>
             <h2 className="heading-3" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Sparkles size={18} strokeWidth={1.75} style={{ color: 'var(--accent-primary)' }} />
+              <Sparkles size={18} strokeWidth={1.75} style={{ color: 'var(--primary)' }} />
               {t('Compare ShwePOS Plans', 'ShwePOS Plan များ နှိုင်းယှဉ်ကြည့်ရန်')}
             </h2>
             <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginTop: 2 }}>
@@ -115,6 +117,7 @@ export function UpgradePlansModal({
           </button>
         </div>
 
+        <div className="modal-body">
         {/* Billing cycle switch */}
         <div
           style={{
@@ -176,7 +179,7 @@ export function UpgradePlansModal({
                     style={{
                       padding: 'var(--space-lg)',
                       border: isHighlighted
-                        ? '2px solid var(--accent-primary)'
+                        ? '2px solid var(--primary)'
                         : isCurrent
                           ? '2px solid var(--success)'
                           : '1px solid var(--border-default)',
@@ -340,14 +343,20 @@ export function UpgradePlansModal({
                       )}
                 </div>
               </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <Link
-                  href="/billing"
-                  className="btn btn-primary btn-sm"
-                  onClick={onClose}
-                >
-                  {t('Go to Billing & Upgrade', 'ငွေပေးချေပြီး အဆင့်မြှင့်မည်')}
-                </Link>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                {canManageBilling ? (
+                  <Link
+                    href="/billing"
+                    className="btn btn-primary btn-sm"
+                    onClick={onClose}
+                  >
+                    {t('Go to Billing & Upgrade', 'ငွေပေးချေပြီး အဆင့်မြှင့်မည်')}
+                  </Link>
+                ) : (
+                  <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
+                    {t('Ask your Store Owner to upgrade', 'ဆိုင်ပိုင်ရှင်ထံ ဆက်သွယ်၍ အဆင့်မြှင့်ပါ')}
+                  </span>
+                )}
                 <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>
                   {t('Close', 'ပိတ်မည်')}
                 </button>
@@ -355,6 +364,7 @@ export function UpgradePlansModal({
             </div>
           </>
         )}
+        </div>
       </div>
     </div>
   );

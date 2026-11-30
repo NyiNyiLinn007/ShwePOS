@@ -8,7 +8,15 @@ import { formatCurrency, formatQuantity } from '@/lib/utils';
 import { ShoppingBag, RefreshCw, AlertTriangle, Package } from '@/components/ui/Icons';
 import type { InventoryAnalyticsReport } from '@/services/inventoryAnalyticsService';
 
-export function InventoryAnalyticsTab() {
+export function InventoryAnalyticsTab({
+  storeId,
+  canViewCostAndProfit = true,
+  canCreatePurchase = true,
+}: {
+  storeId?: string;
+  canViewCostAndProfit?: boolean;
+  canCreatePurchase?: boolean;
+} = {}) {
   const router = useRouter();
   const { language, t } = useI18n();
   const { addToast } = useToast();
@@ -75,7 +83,10 @@ export function InventoryAnalyticsTab() {
       unitCost: r.costPrice,
     }));
     try {
-      sessionStorage.setItem('shwepos-prefill-po', JSON.stringify(payload));
+      sessionStorage.setItem(
+        'shwepos-prefill-po',
+        JSON.stringify({ storeId: storeId ?? null, items: payload })
+      );
     } catch {
       // ignore storage errors
     }
@@ -137,39 +148,47 @@ export function InventoryAnalyticsTab() {
 
       {/* Valuation KPI Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 'var(--space-md)' }}>
-        <div className="kpi-card">
-          <div className="kpi-label">{t('Total Stock Cost Value', 'စုစုပေါင်း ကုန်အရင်းတန်ဖိုး')}</div>
-          <div className="kpi-value">{formatCurrency(data.summary.totalCostValue)}</div>
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
-            {data.summary.totalActiveProducts} {t('active products', 'ပစ္စည်း')}
+        {canViewCostAndProfit && (
+          <div className="kpi-card">
+            <div className="kpi-label">{t('Total Stock Cost Value', 'စုစုပေါင်း ကုန်အရင်းတန်ဖိုး')}</div>
+            <div className="kpi-value">{formatCurrency(data.summary.totalCostValue)}</div>
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
+              {data.summary.totalActiveProducts} {t('active products', 'ပစ္စည်း')}
+            </div>
           </div>
-        </div>
+        )}
         <div className="kpi-card">
           <div className="kpi-label">{t('Potential Retail Value', 'မျှော်မှန်း ရောင်းတန်ဖိုး')}</div>
           <div className="kpi-value" style={{ color: 'var(--primary)' }}>
             {formatCurrency(data.summary.totalRetailValue)}
           </div>
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--success)' }}>
-            {t('Est. Profit', 'မျှော်မှန်းအမြတ်')}: {formatCurrency(data.summary.potentialGrossProfit)} ({data.summary.marginPercent}%)
-          </div>
+          {canViewCostAndProfit && (
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--success)' }}>
+              {t('Est. Profit', 'မျှော်မှန်းအမြတ်')}: {formatCurrency(data.summary.potentialGrossProfit)} ({data.summary.marginPercent}%)
+            </div>
+          )}
         </div>
         <div className="kpi-card">
           <div className="kpi-label">{t(`Dead Stock (${deadDays}d)`, `အရောင်းနှေး/ရပ် (${deadDays} ရက်)`)}</div>
           <div className="kpi-value" style={{ color: data.summary.deadStockCount > 0 ? 'var(--warning)' : 'var(--success)' }}>
             {data.summary.deadStockCount}
           </div>
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
-            {t('Tied-up Capital', 'အရင်းပိတ်ငွေ')}: {formatCurrency(data.summary.deadStockValue)}
-          </div>
+          {canViewCostAndProfit && (
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
+              {t('Tied-up Capital', 'အရင်းပိတ်ငွေ')}: {formatCurrency(data.summary.deadStockValue)}
+            </div>
+          )}
         </div>
         <div className="kpi-card">
           <div className="kpi-label">{t('Reorder Suggestions', 'ပြန်မှာသင့်သည့်ပစ္စည်း')}</div>
           <div className="kpi-value" style={{ color: data.summary.reorderCount > 0 ? 'var(--danger)' : 'var(--success)' }}>
             {data.summary.reorderCount}
           </div>
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
-            {t('Est. PO Cost', 'ခန့်မှန်းကုန်ကျငွေ')}: {formatCurrency(data.summary.estimatedReorderBudget)}
-          </div>
+          {canViewCostAndProfit && (
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
+              {t('Est. PO Cost', 'ခန့်မှန်းကုန်ကျငွေ')}: {formatCurrency(data.summary.estimatedReorderBudget)}
+            </div>
+          )}
         </div>
       </div>
 
@@ -188,7 +207,7 @@ export function InventoryAnalyticsTab() {
               )}
             </p>
           </div>
-          {data.reorderSuggestions.length > 0 && (
+          {canCreatePurchase && data.reorderSuggestions.length > 0 && (
             <button
               type="button"
               className="btn btn-primary btn-sm"
