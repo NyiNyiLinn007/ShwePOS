@@ -265,6 +265,50 @@ export function SaleQuickViewModal({
                 {t('Paid', 'ပေးငွေ')}: {formatCurrency(sale.paidAmount)}
               </span>
             </div>
+            {Number(sale.dueAmount ?? 0) > 0 && (
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  fontSize: 'var(--text-sm)',
+                  marginTop: 2,
+                }}
+              >
+                <span style={{ color: 'var(--danger)', fontWeight: 600 }}>
+                  {t('Credit Due', 'ကြွေးကျန်')}
+                </span>
+                <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--danger)', fontWeight: 700 }}>
+                  {formatCurrency(Number(sale.dueAmount ?? 0))}
+                </span>
+              </div>
+            )}
+            {sale.status === 'PARTIALLY_REFUNDED' && (
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  fontSize: 'var(--text-xs)',
+                  marginTop: 4,
+                  color: 'var(--warning)',
+                }}
+              >
+                <span>{t('Partially Refunded (Net Total Shown)', 'ပစ္စည်းအချို့ ပြန်အမ်းထားပြီး (အသားတင်စုစုပေါင်း)')}</span>
+                <span style={{ fontFamily: 'var(--font-mono)' }}>
+                  {formatCurrency(
+                    Math.max(
+                      0,
+                      Math.round(
+                        Number(sale.subtotal || 0) -
+                          Number(sale.discountAmount || 0) +
+                          Number(sale.taxAmount || 0) -
+                          Number(sale.totalAmount || 0)
+                      )
+                    )
+                  )}{' '}
+                  {t('refunded', 'ပြန်အမ်းပြီး')}
+                </span>
+              </div>
+            )}
             {sale.changeAmount > 0 && (
               <div
                 style={{

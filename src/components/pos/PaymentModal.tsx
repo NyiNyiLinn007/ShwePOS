@@ -36,6 +36,7 @@ interface PaymentModalProps {
   canUseLoyaltyPoints?: boolean;
   canUsePromotions?: boolean;
   canUseQuotations?: boolean;
+  canUseCustomerDisplay?: boolean;
   canOverridePrice?: boolean;
 }
 
@@ -144,6 +145,7 @@ export default function PaymentModal({
   canUseLoyaltyPoints = true,
   canUsePromotions = true,
   canUseQuotations = true,
+  canUseCustomerDisplay = true,
   canOverridePrice = true,
 }: PaymentModalProps) {
   const router = useRouter();
@@ -270,10 +272,11 @@ export default function PaymentModal({
     .reduce((sum, l) => sum + (parseFloat(l.amountStr) || 0), 0);
 
   useEffect(() => {
+    if (!canUseCustomerDisplay) return;
     const shouldShowQr =
       Boolean(mobileBankingQrUrl) &&
       (paymentMethod === 'MOBILE_BANKING' ||
-        (paymentMethod === 'SPLIT' && splitLegs.some((l) => l.method === 'MOBILE_BANKING')));
+        (paymentMethod === 'SPLIT' && splitMobileAmount > 0));
 
     broadcastCustomerDisplay(
       {
@@ -322,6 +325,7 @@ export default function PaymentModal({
     promoEval.best,
     taxAmount,
     grandTotal,
+    canUseCustomerDisplay,
     language,
   ]);
 
@@ -500,7 +504,8 @@ export default function PaymentModal({
         productId: item.productId,
         quantity: item.quantity,
         discount: item.discount || 0,
-        ...(item.unitPrice !== (item.originalUnitPrice ?? item.unitPrice)
+        ...(Boolean(activeQuotationId) ||
+        item.unitPrice !== (item.originalUnitPrice ?? item.unitPrice)
           ? { unitPrice: item.unitPrice }
           : {}),
         ...(item.productUnitId ? { productUnitId: item.productUnitId } : {}),
@@ -511,6 +516,7 @@ export default function PaymentModal({
       quotationId: canUseQuotations ? activeQuotationId || null : null,
       pointsRedeemed: loyaltyEnabled ? safePointsRedeemed : 0,
       expectedStoreId: storeId,
+      expectedTotalAmount: grandTotal,
       clientSaleId,
       paymentReference:
         paymentMethod === 'CARD' || paymentMethod === 'MOBILE_BANKING'
@@ -584,20 +590,23 @@ export default function PaymentModal({
           },
         }));
 
-        // Lock unitPrice and promotion discount on every queued offline sale so catalog or promo
-        // expiry before reconnect never drifts the agreed total or cash drawer balance.
-        // For roles without posPriceOverride, avoid injecting manual cartDiscount or catalog overrides.
+        // Preserve exact checkout timestamp (offlineSoldAt) and expectedTotalAmount so server evaluates
+        // promotions and quotations at the moment of sale without folding promos into cartDiscount (C-5).
         const offlineLockedPayload = {
           ...payload,
           expectedStoreId: storeId,
-          cartDiscount: canOverridePrice ? cartDiscountAmount + promoDiscountAmount : cartDiscountAmount,
-          promotionCode: canOverridePrice ? null : payload.promotionCode,
-          skipAutoPromotions: canOverridePrice,
+          expectedTotalAmount: grandTotal,
+          offlineSoldAt: nowIso,
+          cartDiscount: cartDiscountAmount,
+          promotionCode: payload.promotionCode,
+          skipAutoPromotions: false,
           items: items.map((item) => ({
             productId: item.productId,
             quantity: item.quantity,
             discount: item.discount || 0,
-            ...(canOverridePrice || item.unitPrice !== (item.originalUnitPrice ?? item.unitPrice)
+            ...(canOverridePrice ||
+            Boolean(activeQuotationId) ||
+            item.unitPrice !== (item.originalUnitPrice ?? item.unitPrice)
               ? { unitPrice: item.unitPrice }
               : {}),
             ...(item.productUnitId ? { productUnitId: item.productUnitId } : {}),

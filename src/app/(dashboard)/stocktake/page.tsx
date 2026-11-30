@@ -34,6 +34,7 @@ export default async function StocktakePage() {
       <PlanUpgradeGate
         feature="stocktake"
         currentPlanCode={session.user.store.effectivePlanCode}
+        canManageBilling={session.user.store.isOwner}
         existingRecordCount={existingCount}
         existingRecordLabelEn="stocktake sessions"
         existingRecordLabelMm="ကုန်လက်ကျန်စစ်ဆေးမှုမှတ်တမ်း"

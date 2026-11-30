@@ -1,8 +1,8 @@
 import prisma from '@/lib/prisma';
 import { ApiError, type AuthUser } from '@/lib/apiAuth';
-import { canManageAllQuotations } from '@/lib/permissions';
-import { serializePrismaData } from '@/lib/number';
-import { calculateLineAmounts, calculateOrderTotals } from '@/lib/saleCalculator';
+import { canManageAllQuotations, hasCapability } from '@/lib/permissions';
+import { serializePrismaData, toNumber } from '@/lib/number';
+import { calculateLineAmounts, calculateOrderTotals, roundMmk } from '@/lib/saleCalculator';
 import {
   getMyanmarDateCompact,
   isFractionalUnit,
@@ -62,6 +62,19 @@ export async function listQuotations(storeId: string): Promise<QuotationDTO[]> {
 }
 
 export async function createQuotation(input: CreateQuotationInput, user: AuthUser) {
+  const canOverridePrice = hasCapability(
+    user.store.permissions,
+    'posPriceOverride',
+    user.store.isOwner
+  );
+  if ((input.discountAmount || 0) > 0 && !canOverridePrice) {
+    throw new ApiError(
+      'Your role does not permit overall discounts on quotations',
+      403,
+      'CAPABILITY_DENIED'
+    );
+  }
+
   const created = await prisma.$transaction(
     async (tx) => {
       const settings = await tx.settings.findUnique({ where: { storeId: user.storeId } });
@@ -82,7 +95,16 @@ export async function createQuotation(input: CreateQuotationInput, user: AuthUse
       const uniqueProductIds = [...new Set(input.items.map((i) => i.productId))];
       const dbProducts = await tx.product.findMany({
         where: { storeId: user.storeId, id: { in: uniqueProductIds } },
-        select: { id: true, name: true, unit: true, isActive: true },
+        select: {
+          id: true,
+          name: true,
+          unit: true,
+          sellingPrice: true,
+          isActive: true,
+          productUnits: {
+            select: { unitName: true, conversionFactor: true, sellingPrice: true },
+          },
+        },
       });
       const productMap = new Map(dbProducts.map((p) => [p.id, p]));
 
@@ -93,6 +115,7 @@ export async function createQuotation(input: CreateQuotationInput, user: AuthUse
           throw new ApiError(`Product not found or inactive: ${item.productId}`, 400);
         }
         const qty = roundQuantity(item.quantity);
+        const requestedFactor = roundQuantity(item.unitFactor || 1);
         const activeUnitLabel = item.unitName?.trim() || product.unit;
         if (!isFractionalUnit(activeUnitLabel) && !Number.isInteger(qty)) {
           throw new ApiError(
@@ -100,6 +123,44 @@ export async function createQuotation(input: CreateQuotationInput, user: AuthUse
             400
           );
         }
+
+        let catalogUnitPrice = roundMmk(toNumber(product.sellingPrice));
+        const isAltUnit =
+          Boolean(item.unitName && item.unitName.trim() !== product.unit) ||
+          requestedFactor !== 1;
+        if (isAltUnit) {
+          const matchedUnit = product.productUnits.find(
+            (u) =>
+              u.unitName === activeUnitLabel &&
+              Math.abs(roundQuantity(toNumber(u.conversionFactor)) - requestedFactor) <= 1e-6
+          );
+          if (!matchedUnit) {
+            throw new ApiError(
+              `Invalid packaging unit '${activeUnitLabel}' selected for ${product.name}`,
+              400
+            );
+          }
+          catalogUnitPrice = roundMmk(toNumber(matchedUnit.sellingPrice));
+        }
+
+        const submittedUnitPrice = roundMmk(item.unitPrice);
+        if (!canOverridePrice) {
+          if (submittedUnitPrice !== catalogUnitPrice) {
+            throw new ApiError(
+              `Your role does not permit custom unit prices on quotations (${product.name})`,
+              403,
+              'CAPABILITY_DENIED'
+            );
+          }
+          if ((item.discount || 0) > 0) {
+            throw new ApiError(
+              `Your role does not permit line-item discounts on quotations (${product.name})`,
+              403,
+              'CAPABILITY_DENIED'
+            );
+          }
+        }
+
         const { gross, discount, total } = calculateLineAmounts(
           item.unitPrice,
           qty,
@@ -110,8 +171,8 @@ export async function createQuotation(input: CreateQuotationInput, user: AuthUse
           productId: item.productId,
           quantity: qty,
           unitName: item.unitName?.trim() || null,
-          unitFactor: roundQuantity(item.unitFactor || 1),
-          unitPrice: gross > 0 && qty > 0 ? Math.round(item.unitPrice) : 0,
+          unitFactor: requestedFactor,
+          unitPrice: gross > 0 && qty > 0 ? submittedUnitPrice : 0,
           discount,
           total,
         };

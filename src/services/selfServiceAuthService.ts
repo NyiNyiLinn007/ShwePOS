@@ -85,7 +85,6 @@ export async function registerSelfServiceAccount(
   const trialEndsAt = hasTrial ? new Date(now.getTime() + trialDays * 24 * 60 * 60 * 1000) : null;
   const requireEmailVerification = platform.requireEmailVerification;
 
-  const slug = slugifyStoreName(shopName);
   await prisma.$transaction(async (tx) => {
     const user = await tx.user.create({
       data: {
@@ -100,20 +99,39 @@ export async function registerSelfServiceAccount(
       },
     });
 
-    const store = await tx.store.create({
-      data: {
-        name: shopName,
-        slug,
-        businessType,
-        phone,
-        planCode: assignedPlanCode,
-        subscriptionStatus: hasTrial ? 'TRIALING' : 'ACTIVE',
-        trialEndsAt,
-        onboardingCompleted: false,
-        hasDemoData: false,
-        isActive: true,
-      },
-    });
+    let store: { id: string } | null = null;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const candidateSlug = slugifyStoreName(shopName);
+      try {
+        store = await tx.store.create({
+          data: {
+            name: shopName,
+            slug: candidateSlug,
+            businessType,
+            phone,
+            planCode: assignedPlanCode,
+            subscriptionStatus: hasTrial ? 'TRIALING' : 'ACTIVE',
+            trialEndsAt,
+            onboardingCompleted: false,
+            hasDemoData: false,
+            isActive: true,
+          },
+          select: { id: true },
+        });
+        break;
+      } catch (err) {
+        const isUniqueClash =
+          typeof err === 'object' &&
+          err !== null &&
+          'code' in err &&
+          (err as { code?: string }).code === 'P2002';
+        if (isUniqueClash && attempt < 4) continue;
+        throw err;
+      }
+    }
+    if (!store) {
+      throw new ApiError('Failed to allocate a unique store slug', 500);
+    }
 
     await tx.settings.create({
       data: {

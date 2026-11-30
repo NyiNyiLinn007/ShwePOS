@@ -104,12 +104,6 @@ const FAQS = [
     aMm: 'ရပါသည်။ 80mm/58mm ဘောင်ချာများ၊ Shift X/Z-Report များ၊ Code-128B ဘားကုဒ်စတစ်ကာနှင့် A4 Invoice များအတွက် သီးသန့် Print Engine ပါဝင်ပါသည်။',
   },
   {
-    qEn: 'What happens to my products and sales if my 14-day Pro trial ends?',
-    qMm: '၁၄ ရက် Pro အစမ်းသုံးကာလ ကုန်သွားရင် ကျွန်တော့်ဒေတာတွေ ပျက်သွားမလား?',
-    aEn: 'Zero data is ever deleted. Your account smoothly switches to the Free Starter plan, existing products remain sellable, and upgrading anytime immediately unlocks all Pro modules again.',
-    aMm: 'ဒေတာတစ်ခုမျှ လုံးဝမပျက်ပါ။ Free Plan သို့ အလိုအလျောက်ပြောင်းသွားပြီး ရှိပြီးသားပစ္စည်းများ ဆက်ရောင်းနိုင်ကာ Plan အဆင့်မြှင့်သည်နှင့် Pro လုပ်ဆောင်ချက်အားလုံး ချက်ချင်းပြန်ပွင့်လာပါမည်။',
-  },
-  {
     qEn: 'Can I control which forms my cashiers and stock clerks can view or edit?',
     qMm: 'ဝန်ထမ်းတစ်ဦးချင်းစီကို ဘယ်ဖောင်ကြည့်ခွင့်၊ ပြင်ခွင့်ပေးမလဲ ကန့်သတ်လို့ရလား?',
     aEn: 'Yes. Store Owners can configure custom roles with View, Edit, and Delete checkboxes across all 19 modules plus Cost Visibility and Price Override permissions.',
@@ -124,10 +118,23 @@ export function LandingPage({
   allowSelfRegistration = true,
 }: LandingPageProps) {
   const { language, t } = useI18n();
+  const dynamicTrialFaq = {
+    qEn:
+      trial.days > 0
+        ? `What happens to my products and sales if my ${trial.days}-day ${trial.planCode} trial ends?`
+        : 'What happens to my products and sales if my paid plan expires?',
+    qMm:
+      trial.days > 0
+        ? `${trial.days} ရက် ${trial.planCode} အစမ်းသုံးကာလ ကုန်သွားရင် ကျွန်တော့်ဒေတာတွေ ပျက်သွားမလား?`
+        : 'Plan သက်တမ်းကုန်သွားရင် ကျွန်တော့်ဒေတာတွေ ပျက်သွားမလား?',
+    aEn: `Zero data is ever deleted. Your account smoothly switches to the Free Starter plan, existing products remain sellable, and upgrading anytime immediately unlocks all ${trial.planCode !== 'FREE' ? trial.planCode : 'Pro'} modules again.`,
+    aMm: `ဒေတာတစ်ခုမျှ လုံးဝမပျက်ပါ။ Free Plan သို့ အလိုအလျောက်ပြောင်းသွားပြီး ရှိပြီးသားပစ္စည်းများ ဆက်ရောင်းနိုင်ကာ Plan အဆင့်မြှင့်သည်နှင့် ${trial.planCode !== 'FREE' ? trial.planCode : 'Pro'} လုပ်ဆောင်ချက်အားလုံး ချက်ချင်းပြန်ပွင့်လာပါမည်။`,
+  };
+  const faqItems = [...FAQS.slice(0, 2), dynamicTrialFaq, ...FAQS.slice(2)];
 
   return (
     <div style={{ minHeight: '100vh', background: 'var(--bg-primary)', color: 'var(--text-primary)' }}>
-      <PublicNavbar allowSelfRegistration={allowSelfRegistration} />
+      <PublicNavbar allowSelfRegistration={allowSelfRegistration} trialDays={trial.days} />
 
       {/* Hero Section */}
       <section
@@ -407,7 +414,7 @@ export function LandingPage({
           {t('Frequently Asked Questions', 'မေးလေ့ရှိသော မေးခွန်းများ')}
         </h2>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {FAQS.map((item) => (
+          {faqItems.map((item) => (
             <div key={item.qEn} className="glass-card" style={{ padding: 'var(--space-lg)' }}>
               <h3 style={{ fontSize: 'var(--text-sm)', fontWeight: 700, marginBottom: 6 }}>
                 {language === 'mm' ? item.qMm : item.qEn}
@@ -420,7 +427,11 @@ export function LandingPage({
         </div>
       </section>
 
-      <PublicFooter support={support} />
+      <PublicFooter
+        support={support}
+        allowSelfRegistration={allowSelfRegistration}
+        trialDays={trial.days}
+      />
     </div>
   );
 }

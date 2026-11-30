@@ -60,22 +60,32 @@ export async function PUT(
 
     const nextIsOwner = targetRole.systemKey === 'OWNER';
     const nextMemberActive = parsed.isActive !== undefined ? parsed.isActive : membership.isActive;
+    const existingPerms = normalizeRolePermissions(membership.storeRole.permissions);
     const targetPerms = normalizeRolePermissions(targetRole.permissions);
 
     if ((nextIsOwner || membership.isOwner) && !operator.store.isOwner) {
       throw new ApiError('Only store owners can modify Owner accounts or roles', 403);
     }
 
-    if (!operator.store.isOwner && targetRole.id !== membership.storeRoleId) {
-      if (id === operator.id) {
-        throw new ApiError('You cannot change your own role', 403, 'ROLE_PERMISSION_DENIED');
-      }
-      if (!isPermissionSubset(targetPerms, operator.store.permissions)) {
+    if (!operator.store.isOwner) {
+      if (!isPermissionSubset(existingPerms, operator.store.permissions)) {
         throw new ApiError(
-          'You cannot assign a role with permissions exceeding your own',
+          'You cannot modify a user whose current role permissions exceed your own',
           403,
           'ROLE_PERMISSION_DENIED'
         );
+      }
+      if (targetRole.id !== membership.storeRoleId) {
+        if (id === operator.id) {
+          throw new ApiError('You cannot change your own role', 403, 'ROLE_PERMISSION_DENIED');
+        }
+        if (!isPermissionSubset(targetPerms, operator.store.permissions)) {
+          throw new ApiError(
+            'You cannot assign a role with permissions exceeding your own',
+            403,
+            'ROLE_PERMISSION_DENIED'
+          );
+        }
       }
     }
 
@@ -118,6 +128,13 @@ export async function PUT(
       (m) => m.storeId !== operator.storeId && !operatorOwnedSet.has(m.storeId)
     );
 
+    if (hasUnrelatedStore && requestedGlobalCredentialChange) {
+      throw new ApiError(
+        'Shared multi-store user credentials (name, email, phone, password) cannot be modified from an unrelated store',
+        403
+      );
+    }
+
     const email = parsed.email ? parsed.email.toLowerCase().trim() : undefined;
     if (!hasUnrelatedStore && !isProtectedPlatformAdmin && email && email !== existing.email) {
       const emailTaken = await prisma.user.findUnique({ where: { email } });
@@ -148,14 +165,20 @@ export async function PUT(
         if (parsed.isActive !== undefined) {
           userUpdateData.isActive = parsed.isActive;
         }
-      } else if (nextMemberActive && !existing.isActive) {
-        // Re-enable global User.isActive when reactivating a multi-branch user whose account was disabled (M-7)
-        userUpdateData.isActive = true;
       }
     }
+    if (!isProtectedPlatformAdmin && nextMemberActive && !existing.isActive) {
+      // Re-enable global User.isActive when reactivating any store member whose account was disabled (M-3)
+      userUpdateData.isActive = true;
+    }
+
+    const wasEffectivelyActive = membership.isActive && existing.isActive;
+    const nextUserActive =
+      userUpdateData.isActive !== undefined ? Boolean(userUpdateData.isActive) : existing.isActive;
+    const willBeEffectivelyActive = nextMemberActive && nextUserActive;
 
     const roleChanged = targetRole.id !== membership.storeRoleId;
-    const activeChanged = nextMemberActive !== membership.isActive;
+    const activeChanged = nextMemberActive !== membership.isActive || nextUserActive !== existing.isActive;
     const demotingOrDeactivatingOwner =
       membership.isOwner &&
       membership.isActive &&
@@ -171,7 +194,7 @@ export async function PUT(
     }
 
     const updated = await prisma.$transaction(async (tx) => {
-      if (!membership.isActive && nextMemberActive) {
+      if (!wasEffectivelyActive && willBeEffectivelyActive) {
         await assertStoreQuota({
           storeId: operator.storeId,
           planQuotas: operator.store.planQuotas,
@@ -289,13 +312,21 @@ export async function DELETE(
 
     const membership = await prisma.storeMember.findUnique({
       where: { storeId_userId: { storeId: operator.storeId, userId: id } },
-      include: { user: true },
+      include: { user: true, storeRole: true },
     });
     if (!membership) {
       return NextResponse.json({ error: 'User not found in this store' }, { status: 404 });
     }
     if (membership.isOwner && !operator.store.isOwner) {
       throw new ApiError('Only store owners can deactivate an Owner account', 403);
+    }
+    const existingPerms = normalizeRolePermissions(membership.storeRole.permissions);
+    if (!operator.store.isOwner && !isPermissionSubset(existingPerms, operator.store.permissions)) {
+      throw new ApiError(
+        'You cannot deactivate a user whose role permissions exceed your own',
+        403,
+        'ROLE_PERMISSION_DENIED'
+      );
     }
 
     await prisma.$transaction(async (tx) => {

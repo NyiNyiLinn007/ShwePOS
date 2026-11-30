@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/contexts/ToastContext';
@@ -55,6 +55,9 @@ export function StocktakeClient({
   const businessName = useSettingsStore((s) => s.businessName);
 
   const [sessions, setSessions] = useState<StocktakeSessionDTO[]>(initialSessions);
+  useEffect(() => {
+    setSessions(initialSessions);
+  }, [initialSessions]);
   const [activeSession, setActiveSession] = useState<StocktakeSessionDTO | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
 
@@ -578,7 +581,9 @@ export function StocktakeClient({
                   <th style={{ textAlign: 'right' }}>{t('System Qty', 'စနစ်လက်ကျန်')}</th>
                   <th style={{ textAlign: 'right', width: 130 }}>{t('Counted Qty', 'ရေတွက်ရရှိ')}</th>
                   <th style={{ textAlign: 'right' }}>{t('Variance', 'ကွာဟချက်')}</th>
-                  <th style={{ textAlign: 'right' }}>{t('Variance Value', 'ကွာဟတန်ဖိုး')}</th>
+                  {canViewCost && (
+                    <th style={{ textAlign: 'right' }}>{t('Variance Value', 'ကွာဟတန်ဖိုး')}</th>
+                  )}
                   <th>{t('Notes', 'မှတ်စု')}</th>
                 </tr>
               </thead>
@@ -668,22 +673,24 @@ export function StocktakeClient({
                           ? '—'
                           : `${diff > 0 ? '+' : ''}${formatQuantity(diff, item.product?.unit)}`}
                       </td>
-                      <td
-                        style={{
-                          textAlign: 'right',
-                          fontFamily: 'var(--font-mono)',
-                          color:
-                            !hasCount || diffVal === 0
-                              ? 'var(--text-muted)'
-                              : diffVal < 0
-                                ? 'var(--danger)'
-                                : 'var(--success)',
-                        }}
-                      >
-                        {!hasCount
-                          ? '—'
-                          : `${diffVal > 0 ? '+' : ''}${formatCurrency(diffVal)}`}
-                      </td>
+                      {canViewCost && (
+                        <td
+                          style={{
+                            textAlign: 'right',
+                            fontFamily: 'var(--font-mono)',
+                            color:
+                              !hasCount || diffVal === 0
+                                ? 'var(--text-muted)'
+                                : diffVal < 0
+                                  ? 'var(--danger)'
+                                  : 'var(--success)',
+                          }}
+                        >
+                          {!hasCount
+                            ? '—'
+                            : `${diffVal > 0 ? '+' : ''}${formatCurrency(diffVal)}`}
+                        </td>
+                      )}
                       <td>
                         {isEditable ? (
                           <input
@@ -719,9 +726,13 @@ export function StocktakeClient({
                 </div>
                 <div style={{ fontSize: 11, marginTop: 2 }}>
                   {t('Counted', 'ရေတွက်ပြီး')}: {liveMetrics.counted}/{liveMetrics.total} ·{' '}
-                  {t('Variances', 'ကွာဟသည့်ပစ္စည်း')}: {liveMetrics.varianceItems} ·{' '}
-                  {t('Net Variance', 'ကွာဟတန်ဖိုး')}: {liveMetrics.netVarianceVal > 0 ? '+' : ''}
-                  {formatCurrency(liveMetrics.netVarianceVal)}
+                  {t('Variances', 'ကွာဟသည့်ပစ္စည်း')}: {liveMetrics.varianceItems}
+                  {canViewCost && (
+                    <>
+                      {' '}· {t('Net Variance', 'ကွာဟတန်ဖိုး')}: {liveMetrics.netVarianceVal > 0 ? '+' : ''}
+                      {formatCurrency(liveMetrics.netVarianceVal)}
+                    </>
+                  )}
                 </div>
               </div>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11 }}>
@@ -732,7 +743,9 @@ export function StocktakeClient({
                     <th style={{ padding: 5, textAlign: 'right' }}>{t('System Qty', 'စနစ်လက်ကျန်')}</th>
                     <th style={{ padding: 5, textAlign: 'right' }}>{t('Counted Qty', 'ရေတွက်ရရှိ')}</th>
                     <th style={{ padding: 5, textAlign: 'right' }}>{t('Variance', 'ကွာဟချက်')}</th>
-                    <th style={{ padding: 5, textAlign: 'right' }}>{t('Variance Value', 'ကွာဟတန်ဖိုး')}</th>
+                    {canViewCost && (
+                      <th style={{ padding: 5, textAlign: 'right' }}>{t('Variance Value', 'ကွာဟတန်ဖိုး')}</th>
+                    )}
                     <th style={{ padding: 5, textAlign: 'left' }}>{t('Notes', 'မှတ်စု')}</th>
                   </tr>
                 </thead>
@@ -779,11 +792,13 @@ export function StocktakeClient({
                             ? '—'
                             : `${diff > 0 ? '+' : ''}${formatQuantity(diff, item.product?.unit)}`}
                         </td>
-                        <td style={{ padding: 5, textAlign: 'right', fontFamily: 'monospace' }}>
-                          {!hasCount
-                            ? '—'
-                            : `${diffVal > 0 ? '+' : ''}${formatCurrency(diffVal)}`}
-                        </td>
+                        {canViewCost && (
+                          <td style={{ padding: 5, textAlign: 'right', fontFamily: 'monospace' }}>
+                            {!hasCount
+                              ? '—'
+                              : `${diffVal > 0 ? '+' : ''}${formatCurrency(diffVal)}`}
+                          </td>
+                        )}
                         <td style={{ padding: 5 }}>{draftNotes[item.id]?.trim() || item.notes || '—'}</td>
                       </tr>
                     );
@@ -835,13 +850,15 @@ export function StocktakeClient({
                     {t('Items With Variance', 'ကွာဟသည့်ပစ္စည်း')}:{' '}
                     <strong>{liveMetrics.varianceItems}</strong>
                   </div>
-                  <div>
-                    {t('Net Variance Value', 'စုစုပေါင်းကွာဟတန်ဖိုး')}:{' '}
-                    <strong style={{ color: liveMetrics.netVarianceVal < 0 ? 'var(--danger)' : 'var(--success)' }}>
-                      {liveMetrics.netVarianceVal > 0 ? '+' : ''}
-                      {formatCurrency(liveMetrics.netVarianceVal)}
-                    </strong>
-                  </div>
+                  {canViewCost && (
+                    <div>
+                      {t('Net Variance Value', 'စုစုပေါင်းကွာဟတန်ဖိုး')}:{' '}
+                      <strong style={{ color: liveMetrics.netVarianceVal < 0 ? 'var(--danger)' : 'var(--success)' }}>
+                        {liveMetrics.netVarianceVal > 0 ? '+' : ''}
+                        {formatCurrency(liveMetrics.netVarianceVal)}
+                      </strong>
+                    </div>
+                  )}
                 </div>
               </div>
               <div className="modal-footer">

@@ -143,7 +143,19 @@ export async function listAuditLogs(filters: ListAuditLogsFilters) {
     prisma.auditLog.findMany({
       where,
       include: {
-        user: { select: { id: true, name: true, email: true, role: true } },
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            role: true,
+            storeMemberships: {
+              where: { storeId: filters.storeId },
+              select: { storeRole: { select: { name: true } } },
+              take: 1,
+            },
+          },
+        },
       },
       orderBy: { createdAt: 'desc' },
       skip: (page - 1) * limit,
@@ -155,6 +167,14 @@ export async function listAuditLogs(filters: ListAuditLogsFilters) {
   return {
     logs: logs.map((l) => ({
       ...l,
+      user: l.user
+        ? {
+            id: l.user.id,
+            name: l.user.name,
+            email: l.user.email,
+            role: l.user.storeMemberships[0]?.storeRole.name || l.user.role,
+          }
+        : l.user,
       createdAt: l.createdAt.toISOString(),
     })),
     pagination: {

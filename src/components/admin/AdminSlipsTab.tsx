@@ -19,6 +19,9 @@ interface AdminSlipRow {
   storeName: string;
   storeSlug: string;
   currentPlanCode: string;
+  storeSubscriptionStatus?: string;
+  storeIsActive?: boolean;
+  storeSuspendedReason?: string | null;
   targetPlanCode: string;
   billingCycle: string;
   amountMmk: number;
@@ -44,6 +47,8 @@ export function AdminSlipsTab({ onSlipReviewed }: AdminSlipsTabProps) {
   const { addToast } = useToast();
 
   const [statusFilter, setStatusFilter] = useState('PENDING');
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [slips, setSlips] = useState<AdminSlipRow[]>([]);
   const [pendingCount, setPendingCount] = useState(0);
@@ -55,7 +60,11 @@ export function AdminSlipsTab({ onSlipReviewed }: AdminSlipsTabProps) {
   const fetchSlips = useCallback(async () => {
     setLoading(true);
     try {
-      const qs = new URLSearchParams({ status: statusFilter, limit: '50' });
+      const qs = new URLSearchParams({
+        status: statusFilter,
+        page: String(page),
+        limit: '25',
+      });
       const res = await fetch(`/api/admin/slips?${qs.toString()}`, { cache: 'no-store' });
       const json = await res.json();
       if (!res.ok) {
@@ -64,12 +73,13 @@ export function AdminSlipsTab({ onSlipReviewed }: AdminSlipsTabProps) {
       }
       setSlips(json.requests ?? []);
       setPendingCount(json.pendingCount ?? 0);
+      setTotalPages(json.pagination?.totalPages ?? 1);
     } catch {
       addToast(t('Network error loading payment slips', 'ကွန်ရက်ချို့ယွင်းမှု ဖြစ်ပွားပါသည်'), 'error');
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, addToast, t]);
+  }, [statusFilter, page, addToast, t]);
 
   useEffect(() => {
     void fetchSlips();
@@ -128,7 +138,10 @@ export function AdminSlipsTab({ onSlipReviewed }: AdminSlipsTabProps) {
                 key={st}
                 type="button"
                 className={`btn btn-sm ${statusFilter === st ? 'btn-primary' : 'btn-secondary'}`}
-                onClick={() => setStatusFilter(st)}
+                onClick={() => {
+                  setPage(1);
+                  setStatusFilter(st);
+                }}
               >
                 {st}
                 {st === 'PENDING' && pendingCount > 0 ? ` (${pendingCount})` : ''}
@@ -174,7 +187,17 @@ export function AdminSlipsTab({ onSlipReviewed }: AdminSlipsTabProps) {
                         {formatDateTime(s.createdAt)}
                       </td>
                       <td>
-                        <div style={{ fontWeight: 600 }}>{s.storeName}</div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <span style={{ fontWeight: 600 }}>{s.storeName}</span>
+                          <span className="badge badge-neutral" style={{ fontSize: 10 }}>
+                            {s.currentPlanCode}
+                          </span>
+                          {(s.storeIsActive === false || s.storeSubscriptionStatus === 'SUSPENDED') && (
+                            <span className="badge badge-danger" style={{ fontSize: 10 }}>
+                              SUSPENDED
+                            </span>
+                          )}
+                        </div>
                         <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
                           {s.submittedBy.name} ({s.submittedBy.email})
                         </div>
@@ -220,7 +243,19 @@ export function AdminSlipsTab({ onSlipReviewed }: AdminSlipsTabProps) {
                             <button
                               type="button"
                               className="btn btn-primary btn-sm"
-                              disabled={processingId === s.id}
+                              disabled={
+                                processingId === s.id ||
+                                s.storeIsActive === false ||
+                                s.storeSubscriptionStatus === 'SUSPENDED'
+                              }
+                              title={
+                                s.storeIsActive === false || s.storeSubscriptionStatus === 'SUSPENDED'
+                                  ? t(
+                                      'Unsuspend this store in Stores Directory before approving slips',
+                                      'ဤဆိုင်ကို ရပ်ဆိုင်းထားသဖြင့် အရင်ပြန်ဖွင့်ပြီးမှ အတည်ပြုပါ'
+                                    )
+                                  : undefined
+                              }
                               onClick={() => void handleReview(s, 'APPROVE')}
                               style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
                             >
@@ -260,6 +295,30 @@ export function AdminSlipsTab({ onSlipReviewed }: AdminSlipsTabProps) {
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+
+          {totalPages > 1 && (
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 'var(--space-md)' }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                {t('Previous', 'ရှေ့')}
+              </button>
+              <span style={{ fontSize: 'var(--text-xs)', alignSelf: 'center', color: 'var(--text-muted)' }}>
+                {page} / {totalPages}
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              >
+                {t('Next', 'နောက်')}
+              </button>
             </div>
           )}
         </div>

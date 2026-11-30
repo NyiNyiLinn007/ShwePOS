@@ -171,6 +171,7 @@ export async function resolveUserStoreBranchEntitlement(
 
   const freeMaxStores = freePlan?.maxStores ?? 1;
   const now = new Date();
+  const safeGraceMs = Math.max(0, Math.floor(platformConfig.gracePeriodDays)) * 86_400_000;
 
   let hasUnlimited = false;
   let maxAllowed = freeMaxStores;
@@ -208,8 +209,9 @@ export async function resolveUserStoreBranchEntitlement(
           ? (membership.store.trialEndsAt?.getTime() ?? 0)
           : effectiveStatus === 'PAST_DUE'
             ? (membership.store.graceEndsAt?.getTime() ??
-              membership.store.currentPeriodEnd?.getTime() ??
-              0)
+              (membership.store.currentPeriodEnd
+                ? membership.store.currentPeriodEnd.getTime() + safeGraceMs
+                : 0))
             : (membership.store.currentPeriodEnd?.getTime() ?? Number.MAX_SAFE_INTEGER);
 
       if (
@@ -276,4 +278,137 @@ export async function getStoreUsageSummary(params: {
     monthlySales: evaluateQuotaUsage(monthlySalesCount, planQuotas.maxMonthlySales),
     stores: evaluateQuotaUsage(ownedStoreCount, planQuotas.maxStores),
   };
+}
+
+/**
+ * Synchronizes active non-suspended sibling branches owned by the same active Store Owner
+ * whenever a multi-branch plan (maxStores === -1 || maxStores > 1) is activated or extended,
+ * preventing split-brain expiry across existing branches while preserving higher/longer plans (H-11).
+ */
+export async function syncMultiBranchSiblingStores(
+  tx: Prisma.TransactionClient,
+  params: {
+    sourceStoreId: string;
+    targetPlanCode: string;
+    targetPlanMaxStores: number;
+    targetPlanSortOrder: number;
+    nextStatus: 'ACTIVE' | 'TRIALING';
+    periodStart: Date | null;
+    periodEnd: Date | null;
+    trialEndsAt: Date | null;
+    now: Date;
+  }
+): Promise<number> {
+  const {
+    sourceStoreId,
+    targetPlanCode,
+    targetPlanMaxStores,
+    targetPlanSortOrder,
+    nextStatus,
+    periodStart,
+    periodEnd,
+    trialEndsAt,
+    now,
+  } = params;
+
+  if (
+    targetPlanCode === 'FREE' ||
+    !(isUnlimitedQuota(targetPlanMaxStores) || targetPlanMaxStores > 1)
+  ) {
+    return 0;
+  }
+
+  const ownerMembers = await tx.storeMember.findMany({
+    where: {
+      storeId: sourceStoreId,
+      isOwner: true,
+      isActive: true,
+      user: { isActive: true },
+    },
+    select: { userId: true },
+  });
+  if (ownerMembers.length === 0) return 0;
+
+  const ownerIds = ownerMembers.map((m) => m.userId);
+  const candidateLinks = await tx.storeMember.findMany({
+    where: {
+      userId: { in: ownerIds },
+      isOwner: true,
+      isActive: true,
+      storeId: { not: sourceStoreId },
+      store: { isActive: true, subscriptionStatus: { not: 'SUSPENDED' } },
+    },
+    select: { storeId: true },
+  });
+  const siblingIds = [...new Set(candidateLinks.map((l) => l.storeId))].sort();
+  if (siblingIds.length === 0) return 0;
+
+  for (const sibId of siblingIds) {
+    await tx.$executeRaw`SELECT 1 FROM "Store" WHERE "id" = ${sibId} FOR UPDATE`;
+  }
+
+  const siblings = await tx.store.findMany({
+    where: {
+      id: { in: siblingIds },
+      isActive: true,
+      subscriptionStatus: { not: 'SUSPENDED' },
+    },
+    select: {
+      id: true,
+      planCode: true,
+      subscriptionStatus: true,
+      trialEndsAt: true,
+      currentPeriodEnd: true,
+      plan: { select: { sortOrder: true } },
+    },
+  });
+
+  const targetExpiryMs =
+    nextStatus === 'TRIALING'
+      ? (trialEndsAt?.getTime() ?? 0)
+      : periodEnd === null
+        ? Number.MAX_SAFE_INTEGER
+        : periodEnd.getTime();
+
+  let synced = 0;
+  for (const sib of siblings) {
+    const isIndefinitePaid =
+      sib.planCode !== 'FREE' &&
+      sib.subscriptionStatus === 'ACTIVE' &&
+      sib.currentPeriodEnd === null;
+    const sibEndMs = isIndefinitePaid
+      ? Number.MAX_SAFE_INTEGER
+      : sib.subscriptionStatus === 'TRIALING'
+        ? (sib.trialEndsAt?.getTime() ?? 0)
+        : sib.subscriptionStatus === 'ACTIVE' || sib.subscriptionStatus === 'PAST_DUE'
+          ? (sib.currentPeriodEnd?.getTime() ?? 0)
+          : 0;
+    const sibHasActiveEntitlement = sib.planCode !== 'FREE' && sibEndMs > now.getTime();
+
+    if (sibHasActiveEntitlement) {
+      if (sib.plan.sortOrder > targetPlanSortOrder) continue;
+      if (sib.plan.sortOrder === targetPlanSortOrder && sibEndMs >= targetExpiryMs) continue;
+      if (
+        nextStatus === 'TRIALING' &&
+        (sib.subscriptionStatus === 'ACTIVE' || sib.subscriptionStatus === 'PAST_DUE')
+      ) {
+        continue;
+      }
+    }
+
+    await tx.store.update({
+      where: { id: sib.id },
+      data: {
+        planCode: targetPlanCode,
+        subscriptionStatus: nextStatus,
+        trialEndsAt: nextStatus === 'TRIALING' ? trialEndsAt : null,
+        currentPeriodStart: nextStatus === 'ACTIVE' ? periodStart : null,
+        currentPeriodEnd: nextStatus === 'ACTIVE' ? periodEnd : null,
+        graceEndsAt: null,
+      },
+    });
+    synced += 1;
+  }
+
+  return synced;
 }

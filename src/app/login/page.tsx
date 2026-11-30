@@ -18,6 +18,34 @@ export default function LoginPage() {
   const [notice, setNotice] = useState('');
   const [needsVerifyEmail, setNeedsVerifyEmail] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [trialOffer, setTrialOffer] = useState<{
+    planCode: string;
+    days: number;
+    canSelfRegister: boolean;
+  }>({
+    planCode: 'PRO',
+    days: 14,
+    canSelfRegister: true,
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/plans/public', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!cancelled && json) {
+          setTrialOffer({
+            planCode: json.trial?.planCode ?? 'PRO',
+            days: typeof json.trial?.days === 'number' ? json.trial.days : 0,
+            canSelfRegister: json.canSelfRegister !== false,
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -43,8 +71,8 @@ export default function LoginPage() {
     } else if (params.get('verified') === '1') {
       setNotice(
         t(
-          'Email verified! Your 14-day Pro trial is active — sign in to open your store.',
-          'အီးမေးလ် အတည်ပြုပြီးပါပြီ! ၁၄ ရက် Pro အစမ်းသုံး စတင်နေပါပြီ — ဆိုင်ဖွင့်ရန် ဝင်ရောက်ပါ။'
+          'Email verified! Your store account is active — sign in to open your store.',
+          'အီးမေးလ် အတည်ပြုပြီးပါပြီ! သင့်ဆိုင်အကောင့် အသုံးပြုနိုင်ပါပြီ — ဆိုင်ဖွင့်ရန် ဝင်ရောက်ပါ။'
         )
       );
       window.history.replaceState({}, '', '/login');
@@ -159,7 +187,7 @@ export default function LoginPage() {
         {/* Logo */}
         <div className="login-logo">
           <div className="login-logo-icon">S</div>
-          <h1 className="text-gradient">ShwePOS</h1>
+          <h1>ShwePOS</h1>
           <p>{t('loginSubtitle')}</p>
         </div>
 
@@ -262,20 +290,26 @@ export default function LoginPage() {
           </button>
         </form>
 
-        <div
-          style={{
-            textAlign: 'center',
-            fontSize: 'var(--text-sm)',
-            marginTop: 'var(--space-lg)',
-            paddingTop: 'var(--space-md)',
-            borderTop: '1px solid var(--border-subtle)',
-          }}
-        >
-          {t('New to ShwePOS?', 'ShwePOS အသစ်သုံးမလား?')}{' '}
-          <Link href="/register" style={{ color: 'var(--primary)', fontWeight: 600 }}>
-            {t('Start 14-Day Free Trial', '၁၄ ရက် အခမဲ့ စတင်မည်')}
-          </Link>
-        </div>
+        {trialOffer.canSelfRegister && (
+          <div
+            style={{
+              textAlign: 'center',
+              fontSize: 'var(--text-sm)',
+              marginTop: 'var(--space-lg)',
+              paddingTop: 'var(--space-md)',
+              borderTop: '1px solid var(--border-subtle)',
+            }}
+          >
+            {t('New to ShwePOS?', 'ShwePOS အသစ်သုံးမလား?')}{' '}
+            <Link href="/register" style={{ color: 'var(--primary)', fontWeight: 600 }}>
+              {trialOffer.days > 0
+                ? language === 'mm'
+                  ? `${trialOffer.days} ရက် အခမဲ့ စတင်မည်`
+                  : `Start ${trialOffer.days}-Day Free Trial`
+                : t('Create Free Store', 'အခမဲ့ ဆိုင်ဖွင့်မည်')}
+            </Link>
+          </div>
+        )}
 
         {/* Footer */}
         <p

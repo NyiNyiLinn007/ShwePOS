@@ -46,6 +46,7 @@ interface PurchasesClientProps {
   products: PurchaseProductOption[];
   canEdit?: boolean;
   canDelete?: boolean;
+  canViewCost?: boolean;
 }
 
 export function PurchasesClient({
@@ -55,6 +56,7 @@ export function PurchasesClient({
   products,
   canEdit = true,
   canDelete = true,
+  canViewCost = true,
 }: PurchasesClientProps) {
   const router = useRouter();
   const { t } = useI18n();
@@ -187,38 +189,42 @@ export function PurchasesClient({
             </div>
             <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 700 }}>{filtered.length}</div>
           </div>
-          <div
-            style={{
-              flex: '1 1 200px',
-              padding: 'var(--space-lg)',
-              background: 'var(--bg-secondary)',
-              borderRadius: 'var(--radius-lg)',
-              border: '1px solid var(--border-color)',
-            }}
-          >
-            <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginBottom: 4 }}>
-              {t('Total Purchased Value', 'စုစုပေါင်း ကုန်အဝယ်တန်ဖိုး')}
-            </div>
-            <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 700, color: 'var(--primary)', fontFamily: 'var(--font-mono)' }}>
-              {formatCurrency(totalSpent)}
-            </div>
-          </div>
-          <div
-            style={{
-              flex: '1 1 200px',
-              padding: 'var(--space-lg)',
-              background: 'var(--bg-secondary)',
-              borderRadius: 'var(--radius-lg)',
-              border: '1px solid var(--border-color)',
-            }}
-          >
-            <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginBottom: 4 }}>
-              {t('Unpaid Balance', 'ပေးရန်ကျန်ငွေ')}
-            </div>
-            <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 700, color: totalDue > 0 ? 'var(--danger)' : 'var(--success)', fontFamily: 'var(--font-mono)' }}>
-              {formatCurrency(totalDue)}
-            </div>
-          </div>
+          {canViewCost && (
+            <>
+              <div
+                style={{
+                  flex: '1 1 200px',
+                  padding: 'var(--space-lg)',
+                  background: 'var(--bg-secondary)',
+                  borderRadius: 'var(--radius-lg)',
+                  border: '1px solid var(--border-color)',
+                }}
+              >
+                <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginBottom: 4 }}>
+                  {t('Total Purchased Value', 'စုစုပေါင်း ကုန်အဝယ်တန်ဖိုး')}
+                </div>
+                <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 700, color: 'var(--primary)', fontFamily: 'var(--font-mono)' }}>
+                  {formatCurrency(totalSpent)}
+                </div>
+              </div>
+              <div
+                style={{
+                  flex: '1 1 200px',
+                  padding: 'var(--space-lg)',
+                  background: 'var(--bg-secondary)',
+                  borderRadius: 'var(--radius-lg)',
+                  border: '1px solid var(--border-color)',
+                }}
+              >
+                <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginBottom: 4 }}>
+                  {t('Unpaid Balance', 'ပေးရန်ကျန်ငွေ')}
+                </div>
+                <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 700, color: totalDue > 0 ? 'var(--danger)' : 'var(--success)', fontFamily: 'var(--font-mono)' }}>
+                  {formatCurrency(totalDue)}
+                </div>
+              </div>
+            </>
+          )}
         </div>
 
         <div style={{ marginBottom: 'var(--space-lg)', maxWidth: 280 }}>
@@ -255,9 +261,13 @@ export function PurchasesClient({
                   <th>{t('Date & Time', 'ရက်စွဲနှင့်အချိန်')}</th>
                   <th>{t('Supplier', 'ပေးသွင်းသူ')}</th>
                   <th style={{ textAlign: 'center' }}>{t('items')}</th>
-                  <th style={{ textAlign: 'right' }}>{t('Total', 'စုစုပေါင်း')}</th>
-                  <th style={{ textAlign: 'right' }}>{t('Paid', 'ပေးပြီး')}</th>
-                  <th style={{ textAlign: 'right' }}>{t('Due', 'ကျန်ငွေ')}</th>
+                  {canViewCost && (
+                    <>
+                      <th style={{ textAlign: 'right' }}>{t('Total', 'စုစုပေါင်း')}</th>
+                      <th style={{ textAlign: 'right' }}>{t('Paid', 'ပေးပြီး')}</th>
+                      <th style={{ textAlign: 'right' }}>{t('Due', 'ကျန်ငွေ')}</th>
+                    </>
+                  )}
                   <th>{t('status')}</th>
                   <th style={{ width: 100 }}>{t('actions')}</th>
                 </tr>
@@ -275,15 +285,19 @@ export function PurchasesClient({
                     <td style={{ textAlign: 'center', fontFamily: 'var(--font-mono)' }}>
                       {order.items.length}
                     </td>
-                    <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--primary)' }}>
-                      {formatCurrency(order.totalAmount)}
-                    </td>
-                    <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
-                      {formatCurrency(order.paidAmount)}
-                    </td>
-                    <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', color: order.dueAmount > 0 ? 'var(--danger)' : undefined }}>
-                      {formatCurrency(order.dueAmount)}
-                    </td>
+                    {canViewCost && (
+                      <>
+                        <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--primary)' }}>
+                          {formatCurrency(order.totalAmount)}
+                        </td>
+                        <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
+                          {formatCurrency(order.paidAmount)}
+                        </td>
+                        <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', color: order.dueAmount > 0 ? 'var(--danger)' : undefined }}>
+                          {formatCurrency(order.dueAmount)}
+                        </td>
+                      </>
+                    )}
                     <td>
                       <span className={`badge ${order.status === 'RECEIVED' ? 'badge-success' : 'badge-danger'}`}>
                         {order.status === 'RECEIVED'
@@ -328,6 +342,7 @@ export function PurchasesClient({
         suppliers={suppliers}
         products={products}
         prefillItems={prefillItems}
+        canViewCost={canViewCost}
         onCreated={(created) => {
           setOrders((prev) => [created as PurchaseOrderRecord, ...prev]);
           setPrefillItems(null);
@@ -359,8 +374,12 @@ export function PurchasesClient({
                     <tr>
                       <th>{t('Product', 'ကုန်ပစ္စည်း')}</th>
                       <th style={{ textAlign: 'right' }}>{t('Qty', 'အရေအတွက်')}</th>
-                      <th style={{ textAlign: 'right' }}>{t('Unit Cost', 'အရင်းဈေး')}</th>
-                      <th style={{ textAlign: 'right' }}>{t('Total', 'စုစုပေါင်း')}</th>
+                      {canViewCost && (
+                        <>
+                          <th style={{ textAlign: 'right' }}>{t('Unit Cost', 'အရင်းဈေး')}</th>
+                          <th style={{ textAlign: 'right' }}>{t('Total', 'စုစုပေါင်း')}</th>
+                        </>
+                      )}
                     </tr>
                   </thead>
                   <tbody>
@@ -375,12 +394,16 @@ export function PurchasesClient({
                         <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
                           {formatQuantity(item.quantity, item.product.unit)} {item.product.unit}
                         </td>
-                        <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
-                          {formatCurrency(item.unitCost)}
-                        </td>
-                        <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', fontWeight: 600 }}>
-                          {formatCurrency(item.total)}
-                        </td>
+                        {canViewCost && (
+                          <>
+                            <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
+                              {formatCurrency(item.unitCost)}
+                            </td>
+                            <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', fontWeight: 600 }}>
+                              {formatCurrency(item.total)}
+                            </td>
+                          </>
+                        )}
                       </tr>
                     ))}
                   </tbody>

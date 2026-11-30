@@ -7,9 +7,13 @@ import { Moon, Sun } from '@/components/ui/Icons';
 
 interface PublicNavbarProps {
   allowSelfRegistration?: boolean;
+  trialDays?: number;
 }
 
-export function PublicNavbar({ allowSelfRegistration = true }: PublicNavbarProps) {
+export function PublicNavbar({
+  allowSelfRegistration = true,
+  trialDays = 14,
+}: PublicNavbarProps) {
   const { theme, language, toggleTheme, toggleLanguage } = useAppStore();
   const { t } = useI18n();
 
@@ -97,7 +101,9 @@ export function PublicNavbar({ allowSelfRegistration = true }: PublicNavbarProps
           </Link>
           {allowSelfRegistration && (
             <Link href="/register" className="btn btn-primary btn-sm">
-              {t('Start Free Trial', 'အခမဲ့ စတင်မည်')}
+              {trialDays > 0
+                ? t('Start Free Trial', 'အခမဲ့ စတင်မည်')
+                : t('Create Free Store', 'အခမဲ့ ဆိုင်ဖွင့်မည်')}
             </Link>
           )}
         </div>

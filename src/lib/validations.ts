@@ -132,6 +132,8 @@ export const createSaleSchema = z.object({
   skipAutoPromotions: z.boolean().optional().default(false),
   quotationId: z.string().max(100).optional().nullable(),
   expectedStoreId: z.string().min(1).max(100).optional().nullable(),
+  expectedTotalAmount: moneySchema.optional(),
+  offlineSoldAt: dateStringSchema.optional().nullable(),
   clientSaleId: z.string().uuid('Invalid idempotency key').optional(),
   paymentReference: z.string().max(100).optional().nullable(),
   notes: z.string().max(500).optional().nullable(),
@@ -168,7 +170,7 @@ export type InventoryMovementInput = z.infer<typeof inventoryMovementSchema>;
 
 export const createCustomerSchema = z.object({
   name: z.string().trim().min(1, 'Customer name is required').max(200),
-  phone: z.string().trim().max(20).optional().nullable(),
+  phone: z.string().trim().max(40).optional().nullable(),
   email: z.string().trim().email('Invalid email').max(200).optional().nullable(),
   address: z.string().trim().max(500).optional().nullable(),
   creditLimit: moneySchema.optional().nullable(),
@@ -226,32 +228,31 @@ export type ShiftCashMovementInput = z.infer<typeof shiftCashMovementSchema>;
 
 // ---- User Schemas ----
 
+export const strongPasswordSchema = z
+  .string()
+  .min(8, 'Password must be at least 8 characters')
+  .max(72, 'Password must not exceed 72 characters')
+  .refine((value) => value.trim().length > 0, 'Password cannot be whitespace only')
+  .regex(/[A-Za-z]/, 'Password must contain at least one letter')
+  .regex(/[0-9]/, 'Password must contain at least one number');
+
 export const createUserSchema = z.object({
   name: z.string().trim().min(1, 'Name is required').max(100),
   email: z.string().trim().email('Invalid email').max(200),
-  password: z
-    .string()
-    .min(8, 'Password must be at least 8 characters')
-    .regex(/[A-Za-z]/, 'Password must contain at least one letter')
-    .regex(/[0-9]/, 'Password must contain at least one number'),
+  password: strongPasswordSchema,
   role: UserRoleEnum.optional().default('CASHIER'),
   storeRoleId: z.string().trim().min(1).max(64).optional(),
-  phone: z.string().trim().max(20).optional().nullable(),
+  phone: z.string().trim().max(40).optional().nullable(),
   isActive: z.boolean().optional().default(true),
 });
 
 export const updateUserSchema = z.object({
   name: z.string().trim().min(1).max(100).optional(),
   email: z.string().trim().email().max(200).optional(),
-  password: z
-    .string()
-    .min(8, 'Password must be at least 8 characters')
-    .regex(/[A-Za-z]/, 'Password must contain at least one letter')
-    .regex(/[0-9]/, 'Password must contain at least one number')
-    .optional(),
+  password: strongPasswordSchema.optional(),
   role: UserRoleEnum.optional(),
   storeRoleId: z.string().trim().min(1).max(64).optional(),
-  phone: z.string().trim().max(20).optional().nullable(),
+  phone: z.string().trim().max(40).optional().nullable(),
   isActive: z.boolean().optional(),
 });
 
@@ -294,7 +295,7 @@ export const updateSettingsSchema = z.object({
   businessName: z.string().trim().min(1).max(200).optional(),
   businessNameMm: z.string().trim().max(200).optional().nullable(),
   address: z.string().trim().max(500).optional().nullable(),
-  phone: z.string().trim().max(20).optional().nullable(),
+  phone: z.string().trim().max(40).optional().nullable(),
   email: z.string().trim().email().max(200).optional().nullable(),
   taxRate: z.number().min(0).max(100).optional(),
   currencySymbol: z.string().trim().max(10).optional(),
@@ -579,13 +580,10 @@ export const BusinessTypeEnum = z.enum([
 export const registerAccountSchema = z.object({
   name: z.string().trim().min(2, 'Full name is required').max(100),
   email: z.string().trim().email('Please enter a valid email address').max(150),
-  password: z
-    .string()
-    .min(8, 'Password must be at least 8 characters')
-    .max(100),
+  password: strongPasswordSchema,
   shopName: z.string().trim().min(2, 'Shop name is required').max(120),
   businessType: BusinessTypeEnum.optional().default('RETAIL'),
-  phone: z.string().trim().max(30).optional().nullable(),
+  phone: z.string().trim().max(40).optional().nullable(),
 });
 
 export const verifyEmailOtpSchema = z.object({
@@ -605,10 +603,7 @@ export const forgotPasswordSchema = z.object({
 export const resetPasswordSchema = z.object({
   email: z.string().trim().email('Please enter a valid email address').max(150),
   code: otpCodeSchema,
-  newPassword: z
-    .string()
-    .min(8, 'New password must be at least 8 characters')
-    .max(100),
+  newPassword: strongPasswordSchema,
 });
 
 export type RegisterAccountInput = z.infer<typeof registerAccountSchema>;

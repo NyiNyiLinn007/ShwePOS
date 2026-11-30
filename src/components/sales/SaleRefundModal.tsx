@@ -254,6 +254,27 @@ export function SaleRefundModal({
             </p>
           )}
 
+          {sale.paymentMethod === 'CREDIT' &&
+            Number(sale.dueAmount ?? 0) <= 0 &&
+            refundMethod === 'ORIGINAL' && (
+              <div
+                style={{
+                  marginTop: 'var(--space-md)',
+                  padding: 'var(--space-sm) var(--space-md)',
+                  borderRadius: 'var(--radius-md)',
+                  background: 'var(--warning-light)',
+                  color: 'var(--warning)',
+                  fontSize: 'var(--text-xs)',
+                  lineHeight: 1.5,
+                }}
+              >
+                {t(
+                  'Note: This credit invoice has already been repaid (0 K due). Selecting "Original Payment Method" will not reduce customer credit balance or deduct from the cash drawer. Choose "Refund as Cash" if returning cash to the customer.',
+                  'သတိပြုရန် - ဤအကြွေးဘောင်ချာသည် အကြွေးအပြည့်ဆပ်ပြီး (ကြွေးကျန် 0 K) ဖြစ်ပါသည်။ မူလငွေပေးချေမှုနည်းလမ်း ရွေးချယ်ပါက ကြွေးကျန် သို့မဟုတ် အံဆွဲငွေမှ နှုတ်မည်မဟုတ်ပါ။ ဖောက်သည်အား ငွေသားပြန်အမ်းလိုပါက "ငွေသားဖြင့် ပြန်အမ်းမည်" ကို ရွေးပါ။'
+                )}
+              </div>
+            )}
+
           <div className="input-group" style={{ marginTop: 'var(--space-md)' }}>
             <label className="input-label">
               {t('Refund Method', 'ပြန်အမ်းမည့် ငွေပေးချေမှုနည်းလမ်း')}

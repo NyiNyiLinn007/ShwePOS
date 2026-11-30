@@ -8,6 +8,7 @@ import {
   getAllPlanConfigs,
   getPlatformConfig,
   getStoreUsageSummary,
+  syncMultiBranchSiblingStores,
 } from '@/lib/plans';
 import { getMyanmarDateCompact, parseMyanmarDateBoundary } from '@/lib/utils';
 import { logAudit } from '@/services/auditService';
@@ -96,6 +97,19 @@ function assertNotActivePlanDowngrade(params: {
     targetSortOrder,
     now,
   } = params;
+
+  const isIndefiniteActivePaid =
+    currentPlanCode !== 'FREE' &&
+    currentStatus === 'ACTIVE' &&
+    currentPeriodEnd === null;
+
+  if (isIndefiniteActivePaid && targetSortOrder <= currentSortOrder) {
+    throw new ApiError(
+      `Store already holds an active indefinite ${currentPlanCode} plan and cannot be overwritten with a finite or lower-tier period.`,
+      409,
+      'PLAN_ALREADY_INDEFINITE'
+    );
+  }
 
   const hasRemainingPaidHigherTier =
     currentPlanCode !== 'FREE' &&
@@ -392,7 +406,7 @@ export async function redeemVoucherForStore(codeInput: string, user: AuthUser) {
 
     const targetPlan = await tx.planConfig.findUnique({
       where: { code: voucher.planCode },
-      select: { code: true, nameEn: true, isActive: true, sortOrder: true },
+      select: { code: true, nameEn: true, isActive: true, sortOrder: true, maxStores: true },
     });
     if (!targetPlan || !targetPlan.isActive) {
       throw new ApiError('The plan linked to this voucher is no longer active.', 400);
@@ -453,6 +467,18 @@ export async function redeemVoucherForStore(codeInput: string, user: AuthUser) {
         isActive: true,
         suspendedReason: null,
       },
+    });
+
+    await syncMultiBranchSiblingStores(tx, {
+      sourceStoreId: store.id,
+      targetPlanCode: voucher.planCode,
+      targetPlanMaxStores: targetPlan.maxStores,
+      targetPlanSortOrder: targetPlan.sortOrder,
+      nextStatus: 'ACTIVE',
+      periodStart,
+      periodEnd,
+      trialEndsAt: null,
+      now,
     });
 
     const invoice = await createSubscriptionInvoiceWithRetry(
@@ -532,6 +558,8 @@ export async function listAdminSubscriptionRequests(params: {
             planCode: true,
             subscriptionStatus: true,
             currentPeriodEnd: true,
+            isActive: true,
+            suspendedReason: true,
           },
         },
         submittedBy: { select: { id: true, name: true, email: true } },
@@ -548,6 +576,9 @@ export async function listAdminSubscriptionRequests(params: {
       storeName: r.store.name,
       storeSlug: r.store.slug,
       currentPlanCode: r.store.planCode,
+      storeSubscriptionStatus: r.store.subscriptionStatus,
+      storeIsActive: r.store.isActive,
+      storeSuspendedReason: r.store.suspendedReason,
       targetPlanCode: r.targetPlanCode,
       billingCycle: r.billingCycle,
       amountMmk: toNumber(r.amountMmk),
@@ -652,14 +683,23 @@ export async function reviewSubscriptionRequestAsAdmin(
           subscriptionStatus: true,
           trialEndsAt: true,
           currentPeriodEnd: true,
+          isActive: true,
           plan: { select: { sortOrder: true } },
         },
       }),
       tx.planConfig.findUnique({
         where: { code: req.targetPlanCode },
-        select: { code: true, isActive: true, sortOrder: true },
+        select: { code: true, isActive: true, sortOrder: true, maxStores: true },
       }),
     ]);
+
+    if (!lockedStore.isActive || lockedStore.subscriptionStatus === 'SUSPENDED') {
+      throw new ApiError(
+        `Cannot approve payment slip while store "${lockedStore.name}" is suspended. Unsuspend the store in Stores Directory first or reject the slip.`,
+        409,
+        'STORE_SUSPENDED'
+      );
+    }
 
     if (!targetPlan || !targetPlan.isActive) {
       throw new ApiError(
@@ -710,6 +750,18 @@ export async function reviewSubscriptionRequestAsAdmin(
         isActive: true,
         suspendedReason: null,
       },
+    });
+
+    await syncMultiBranchSiblingStores(tx, {
+      sourceStoreId: req.storeId,
+      targetPlanCode: req.targetPlanCode,
+      targetPlanMaxStores: targetPlan.maxStores,
+      targetPlanSortOrder: targetPlan.sortOrder,
+      nextStatus: 'ACTIVE',
+      periodStart,
+      periodEnd,
+      trialEndsAt: null,
+      now,
     });
 
     const invoice = await createSubscriptionInvoiceWithRetry(
@@ -786,22 +838,52 @@ export async function listAdminVouchers(params: {
     }),
   ]);
 
+  const voucherIds = rows.map((v) => v.id);
+  const voucherInvoices = voucherIds.length
+    ? await prisma.subscriptionInvoice.findMany({
+        where: { sourceType: 'VOUCHER', sourceRefId: { in: voucherIds } },
+        select: {
+          sourceRefId: true,
+          store: { select: { id: true, name: true, slug: true } },
+        },
+        orderBy: { issuedAt: 'desc' },
+      })
+    : [];
+  const redeemedStoresByVoucher = new Map<
+    string,
+    Array<{ id: string; name: string; slug: string }>
+  >();
+  for (const inv of voucherInvoices) {
+    if (!inv.sourceRefId) continue;
+    const list = redeemedStoresByVoucher.get(inv.sourceRefId) ?? [];
+    if (!list.some((s) => s.id === inv.store.id)) {
+      list.push(inv.store);
+    }
+    redeemedStoresByVoucher.set(inv.sourceRefId, list);
+  }
+
   return {
-    vouchers: rows.map((v) => ({
-      id: v.id,
-      code: v.code,
-      planCode: v.planCode,
-      durationDays: v.durationDays,
-      maxUses: v.maxUses,
-      usedCount: v.usedCount,
-      expiresAt: v.expiresAt?.toISOString() ?? null,
-      isActive: v.isActive,
-      batchLabel: v.batchLabel,
-      redeemedAt: v.redeemedAt?.toISOString() ?? null,
-      redeemedByStore: v.redeemedByStore,
-      createdByName: v.createdBy?.name ?? '—',
-      createdAt: v.createdAt.toISOString(),
-    })),
+    vouchers: rows.map((v) => {
+      const redeemedStores =
+        redeemedStoresByVoucher.get(v.id) ??
+        (v.redeemedByStore ? [v.redeemedByStore] : []);
+      return {
+        id: v.id,
+        code: v.code,
+        planCode: v.planCode,
+        durationDays: v.durationDays,
+        maxUses: v.maxUses,
+        usedCount: v.usedCount,
+        expiresAt: v.expiresAt?.toISOString() ?? null,
+        isActive: v.isActive,
+        batchLabel: v.batchLabel,
+        redeemedAt: v.redeemedAt?.toISOString() ?? null,
+        redeemedByStore: v.redeemedByStore,
+        redeemedStores,
+        createdByName: v.createdBy?.name ?? '—',
+        createdAt: v.createdAt.toISOString(),
+      };
+    }),
     pagination: {
       page,
       limit,
@@ -832,6 +914,9 @@ export async function generateAdminVouchers(
     const parsedExpiry = parseMyanmarDateBoundary(input.expiresAt, true);
     if (!parsedExpiry) {
       throw new ApiError('Invalid voucher expiration date', 400);
+    }
+    if (parsedExpiry.getTime() < Date.now()) {
+      throw new ApiError('Voucher expiration date cannot be in the past', 400);
     }
     expiresAt = parsedExpiry;
   }

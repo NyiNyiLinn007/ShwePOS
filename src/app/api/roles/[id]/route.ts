@@ -62,12 +62,21 @@ export async function PUT(
         ? normalizeRolePermissions(parsed.data.permissions)
         : prevPermissions;
 
-    if (!user.store.isOwner && !isPermissionSubset(nextPermissions, user.store.permissions)) {
-      throw new ApiError(
-        'You cannot grant permissions or capabilities that you do not possess',
-        403,
-        'ROLE_PERMISSION_DENIED'
-      );
+    if (!user.store.isOwner) {
+      if (!isPermissionSubset(prevPermissions, user.store.permissions)) {
+        throw new ApiError(
+          'You cannot modify a role whose current permissions exceed your own',
+          403,
+          'ROLE_PERMISSION_DENIED'
+        );
+      }
+      if (!isPermissionSubset(nextPermissions, user.store.permissions)) {
+        throw new ApiError(
+          'You cannot grant permissions or capabilities that you do not possess',
+          403,
+          'ROLE_PERMISSION_DENIED'
+        );
+      }
     }
 
     const permissionsRevoked = !isPermissionSubset(prevPermissions, nextPermissions);
@@ -151,6 +160,14 @@ export async function DELETE(
     }
     if (existing.systemKey) {
       throw new ApiError('Built-in system roles cannot be deleted', 400);
+    }
+    const existingPerms = normalizeRolePermissions(existing.permissions);
+    if (!user.store.isOwner && !isPermissionSubset(existingPerms, user.store.permissions)) {
+      throw new ApiError(
+        'You cannot delete a role whose permissions exceed your own',
+        403,
+        'ROLE_PERMISSION_DENIED'
+      );
     }
     if (existing._count.members > 0) {
       throw new ApiError(

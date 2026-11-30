@@ -31,6 +31,7 @@ export default async function SuppliersPage() {
       <PlanUpgradeGate
         feature="suppliersAndPurchases"
         currentPlanCode={session.user.store.effectivePlanCode}
+        canManageBilling={session.user.store.isOwner}
         existingRecordCount={existingCount}
         existingRecordLabelEn="suppliers"
         existingRecordLabelMm="ပေးသွင်းသူမှတ်တမ်း"

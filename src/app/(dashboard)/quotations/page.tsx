@@ -22,6 +22,7 @@ export default async function QuotationsPage() {
       <PlanUpgradeGate
         feature="quotations"
         currentPlanCode={session.user.store.effectivePlanCode}
+        canManageBilling={session.user.store.isOwner}
         existingRecordCount={existingCount}
         existingRecordLabelEn="quotations"
         existingRecordLabelMm="ဈေးနှုန်းကမ်းလှမ်းလွှာ"
@@ -44,6 +45,11 @@ export default async function QuotationsPage() {
     session.user.store.permissions,
     session.user.store.isOwner,
     session.user.store.roleSystemKey
+  );
+  const canOverridePrice = hasCapability(
+    session.user.store.permissions,
+    'posPriceOverride',
+    session.user.store.isOwner
   );
 
   const [quotations, customers, products, settings] = await Promise.all([
@@ -110,6 +116,7 @@ export default async function QuotationsPage() {
       currentUserId={session.user.id}
       canEdit={canEdit}
       canManageAll={canManageAll}
+      canOverridePrice={canOverridePrice}
     />
   );
 }

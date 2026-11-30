@@ -169,7 +169,7 @@ export function InventoryAnalyticsTab({
           )}
         </div>
         <div className="kpi-card">
-          <div className="kpi-label">{t(`Dead Stock (${deadDays}d)`, `အရောင်းနှေး/ရပ် (${deadDays} ရက်)`)}</div>
+          <div className="kpi-label">{t(`Dead Stock (${data.deadDays}d)`, `အရောင်းနှေး/ရပ် (${data.deadDays} ရက်)`)}</div>
           <div className="kpi-value" style={{ color: data.summary.deadStockCount > 0 ? 'var(--warning)' : 'var(--success)' }}>
             {data.summary.deadStockCount}
           </div>
@@ -202,8 +202,8 @@ export function InventoryAnalyticsTab({
             </h3>
             <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 2 }}>
               {t(
-                'Based on low-stock thresholds and 30-day base-unit sales velocity',
-                'ကုန်နည်းသတ်မှတ်ချက်နှင့် ရက် ၃၀ အရောင်းနှုန်းပေါ်မူတည်၍ တွက်ချက်ထားပါသည်'
+                `Based on low-stock thresholds and ${data.velocityDays}-day base-unit sales velocity`,
+                `ကုန်နည်းသတ်မှတ်ချက်နှင့် ${data.velocityDays} ရက် အရောင်းနှုန်းပေါ်မူတည်၍ တွက်ချက်ထားပါသည်`
               )}
             </p>
           </div>
@@ -231,10 +231,12 @@ export function InventoryAnalyticsTab({
                   <th style={{ width: 36 }}></th>
                   <th>{t('Product', 'ကုန်ပစ္စည်း')}</th>
                   <th style={{ textAlign: 'right' }}>{t('Stock', 'လက်ကျန်')}</th>
-                  <th style={{ textAlign: 'right' }}>{t('30d Sold', '၃၀ရက်ရောင်း')}</th>
+                  <th style={{ textAlign: 'right' }}>{t(`${data.velocityDays}d Sold`, `${data.velocityDays}ရက်ရောင်း`)}</th>
                   <th style={{ textAlign: 'right' }}>{t('Days Left', 'ကျန်ရက်')}</th>
                   <th style={{ textAlign: 'right' }}>{t('Suggested Qty', 'မှာသင့်အရေအတွက်')}</th>
-                  <th style={{ textAlign: 'right' }}>{t('Est. Cost', 'ခန့်မှန်းတန်ဖိုး')}</th>
+                  {canViewCostAndProfit && (
+                    <th style={{ textAlign: 'right' }}>{t('Est. Cost', 'ခန့်မှန်းတန်ဖိုး')}</th>
+                  )}
                 </tr>
               </thead>
               <tbody>
@@ -267,9 +269,11 @@ export function InventoryAnalyticsTab({
                     <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--primary)' }}>
                       +{row.suggestedQty} {row.unit}
                     </td>
-                    <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
-                      {formatCurrency(row.estimatedCost)}
-                    </td>
+                    {canViewCostAndProfit && (
+                      <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
+                        {formatCurrency(row.estimatedCost)}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -283,7 +287,7 @@ export function InventoryAnalyticsTab({
         <div className="glass-card">
           <h3 className="heading-4" style={{ marginBottom: 'var(--space-md)', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <AlertTriangle size={18} style={{ color: 'var(--warning)' }} />
-            {t(`Dead Stock (No Sales in ${deadDays}d)`, `အရောင်းမရှိသောပစ္စည်း (${deadDays} ရက်)`)}
+            {t(`Dead Stock (No Sales in ${data.deadDays}d)`, `အရောင်းမရှိသောပစ္စည်း (${data.deadDays} ရက်)`)}
           </h3>
           {data.deadStock.length === 0 ? (
             <div style={{ color: 'var(--text-muted)', fontSize: 'var(--text-sm)' }}>
@@ -296,7 +300,9 @@ export function InventoryAnalyticsTab({
                   <tr>
                     <th>{t('Product', 'ကုန်ပစ္စည်း')}</th>
                     <th style={{ textAlign: 'right' }}>{t('Stock', 'လက်ကျန်')}</th>
-                    <th style={{ textAlign: 'right' }}>{t('Tied-up Cost', 'အရင်းပိတ်ငွေ')}</th>
+                    {canViewCostAndProfit && (
+                      <th style={{ textAlign: 'right' }}>{t('Tied-up Cost', 'အရင်းပိတ်ငွေ')}</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody>
@@ -313,9 +319,11 @@ export function InventoryAnalyticsTab({
                       <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
                         {formatQuantity(row.stockQuantity, row.unit)} {row.unit}
                       </td>
-                      <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--warning)' }}>
-                        {formatCurrency(row.tiedUpCapital)}
-                      </td>
+                      {canViewCostAndProfit && (
+                        <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--warning)' }}>
+                          {formatCurrency(row.tiedUpCapital)}
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -334,7 +342,9 @@ export function InventoryAnalyticsTab({
               <thead>
                 <tr>
                   <th>{t('Category', 'အမျိုးအစား')}</th>
-                  <th style={{ textAlign: 'right' }}>{t('Cost Value', 'အရင်းတန်ဖိုး')}</th>
+                  {canViewCostAndProfit && (
+                    <th style={{ textAlign: 'right' }}>{t('Cost Value', 'အရင်းတန်ဖိုး')}</th>
+                  )}
                   <th style={{ textAlign: 'right' }}>{t('Retail Value', 'ရောင်းတန်ဖိုး')}</th>
                 </tr>
               </thead>
@@ -347,9 +357,11 @@ export function InventoryAnalyticsTab({
                         {cat.productCount} {t('items', 'မျိုး')}
                       </div>
                     </td>
-                    <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
-                      {formatCurrency(cat.costValue)}
-                    </td>
+                    {canViewCostAndProfit && (
+                      <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
+                        {formatCurrency(cat.costValue)}
+                      </td>
+                    )}
                     <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--primary)' }}>
                       {formatCurrency(cat.retailValue)}
                     </td>

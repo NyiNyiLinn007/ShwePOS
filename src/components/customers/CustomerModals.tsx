@@ -66,6 +66,7 @@ interface CustomerFormModalProps {
   formData: CustomerFormInput;
   formErrors: Record<string, string>;
   saving: boolean;
+  canManageCredit?: boolean;
   onChange: (field: keyof CustomerFormInput, value: string) => void;
   onSave: () => void;
   onClose: () => void;
@@ -77,6 +78,7 @@ export function CustomerFormModal({
   formData,
   formErrors,
   saving,
+  canManageCredit = true,
   onChange,
   onSave,
   onClose,
@@ -169,6 +171,7 @@ export function CustomerFormModal({
               min="0"
               step="1000"
               className="input"
+              disabled={!canManageCredit}
               value={formData.creditLimit}
               onChange={(e) => onChange('creditLimit', e.target.value)}
             />
@@ -193,6 +196,7 @@ export function CustomerFormModal({
 
 interface CustomerDetailModalProps {
   customer: CustomerData | null;
+  canEdit?: boolean;
   onClose: () => void;
   onEdit: (customer: CustomerData) => void;
   onRepayDebt: (customer: CustomerData) => void;
@@ -200,6 +204,7 @@ interface CustomerDetailModalProps {
 
 export function CustomerDetailModal({
   customer,
+  canEdit = true,
   onClose,
   onEdit,
   onRepayDebt,
@@ -456,7 +461,7 @@ export function CustomerDetailModal({
           )}
         </div>
         <div className="modal-footer">
-          {(customer.creditBalance ?? 0) > 0 && (
+          {canEdit && (customer.creditBalance ?? 0) > 0 && (
             <button
               className="btn btn-warning"
               onClick={() => onRepayDebt(customer)}
@@ -466,17 +471,19 @@ export function CustomerDetailModal({
               {t('Repay Debt', 'အကြွေးဆပ်ရန်')}
             </button>
           )}
-          <button
-            className="btn btn-secondary"
-            onClick={() => {
-              onClose();
-              onEdit(customer);
-            }}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-          >
-            <Pencil size={15} strokeWidth={1.75} />
-            {t('Edit', 'ပြင်ဆင်ရန်')}
-          </button>
+          {canEdit && (
+            <button
+              className="btn btn-secondary"
+              onClick={() => {
+                onClose();
+                onEdit(customer);
+              }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <Pencil size={15} strokeWidth={1.75} />
+              {t('Edit', 'ပြင်ဆင်ရန်')}
+            </button>
+          )}
           <button className="btn btn-secondary" onClick={onClose}>
             {t('Close', 'ပိတ်ရန်')}
           </button>

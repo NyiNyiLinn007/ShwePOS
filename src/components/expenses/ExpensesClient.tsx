@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import {
   BarChart,
   Bar,
@@ -126,6 +126,12 @@ export function ExpensesClient({
   // State
   const [expenses, setExpenses] = useState<Expense[]>(initialExpenses);
   const [summary, setSummary] = useState<ExpenseSummary>(initialSummary);
+  useEffect(() => {
+    setExpenses(initialExpenses);
+  }, [initialExpenses]);
+  useEffect(() => {
+    setSummary(initialSummary);
+  }, [initialSummary]);
   const [categoryFilter, setCategoryFilter] = useState('');
   const [dateFilter, setDateFilter] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
@@ -607,7 +613,7 @@ export function ExpensesClient({
                     'ကုန်ကျစရိတ်ပထမဆုံးမှတ်တမ်းတင်ပါ'
                   )}
             </div>
-            {!categoryFilter && !dateFilter && (
+            {canEdit && !categoryFilter && !dateFilter && (
               <button
                 className="btn btn-primary"
                 onClick={openAddModal}

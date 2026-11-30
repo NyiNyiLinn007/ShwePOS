@@ -42,6 +42,7 @@ interface PurchaseFormModalProps {
   suppliers: PurchaseSupplierOption[];
   products: PurchaseProductOption[];
   prefillItems?: PurchasePrefillItem[] | null;
+  canViewCost?: boolean;
   onCreated: (order: unknown) => void;
   onClose: () => void;
 }
@@ -51,6 +52,7 @@ export function PurchaseFormModal({
   suppliers,
   products,
   prefillItems,
+  canViewCost = true,
   onCreated,
   onClose,
 }: PurchaseFormModalProps) {
@@ -128,7 +130,7 @@ export function PurchaseFormModal({
       .map((r) => ({
         productId: r.productId,
         quantity: parseFloat(r.quantity),
-        unitCost: roundMoney(Math.max(0, parseFloat(r.unitCost) || 0)),
+        unitCost: canViewCost ? roundMoney(Math.max(0, parseFloat(r.unitCost) || 0)) : 0,
         batchNumber: r.batchNumber.trim() || null,
         expiryDate: r.expiryDate || null,
       }));
@@ -146,8 +148,8 @@ export function PurchaseFormModal({
         body: JSON.stringify({
           supplierId,
           items: validItems,
-          discountAmount,
-          ...(isDefaultFullPayment ? {} : { paidAmount: effectivePaid }),
+          discountAmount: canViewCost ? discountAmount : 0,
+          ...(canViewCost && !isDefaultFullPayment ? { paidAmount: effectivePaid } : {}),
           paymentMethod,
           notes: notes.trim() || null,
         }),
@@ -158,10 +160,15 @@ export function PurchaseFormModal({
         return;
       }
       addToast(
-        t(
-          'Purchase order received! Stock & Latest Cost updated.',
-          'ကုန်အဝယ်စာရင်းသွင်းပြီးပါပြီ။ Stock နှင့် အရင်းဈေး အလိုအလျောက် update လုပ်ပြီးပါပြီ။'
-        ),
+        canViewCost
+          ? t(
+              'Purchase order received! Stock & Latest Cost updated.',
+              'ကုန်အဝယ်စာရင်းသွင်းပြီးပါပြီ။ Stock နှင့် အရင်းဈေး အလိုအလျောက် update လုပ်ပြီးပါပြီ။'
+            )
+          : t(
+              'Purchase order received! Stock updated.',
+              'ကုန်အဝယ်စာရင်းသွင်းပြီးပါပြီ။ Stock အလိုအလျောက် update လုပ်ပြီးပါပြီ။'
+            ),
         'success'
       );
       setRows([{ productId: '', quantity: '1', unitCost: '0', batchNumber: '', expiryDate: '' }]);
@@ -232,7 +239,9 @@ export function PurchaseFormModal({
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
               <label className="input-label" style={{ margin: 0 }}>
-                {t('Purchased Items (Updates Stock + Latest Cost Price)', 'ဝယ်ယူသည့်ကုန်ပစ္စည်းများ (Stock နှင့် နောက်ဆုံးဝယ်ဈေး Update လုပ်မည်)')}
+                {canViewCost
+                  ? t('Purchased Items (Updates Stock + Latest Cost Price)', 'ဝယ်ယူသည့်ကုန်ပစ္စည်းများ (Stock နှင့် နောက်ဆုံးဝယ်ဈေး Update လုပ်မည်)')
+                  : t('Purchased Items (Updates Stock)', 'ဝယ်ယူသည့်ကုန်ပစ္စည်းများ (Stock Update လုပ်မည်)')}
               </label>
               <button
                 type="button"
@@ -252,7 +261,9 @@ export function PurchaseFormModal({
                   key={idx}
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: '2fr 80px 100px 100px 125px auto',
+                    gridTemplateColumns: canViewCost
+                      ? '2fr 80px 100px 100px 125px auto'
+                      : '2fr 90px 120px 135px auto',
                     gap: 6,
                     alignItems: 'center',
                   }}
@@ -282,17 +293,19 @@ export function PurchaseFormModal({
                     }
                     style={{ fontSize: 12, fontFamily: 'var(--font-mono)' }}
                   />
-                  <input
-                    type="number"
-                    className="input"
-                    min="0"
-                    placeholder={t('Unit Cost', 'အရင်းဈေး')}
-                    value={row.unitCost}
-                    onChange={(e) =>
-                      setRows(rows.map((r, i) => (i === idx ? { ...r, unitCost: e.target.value } : r)))
-                    }
-                    style={{ fontSize: 12, fontFamily: 'var(--font-mono)' }}
-                  />
+                  {canViewCost && (
+                    <input
+                      type="number"
+                      className="input"
+                      min="0"
+                      placeholder={t('Unit Cost', 'အရင်းဈေး')}
+                      value={row.unitCost}
+                      onChange={(e) =>
+                        setRows(rows.map((r, i) => (i === idx ? { ...r, unitCost: e.target.value } : r)))
+                      }
+                      style={{ fontSize: 12, fontFamily: 'var(--font-mono)' }}
+                    />
+                  )}
                   <input
                     type="text"
                     className="input"
@@ -327,31 +340,35 @@ export function PurchaseFormModal({
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 'var(--space-md)' }}>
-            <div className="input-group">
-              <label className="input-label">{t('Discount (K)', 'လျှော့ဈေး (ကျပ်)')}</label>
-              <input
-                type="number"
-                className="input"
-                min={0}
-                value={discountStr}
-                onChange={(e) => setDiscountStr(e.target.value)}
-                style={{ fontFamily: 'var(--font-mono)' }}
-              />
-            </div>
-            <div className="input-group">
-              <label className="input-label">{t('Paid Upfront (K)', 'လက်ငင်းပေးငွေ (ကျပ်)')}</label>
-              <input
-                type="number"
-                className="input"
-                min={0}
-                max={totalAmount}
-                placeholder={String(totalAmount)}
-                value={paidAmountStr}
-                onChange={(e) => setPaidAmountStr(e.target.value)}
-                style={{ fontFamily: 'var(--font-mono)' }}
-              />
-            </div>
+          <div style={{ display: 'grid', gridTemplateColumns: canViewCost ? '1fr 1fr 1fr' : '1fr', gap: 'var(--space-md)' }}>
+            {canViewCost && (
+              <>
+                <div className="input-group">
+                  <label className="input-label">{t('Discount (K)', 'လျှော့ဈေး (ကျပ်)')}</label>
+                  <input
+                    type="number"
+                    className="input"
+                    min={0}
+                    value={discountStr}
+                    onChange={(e) => setDiscountStr(e.target.value)}
+                    style={{ fontFamily: 'var(--font-mono)' }}
+                  />
+                </div>
+                <div className="input-group">
+                  <label className="input-label">{t('Paid Upfront (K)', 'လက်ငင်းပေးငွေ (ကျပ်)')}</label>
+                  <input
+                    type="number"
+                    className="input"
+                    min={0}
+                    max={totalAmount}
+                    placeholder={String(totalAmount)}
+                    value={paidAmountStr}
+                    onChange={(e) => setPaidAmountStr(e.target.value)}
+                    style={{ fontFamily: 'var(--font-mono)' }}
+                  />
+                </div>
+              </>
+            )}
             <div className="input-group">
               <label className="input-label">{t('notes')}</label>
               <input
@@ -364,24 +381,26 @@ export function PurchaseFormModal({
             </div>
           </div>
 
-          <div
-            style={{
-              padding: 'var(--space-md)',
-              background: 'var(--bg-secondary)',
-              borderRadius: 'var(--radius-md)',
-              border: '1px solid var(--border-color)',
-              display: 'flex',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: 12,
-              fontSize: 'var(--text-sm)',
-            }}
-          >
-            <span>{t('subtotal')}: <strong>{formatCurrency(subtotal)}</strong></span>
-            <span>{t('Total', 'စုစုပေါင်း')}: <strong style={{ color: 'var(--primary)' }}>{formatCurrency(totalAmount)}</strong></span>
-            <span>{t('Paid', 'ပေးပြီး')}: <strong style={{ color: 'var(--success)' }}>{formatCurrency(effectivePaid)}</strong></span>
-            <span>{t('Payable Due', 'ကြွေးကျန်')}: <strong style={{ color: dueAmount > 0 ? 'var(--danger)' : undefined }}>{formatCurrency(dueAmount)}</strong></span>
-          </div>
+          {canViewCost && (
+            <div
+              style={{
+                padding: 'var(--space-md)',
+                background: 'var(--bg-secondary)',
+                borderRadius: 'var(--radius-md)',
+                border: '1px solid var(--border-color)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 12,
+                fontSize: 'var(--text-sm)',
+              }}
+            >
+              <span>{t('subtotal')}: <strong>{formatCurrency(subtotal)}</strong></span>
+              <span>{t('Total', 'စုစုပေါင်း')}: <strong style={{ color: 'var(--primary)' }}>{formatCurrency(totalAmount)}</strong></span>
+              <span>{t('Paid', 'ပေးပြီး')}: <strong style={{ color: 'var(--success)' }}>{formatCurrency(effectivePaid)}</strong></span>
+              <span>{t('Payable Due', 'ကြွေးကျန်')}: <strong style={{ color: dueAmount > 0 ? 'var(--danger)' : undefined }}>{formatCurrency(dueAmount)}</strong></span>
+            </div>
+          )}
         </div>
 
         <div className="modal-footer">

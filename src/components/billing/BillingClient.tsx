@@ -240,7 +240,7 @@ export function BillingClient({ initialData, canEditBilling }: BillingClientProp
       ? data.store.trialEndsAt
       : data.store.subscriptionStatus === 'PAST_DUE'
         ? data.store.graceEndsAt ?? data.store.currentPeriodEnd
-        : data.store.currentPeriodEnd;
+        : data.store.currentPeriodEnd ?? data.store.trialEndsAt;
   const daysRemaining = getRemainingDays(expiryDate);
 
   const usageMeters: Array<{ labelEn: string; labelMm: string; stat: QuotaUsageEvaluation }> = [
@@ -316,7 +316,9 @@ export function BillingClient({ initialData, canEditBilling }: BillingClientProp
                 <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
                   {data.store.subscriptionStatus === 'TRIALING'
                     ? t('Trial Ends', 'အစမ်းသုံး ကုန်ဆုံးရက်')
-                    : t('Valid Until', 'သက်တမ်းကုန်ဆုံးရက်')}
+                    : data.store.subscriptionStatus === 'EXPIRED'
+                      ? t('Expired On', 'သက်တမ်းကုန်ဆုံးခဲ့သည့်ရက်')
+                      : t('Valid Until', 'သက်တမ်းကုန်ဆုံးရက်')}
                 </div>
                 <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>
                   {formatDate(expiryDate)}

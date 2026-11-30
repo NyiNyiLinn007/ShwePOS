@@ -8,8 +8,9 @@ import { logAudit } from '@/services/auditService';
 
 export async function GET(request: NextRequest) {
   try {
-    const user = await requireAuth();
-    const includeUsage = request.nextUrl.searchParams.get('includeUsage') === 'true';
+    const user = await requireAuth({ allowEmptyStore: true });
+    const includeUsage =
+      request.nextUrl.searchParams.get('includeUsage') === 'true' && Boolean(user.storeId);
     let ownerUserId: string | undefined = user.store.isOwner ? user.id : undefined;
     if (includeUsage && !ownerUserId) {
       const storeOwner = await prisma.storeMember.findFirst({
@@ -43,7 +44,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     await validateCsrf(request);
-    const user = await requireAuth();
+    const user = await requireAuth({ allowEmptyStore: true });
 
     // Only store owners (or Platform Admins) can create new store branches (M-8)
     if (!user.store.isOwner && !user.isPlatformAdmin) {

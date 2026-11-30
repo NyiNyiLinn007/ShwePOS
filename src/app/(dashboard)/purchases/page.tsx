@@ -37,6 +37,7 @@ export default async function PurchasesPage() {
       <PlanUpgradeGate
         feature="suppliersAndPurchases"
         currentPlanCode={session.user.store.effectivePlanCode}
+        canManageBilling={session.user.store.isOwner}
         existingRecordCount={existingCount}
         existingRecordLabelEn="purchase orders"
         existingRecordLabelMm="အဝယ်ဘောင်ချာ (PO)"
@@ -45,7 +46,7 @@ export default async function PurchasesPage() {
   }
 
   const [orders, suppliers, products] = await Promise.all([
-    listPurchaseOrders({ storeId }),
+    listPurchaseOrders({ storeId }, canViewCost),
     prisma.supplier.findMany({
       where: { storeId, isActive: true },
       select: { id: true, name: true, phone: true },
@@ -80,6 +81,7 @@ export default async function PurchasesPage() {
       products={serializedProducts}
       canEdit={canEdit}
       canDelete={canDelete}
+      canViewCost={canViewCost}
     />
   );
 }

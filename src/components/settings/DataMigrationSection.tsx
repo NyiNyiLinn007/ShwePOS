@@ -12,6 +12,7 @@ interface DataMigrationSectionProps {
   canUseDataMigration?: boolean;
   canExportData?: boolean;
   canEditSettings?: boolean;
+  canManageBilling?: boolean;
   currentPlanCode?: string;
 }
 
@@ -19,6 +20,7 @@ export function DataMigrationSection({
   canUseDataMigration = true,
   canExportData = true,
   canEditSettings = true,
+  canManageBilling = true,
   currentPlanCode = 'PRO',
 }: DataMigrationSectionProps) {
   const router = useRouter();
@@ -35,6 +37,7 @@ export function DataMigrationSection({
         <PlanUpgradeGate
           feature="dataMigration"
           currentPlanCode={currentPlanCode}
+          canManageBilling={canManageBilling}
           compact
         />
       </div>

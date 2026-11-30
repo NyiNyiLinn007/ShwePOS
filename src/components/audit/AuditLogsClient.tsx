@@ -92,13 +92,28 @@ interface AuditLogsClientProps {
   initialLogs: AuditLogRecord[];
   initialPagination: AuditLogsPagination;
   users: Array<{ id: string; name: string; role: string }>;
+  canExportData?: boolean;
 }
 
-export function AuditLogsClient({ initialLogs, initialPagination, users }: AuditLogsClientProps) {
+export function AuditLogsClient({
+  initialLogs,
+  initialPagination,
+  users,
+  canExportData = true,
+}: AuditLogsClientProps) {
   const { language, t } = useI18n();
   const { addToast } = useToast();
   const tRef = useRef(t);
   tRef.current = t;
+
+  const formatAuditRole = (role?: string | null) => {
+    if (!role) return '';
+    const lower = role.toLowerCase();
+    if (lower === 'admin' || lower === 'manager' || lower === 'cashier' || lower === 'owner') {
+      return lower === 'owner' ? t('Owner', 'ဆိုင်ပိုင်ရှင်') : t(lower);
+    }
+    return role;
+  };
 
   const getActionLabel = (action: string) =>
     ACTION_LABELS[action]?.[language] ?? action;
@@ -146,6 +161,7 @@ export function AuditLogsClient({ initialLogs, initialPagination, users }: Audit
   }, [startDate, endDate, actionFilter, userFilter, search, addToast]);
 
   function handleExportCsv() {
+    if (!canExportData) return;
     if (logs.length === 0) {
       addToast(t('No audit logs to export', 'ထုတ်ယူရန် မှတ်တမ်း မရှိပါ'), 'warning');
       return;
@@ -194,15 +210,17 @@ export function AuditLogsClient({ initialLogs, initialPagination, users }: Audit
           </p>
         </div>
         <div className="page-actions" style={{ display: 'flex', gap: 'var(--space-sm)' }}>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={handleExportCsv}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-          >
-            <Download size={15} strokeWidth={1.75} />
-            {t('Export CSV', 'CSV ထုတ်ရန်')}
-          </button>
+          {canExportData && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={handleExportCsv}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <Download size={15} strokeWidth={1.75} />
+              {t('Export CSV', 'CSV ထုတ်ရန်')}
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-primary"
@@ -294,7 +312,7 @@ export function AuditLogsClient({ initialLogs, initialPagination, users }: Audit
               <option value="">{t('All Users', 'အသုံးပြုသူအားလုံး')}</option>
               {users.map((u) => (
                 <option key={u.id} value={u.id}>
-                  {u.name} ({t(u.role.toLowerCase())})
+                  {u.name} ({formatAuditRole(u.role)})
                 </option>
               ))}
             </select>
@@ -338,7 +356,7 @@ export function AuditLogsClient({ initialLogs, initialPagination, users }: Audit
                         {log.user?.name || '—'}
                       </div>
                       <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
-                        {log.user?.role ? t(log.user.role.toLowerCase()) : ''}
+                        {formatAuditRole(log.user?.role)}
                       </div>
                     </td>
                     <td>
@@ -427,7 +445,7 @@ export function AuditLogsClient({ initialLogs, initialPagination, users }: Audit
                 <strong>{t('Summary', 'အကျဉ်းချုပ်')}:</strong> {selectedLog.summary}
               </div>
               <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
-                {selectedLog.user?.name} ({selectedLog.user?.role ? t(selectedLog.user.role.toLowerCase()) : ''}) · {formatDateTime(selectedLog.createdAt)}
+                {selectedLog.user?.name} ({formatAuditRole(selectedLog.user?.role)}) · {formatDateTime(selectedLog.createdAt)}
               </div>
               <pre
                 style={{

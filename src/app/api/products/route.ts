@@ -62,10 +62,10 @@ export async function GET(request: NextRequest) {
     const serialized = serializePrismaData(products);
     if (!canViewCost) {
       return NextResponse.json(
-        serialized.map((p) => {
-          const { costPrice: _omit, ...rest } = p;
-          return rest;
-        })
+        serialized.map((p) => ({
+          ...p,
+          costPrice: 0,
+        }))
       );
     }
 
@@ -199,6 +199,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const canViewCost = hasCapability(
+      user.store.permissions,
+      'viewCostAndProfit',
+      user.store.isOwner
+    );
+    const effectiveCostPrice = canViewCost ? parsed.data.costPrice : 0;
+
     const parsedExpiry = parsed.data.expiryDate
       ? (parseMyanmarDateBoundary(parsed.data.expiryDate, true) ?? new Date(parsed.data.expiryDate))
       : null;
@@ -222,7 +229,7 @@ export async function POST(request: NextRequest) {
           sku: parsed.data.sku,
           barcode: normalizedBarcode,
           categoryId: parsed.data.categoryId,
-          costPrice: parsed.data.costPrice,
+          costPrice: effectiveCostPrice,
           sellingPrice: parsed.data.sellingPrice,
           stockQuantity: parsed.data.stockQuantity,
           lowStockThreshold: parsed.data.lowStockThreshold,
@@ -271,7 +278,11 @@ export async function POST(request: NextRequest) {
       return created;
     });
 
-    return NextResponse.json(serializePrismaData(product), { status: 201 });
+    const serialized = serializePrismaData(product);
+    return NextResponse.json(
+      canViewCost ? serialized : { ...serialized, costPrice: 0 },
+      { status: 201 }
+    );
   } catch (error) {
     return handleApiError(error, 'Failed to create product');
   }

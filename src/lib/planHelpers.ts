@@ -468,7 +468,11 @@ export function evaluateLifecycleTransition(
   }
 
   if (store.subscriptionStatus === 'PAST_DUE') {
-    const deadline = store.graceEndsAt ?? store.currentPeriodEnd;
+    const deadline =
+      store.graceEndsAt ??
+      (store.currentPeriodEnd && safeGraceDays > 0
+        ? new Date(store.currentPeriodEnd.getTime() + safeGraceDays * 24 * 60 * 60 * 1000)
+        : store.currentPeriodEnd);
     if (deadline && deadline.getTime() < now.getTime()) {
       return {
         changed: true,
@@ -482,6 +486,47 @@ export function evaluateLifecycleTransition(
   }
 
   return unchanged;
+}
+
+export interface EffectiveTrialOffer {
+  planCode: string;
+  planNameEn: string;
+  planNameMm: string;
+  days: number;
+  canSelfRegister: boolean;
+  maintenanceMode: boolean;
+}
+
+/**
+ * Resolves the live trial offer & signup availability shown across public marketing,
+ * pricing, legal, and authentication pages so UI copy matches registerSelfServiceAccount (M-13).
+ */
+export function resolveEffectiveTrialOffer(
+  platformConfig: {
+    defaultTrialPlanCode: string;
+    defaultTrialDays: number;
+    allowSelfRegistration: boolean;
+    maintenanceMode: boolean;
+  },
+  plans: Array<{ code: string; nameEn?: string; nameMm?: string; isActive?: boolean }>
+): EffectiveTrialOffer {
+  const candidateCode = (platformConfig.defaultTrialPlanCode || 'PRO').trim().toUpperCase();
+  const days = Math.max(0, Math.floor(platformConfig.defaultTrialDays ?? 0));
+  const matchedPlan = plans.find(
+    (p) => p.code.toUpperCase() === candidateCode && p.isActive !== false && p.code !== 'FREE'
+  );
+  const hasTrial = Boolean(matchedPlan && days > 0);
+
+  return {
+    planCode: hasTrial && matchedPlan ? matchedPlan.code : 'FREE',
+    planNameEn: hasTrial && matchedPlan ? matchedPlan.nameEn || matchedPlan.code : 'Free',
+    planNameMm: hasTrial && matchedPlan ? matchedPlan.nameMm || matchedPlan.code : 'Free',
+    days: hasTrial ? days : 0,
+    canSelfRegister: Boolean(
+      platformConfig.allowSelfRegistration && !platformConfig.maintenanceMode
+    ),
+    maintenanceMode: Boolean(platformConfig.maintenanceMode),
+  };
 }
 
 /**

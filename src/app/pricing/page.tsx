@@ -1,4 +1,5 @@
 import { getAllPlanConfigs, getPlatformConfig } from '@/lib/planCache';
+import { resolveEffectiveTrialOffer } from '@/lib/planHelpers';
 import { PublicNavbar } from '@/components/marketing/PublicNavbar';
 import { PublicFooter } from '@/components/marketing/PublicFooter';
 import { PricingCardsSection } from '@/components/marketing/PricingCardsSection';
@@ -11,19 +12,24 @@ export const metadata = {
 };
 
 export default async function PricingPage() {
-  const [plans, platformConfig] = await Promise.all([
-    getAllPlanConfigs({ publicOnly: true }),
+  const [allPlans, platformConfig] = await Promise.all([
+    getAllPlanConfigs(),
     getPlatformConfig(),
   ]);
+  const plans = allPlans.filter((p) => p.isPublic);
+  const offer = resolveEffectiveTrialOffer(platformConfig, allPlans);
 
   return (
     <div style={{ minHeight: '100vh', background: 'var(--bg-primary)', color: 'var(--text-primary)' }}>
-      <PublicNavbar allowSelfRegistration={platformConfig.allowSelfRegistration} />
+      <PublicNavbar
+        allowSelfRegistration={offer.canSelfRegister}
+        trialDays={offer.days}
+      />
       <PricingCardsSection
         plans={plans}
-        trialDays={platformConfig.defaultTrialDays}
-        trialPlanCode={platformConfig.defaultTrialPlanCode}
-        allowSelfRegistration={platformConfig.allowSelfRegistration}
+        trialDays={offer.days}
+        trialPlanCode={offer.planCode}
+        allowSelfRegistration={offer.canSelfRegister}
       />
       <PublicFooter
         support={{
@@ -31,6 +37,8 @@ export default async function PricingPage() {
           viber: platformConfig.supportViber,
           email: platformConfig.supportEmail,
         }}
+        allowSelfRegistration={offer.canSelfRegister}
+        trialDays={offer.days}
       />
     </div>
   );

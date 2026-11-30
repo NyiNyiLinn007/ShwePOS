@@ -55,6 +55,10 @@ interface AlertProductItem {
 
 interface DashboardClientProps {
   role: string;
+  roleName?: string;
+  canViewSales?: boolean;
+  canViewSalesHistory?: boolean;
+  canViewInventory?: boolean;
   todayRevenue: number;
   totalSales: number;
   totalProducts: number;
@@ -67,6 +71,10 @@ interface DashboardClientProps {
 
 export default function DashboardClient({
   role,
+  roleName,
+  canViewSales = true,
+  canViewSalesHistory,
+  canViewInventory,
   todayRevenue,
   totalSales,
   totalProducts,
@@ -77,6 +85,11 @@ export default function DashboardClient({
   alertProducts = [],
 }: DashboardClientProps) {
   const { language, t } = useI18n();
+  const allowSalesHistory = canViewSalesHistory ?? role !== 'CASHIER';
+  const allowInventoryLink = canViewInventory ?? role !== 'CASHIER';
+  const knownSystemRole = ['admin', 'manager', 'cashier', 'owner'].includes(
+    (roleName || '').toLowerCase()
+  );
 
   return (
     <div className="animate-fade-in">
@@ -92,9 +105,11 @@ export default function DashboardClient({
           </p>
         </div>
         <span className="badge badge-primary dashboard-role-badge">
-          {role === 'CASHIER'
-            ? t('Cashier workspace', 'ငွေကိုင် လုပ်ငန်းခွင်')
-            : `${t(role.toLowerCase())} ${t('overview', 'ခြုံငုံကြည့်ရှုမှု')}`}
+          {roleName && !knownSystemRole
+            ? `${roleName} ${t('overview', 'ခြုံငုံကြည့်ရှုမှု')}`
+            : role === 'CASHIER'
+              ? t('Cashier workspace', 'ငွေကိုင် လုပ်ငန်းခွင်')
+              : `${t(role.toLowerCase())} ${t('overview', 'ခြုံငုံကြည့်ရှုမှု')}`}
         </span>
       </div>
 
@@ -106,17 +121,24 @@ export default function DashboardClient({
           totalSales={totalSales}
           totalProducts={totalProducts}
           lowStockCount={lowStockCount}
+          canViewSales={canViewSales}
         />
 
         {/* Charts & Recent Sales Row */}
-        <div className="grid-2">
-          <SalesChart data={salesChartData} />
-          <RecentSales sales={recentSales} role={role} />
-        </div>
+        {canViewSales && (
+          <div className="grid-2">
+            <SalesChart data={salesChartData} />
+            <RecentSales
+              sales={recentSales}
+              role={role}
+              canViewSalesHistory={allowSalesHistory}
+            />
+          </div>
+        )}
 
         {/* Top Products & Inventory/Expiry Alerts Row */}
-        <div className="grid-2">
-          <TopProducts products={topProducts} />
+        <div className={canViewSales ? 'grid-2' : undefined}>
+          {canViewSales && <TopProducts products={topProducts} />}
 
           <div className="glass-card" style={{ padding: 'var(--space-xl)', display: 'flex', flexDirection: 'column' }}>
             <div className="flex justify-between items-center" style={{ marginBottom: 'var(--space-md)' }}>
@@ -129,7 +151,7 @@ export default function DashboardClient({
                   {t('Items needing restock or expiring within 30 days', 'ထပ်ဖြည့်ရန်လိုသော သို့မဟုတ် ရက် ၃၀ အတွင်း သက်တမ်းကုန်မည့် ပစ္စည်းများ')}
                 </p>
               </div>
-              {role !== 'CASHIER' && (
+              {allowInventoryLink && (
                 <Link href="/inventory" className="btn btn-secondary btn-sm">
                   {t('Manage', 'စီမံရန်')}
                 </Link>

@@ -4,6 +4,12 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/contexts/ToastContext';
 import { formatDate } from '@/lib/utils';
+import {
+  OWNER_PERMISSIONS,
+  isPermissionSubset,
+  normalizeRolePermissions,
+  type RolePermissions,
+} from '@/lib/permissions';
 import { Plus, User, Pencil, Trash2, X, Shield, Users } from '@/components/ui/Icons';
 import { StoreRolesSection, type StoreRoleRecord } from '@/components/users/StoreRolesSection';
 
@@ -45,6 +51,9 @@ const emptyUserForm: UserFormData = {
 interface UsersClientProps {
   currentUserId: string;
   isStoreOwner?: boolean;
+  operatorPermissions?: RolePermissions;
+  canEditUsers?: boolean;
+  canDeleteUsers?: boolean;
   canManageRoles?: boolean;
   canEditRoles?: boolean;
   canDeleteRoles?: boolean;
@@ -55,6 +64,9 @@ interface UsersClientProps {
 export function UsersClient({
   currentUserId,
   isStoreOwner = true,
+  operatorPermissions = OWNER_PERMISSIONS,
+  canEditUsers = true,
+  canDeleteUsers = true,
   canManageRoles = true,
   canEditRoles = true,
   canDeleteRoles = true,
@@ -172,10 +184,16 @@ export function UsersClient({
       errors.password = t('Password is required for new users', 'အသုံးပြုသူအသစ်အတွက် စကားဝှက်ထည့်ရန်လိုအပ်ပါသည်');
     }
     if (form.password && form.password.length > 0) {
-      if (form.password.length < 8 || !/[A-Za-z]/.test(form.password) || !/[0-9]/.test(form.password)) {
+      if (
+        form.password.length < 8 ||
+        form.password.length > 72 ||
+        !form.password.trim() ||
+        !/[A-Za-z]/.test(form.password) ||
+        !/[0-9]/.test(form.password)
+      ) {
         errors.password = t(
-          'Password must be at least 8 characters with letters and numbers',
-          'စကားဝှက်သည် စာလုံးနှင့် ဂဏန်းပါဝင်ပြီး အနည်းဆုံး ၈ လုံးရှိရမည်'
+          'Password must be 8–72 characters with letters and numbers',
+          'စကားဝှက်သည် စာလုံးနှင့် ဂဏန်းပါဝင်ပြီး ၈ လုံးမှ ၇၂ လုံးအတွင်းရှိရမည်'
         );
       }
     }
@@ -274,7 +292,25 @@ export function UsersClient({
 
   const activeCount = users.filter((u) => u.isActive).length;
   const isEditingSelf = editingUser?.id === currentUserId;
-  const assignableRoles = roles.filter((r) => isStoreOwner || r.systemKey !== 'OWNER');
+  const normalizedOperatorPerms = normalizeRolePermissions(operatorPermissions);
+  const roleById = new Map(roles.map((r) => [r.id, r]));
+
+  const canModifyTargetUser = (user: UserRecord) => {
+    if (isStoreOwner) return true;
+    if (user.isOwner || user.storeRoleSystemKey === 'OWNER') return false;
+    const targetRole = user.storeRoleId ? roleById.get(user.storeRoleId) : undefined;
+    if (!targetRole) return false;
+    return isPermissionSubset(
+      normalizeRolePermissions(targetRole.permissions),
+      normalizedOperatorPerms
+    );
+  };
+
+  const assignableRoles = roles.filter((r) => {
+    if (isStoreOwner) return true;
+    if (r.systemKey === 'OWNER') return false;
+    return isPermissionSubset(normalizeRolePermissions(r.permissions), normalizedOperatorPerms);
+  });
 
   if (loading) {
     return (
@@ -297,7 +333,7 @@ export function UsersClient({
             )}
           </p>
         </div>
-        {activeTab === 'users' && (
+        {activeTab === 'users' && canEditUsers && (
           <button
             className="btn btn-primary"
             onClick={openAdd}
@@ -336,6 +372,8 @@ export function UsersClient({
         {activeTab === 'roles' && canManageRoles ? (
           <StoreRolesSection
             roles={roles}
+            isStoreOwner={isStoreOwner}
+            operatorPermissions={operatorPermissions}
             canEditRoles={canEditRoles && canUseCustomRoles}
             canDeleteRoles={canDeleteRoles && canUseCustomRoles}
             canUseCustomRoles={canUseCustomRoles}
@@ -490,23 +528,28 @@ export function UsersClient({
                             </td>
                             <td>
                               <div className="table-actions">
-                                <button
-                                  className="btn btn-ghost btn-sm"
-                                  onClick={() => openEdit(user)}
-                                  title={t('edit')}
-                                >
-                                  <Pencil size={15} strokeWidth={1.75} />
-                                </button>
-                                {!isSelf && user.isActive && (
+                                {canEditUsers && canModifyTargetUser(user) && (
                                   <button
                                     className="btn btn-ghost btn-sm"
-                                    onClick={() => setDeleteTarget(user)}
-                                    title={t('deactivate')}
-                                    style={{ color: 'var(--danger)' }}
+                                    onClick={() => openEdit(user)}
+                                    title={t('edit')}
                                   >
-                                    <Trash2 size={15} strokeWidth={1.75} />
+                                    <Pencil size={15} strokeWidth={1.75} />
                                   </button>
                                 )}
+                                {canDeleteUsers &&
+                                  !isSelf &&
+                                  user.isActive &&
+                                  canModifyTargetUser(user) && (
+                                    <button
+                                      className="btn btn-ghost btn-sm"
+                                      onClick={() => setDeleteTarget(user)}
+                                      title={t('deactivate')}
+                                      style={{ color: 'var(--danger)' }}
+                                    >
+                                      <Trash2 size={15} strokeWidth={1.75} />
+                                    </button>
+                                  )}
                               </div>
                             </td>
                           </tr>

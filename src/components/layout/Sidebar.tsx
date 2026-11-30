@@ -190,11 +190,13 @@ export default function Sidebar({
         </div>
 
         {/* Multi-Store Switcher */}
-        <StoreSwitcher
-          activeStore={activeStore}
-          stores={stores}
-          collapsed={sidebarCollapsed}
-        />
+        {Boolean(activeStore.id) && (
+          <StoreSwitcher
+            activeStore={activeStore}
+            stores={stores}
+            collapsed={sidebarCollapsed}
+          />
+        )}
 
         {/* Navigation */}
         <nav className="sidebar-nav">

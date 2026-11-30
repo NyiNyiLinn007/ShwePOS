@@ -465,7 +465,9 @@ export default function ShiftClient({
                           </td>
                           <td style={{ fontSize: 'var(--text-xs)' }}>{m.reason || '—'}</td>
                           <td style={{ textAlign: 'right', fontWeight: 600 }}>
-                            {m.type === 'PAID_OUT' ? `−${formatCurrency(Math.abs(m.amount))}` : formatCurrency(m.amount)}
+                            {m.type === 'PAID_OUT' || m.type === 'REFUND' || m.type === 'VOID'
+                              ? `−${formatCurrency(Math.abs(m.amount))}`
+                              : formatCurrency(m.amount)}
                           </td>
                         </tr>
                       ))}

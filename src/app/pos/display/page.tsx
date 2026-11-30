@@ -19,6 +19,7 @@ export default async function CustomerDisplayPage() {
         <PlanUpgradeGate
           feature="customerDisplay"
           currentPlanCode={session.user.store.effectivePlanCode}
+          canManageBilling={session.user.store.isOwner}
         />
       </div>
     );

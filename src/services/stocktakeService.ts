@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import prisma from '@/lib/prisma';
 import { ApiError, type AuthUser } from '@/lib/apiAuth';
+import { hasCapability } from '@/lib/permissions';
 import { roundMoney, serializePrismaData, toNumber } from '@/lib/number';
 import { getMyanmarDateCompact, isFractionalUnit, roundQuantity } from '@/lib/utils';
 import type {
@@ -10,6 +11,24 @@ import type {
 } from '@/lib/validations';
 import type { StocktakeSessionDTO } from '@/types';
 import { logAudit } from '@/services/auditService';
+
+function redactStocktakeDetail<
+  T extends {
+    totalVarianceValue: number;
+    items: Array<{ unitCost: number; varianceValue: number }>;
+  },
+>(serialized: T, canViewCost: boolean): T {
+  if (canViewCost) return serialized;
+  return {
+    ...serialized,
+    totalVarianceValue: 0,
+    items: serialized.items.map((item) => ({
+      ...item,
+      unitCost: 0,
+      varianceValue: 0,
+    })),
+  };
+}
 
 const sessionDetailInclude = {
   category: { select: { id: true, name: true, nameMm: true } },
@@ -71,21 +90,15 @@ export async function getStocktakeSession(id: string, storeId: string, canViewCo
     throw new ApiError('Stocktake session not found', 404);
   }
   const serialized = serializePrismaData(session);
-  if (!canViewCost) {
-    return {
-      ...serialized,
-      totalVarianceValue: 0,
-      items: serialized.items.map((item) => ({
-        ...item,
-        unitCost: 0,
-        varianceValue: 0,
-      })),
-    };
-  }
-  return serialized;
+  return redactStocktakeDetail(serialized, canViewCost);
 }
 
 export async function createStocktakeSession(input: CreateStocktakeInput, user: AuthUser) {
+  const canViewCost = hasCapability(
+    user.store.permissions,
+    'viewCostAndProfit',
+    user.store.isOwner
+  );
   const created = await prisma.$transaction(
     async (tx) => {
       if (input.categoryId) {
@@ -153,13 +166,14 @@ export async function createStocktakeSession(input: CreateStocktakeInput, user: 
     { maxWait: 10_000, timeout: 20_000 }
   );
 
-  return serializePrismaData(created);
+  return redactStocktakeDetail(serializePrismaData(created), canViewCost);
 }
 
 export async function updateStocktakeItems(
   id: string,
   storeId: string,
-  input: UpdateStocktakeItemsInput
+  input: UpdateStocktakeItemsInput,
+  canViewCost = true
 ) {
   const updated = await prisma.$transaction(
     async (tx) => {
@@ -240,7 +254,7 @@ export async function updateStocktakeItems(
     { maxWait: 10_000, timeout: 20_000 }
   );
 
-  return serializePrismaData(updated);
+  return redactStocktakeDetail(serializePrismaData(updated), canViewCost);
 }
 
 export async function completeStocktakeSession(
@@ -248,6 +262,11 @@ export async function completeStocktakeSession(
   input: CompleteStocktakeInput,
   user: AuthUser
 ) {
+  const canViewCost = hasCapability(
+    user.store.permissions,
+    'viewCostAndProfit',
+    user.store.isOwner
+  );
   const completed = await prisma.$transaction(
     async (tx) => {
       await tx.$executeRaw`SELECT 1 FROM "StocktakeSession" WHERE "id" = ${id} AND "storeId" = ${user.storeId} FOR UPDATE`;
@@ -285,7 +304,7 @@ export async function completeStocktakeSession(
 
       const liveProducts = await tx.product.findMany({
         where: { storeId: user.storeId, id: { in: productIds } },
-        select: { id: true, stockQuantity: true, costPrice: true, unit: true },
+        select: { id: true, name: true, stockQuantity: true, costPrice: true, unit: true },
       });
       const liveMap = new Map(liveProducts.map((p) => [p.id, p]));
 
@@ -309,6 +328,15 @@ export async function completeStocktakeSession(
         const liveStock = roundQuantity(toNumber(live.stockQuantity));
         const countDelta = roundQuantity(effectiveCounted - snapshotSystemQty);
         const targetLiveStock = roundQuantity(Math.max(0, liveStock + countDelta));
+        if (
+          !isFractionalUnit(live.unit) &&
+          (!Number.isInteger(effectiveCounted) || !Number.isInteger(targetLiveStock))
+        ) {
+          throw new ApiError(
+            `Fractional stock count (${effectiveCounted}) is not allowed for unit '${live.unit}' on ${live.name}`,
+            400
+          );
+        }
         const actualAdjustment = roundQuantity(targetLiveStock - liveStock);
         const unitCost = roundMoney(toNumber(item.unitCost) || toNumber(live.costPrice));
         const varianceValue = roundMoney(actualAdjustment * unitCost);
@@ -382,10 +410,14 @@ export async function completeStocktakeSession(
     { maxWait: 10_000, timeout: 30_000 }
   );
 
-  return serializePrismaData(completed);
+  return redactStocktakeDetail(serializePrismaData(completed), canViewCost);
 }
 
-export async function cancelStocktakeSession(id: string, storeId: string) {
+export async function cancelStocktakeSession(
+  id: string,
+  storeId: string,
+  canViewCost = true
+) {
   const cancelled = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT 1 FROM "StocktakeSession" WHERE "id" = ${id} AND "storeId" = ${storeId} FOR UPDATE`;
     const existing = await tx.stocktakeSession.findFirst({
@@ -402,5 +434,5 @@ export async function cancelStocktakeSession(id: string, storeId: string) {
       include: sessionDetailInclude,
     });
   });
-  return serializePrismaData(cancelled);
+  return redactStocktakeDetail(serializePrismaData(cancelled), canViewCost);
 }

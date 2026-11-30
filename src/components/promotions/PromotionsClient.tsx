@@ -112,6 +112,43 @@ export function PromotionsClient({
       addToast(t('Promotion name is required', 'ပရိုမိုးရှင်းအမည် ထည့်ပါ'), 'error');
       return;
     }
+    const rawDisc = parseFloat(form.discountValue) || 0;
+    if (form.type === 'PERCENT_OFF' || form.type === 'MIN_SPEND_PERCENT') {
+      if (rawDisc <= 0 || rawDisc > 100) {
+        addToast(
+          t(
+            'Percentage discount must be between 0.01% and 100%',
+            'ရာခိုင်နှုန်းလျှော့ဈေးသည် 0% ထက်ကြီးပြီး 100% ထက်မပိုရပါ'
+          ),
+          'error'
+        );
+        return;
+      }
+    } else if (form.type === 'FIXED_OFF' || form.type === 'MIN_SPEND_FIXED') {
+      if (rawDisc <= 0) {
+        addToast(
+          t(
+            'Discount amount must be greater than 0 MMK',
+            'လျှော့ဈေးပမာဏသည် 0 ကျပ်ထက် ကြီးရပါမည်'
+          ),
+          'error'
+        );
+        return;
+      }
+    } else if (form.type === 'BUY_X_GET_Y') {
+      const bQty = parseInt(form.buyQty, 10) || 0;
+      const gQty = parseInt(form.getQty, 10) || 0;
+      if (bQty < 1 || gQty < 1) {
+        addToast(
+          t(
+            'Buy Qty and Free Qty must both be at least 1',
+            'ဝယ်ရမည့်အရေအတွက်နှင့် လက်ဆောင်အရေအတွက် အနည်းဆုံး ၁ ခုစီ ရှိရပါမည်'
+          ),
+          'error'
+        );
+        return;
+      }
+    }
     setSaving(true);
     try {
       const payload = {

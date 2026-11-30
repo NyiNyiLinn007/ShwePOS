@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/contexts/ToastContext';
@@ -70,6 +70,9 @@ export function CategoriesClient({
   const { addToast } = useToast();
   const { language, t } = useI18n();
   const [categories, setCategories] = useState<Category[]>(initialCategories);
+  useEffect(() => {
+    setCategories(initialCategories);
+  }, [initialCategories]);
   const [search, setSearch] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
@@ -447,11 +450,18 @@ export function CategoriesClient({
                 <div className="flex items-center gap-md">
                   <label
                     className="input-label"
-                    style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 'var(--space-sm)' }}
+                    style={{
+                      cursor: !allowDelete && editingCategory?.isActive ? 'not-allowed' : 'pointer',
+                      opacity: !allowDelete && editingCategory?.isActive ? 0.65 : 1,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 'var(--space-sm)',
+                    }}
                   >
                     <input
                       type="checkbox"
                       checked={formData.isActive}
+                      disabled={!allowDelete && Boolean(editingCategory?.isActive)}
                       onChange={(e) => handleFormChange('isActive', e.target.checked)}
                       style={{ width: 18, height: 18, accentColor: 'var(--primary)' }}
                     />

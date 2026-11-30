@@ -96,9 +96,10 @@ export const authConfig: NextAuthConfig = {
       const pathname = request.nextUrl.pathname;
 
       if (pathname === '/login' || pathname === '/register') {
-        const isExpiredBounce =
-          request.nextUrl.searchParams.get('reason') === 'session_expired';
-        if (isLoggedIn && !isExpiredBounce) {
+        const reason = request.nextUrl.searchParams.get('reason');
+        const isAuthBounce =
+          reason === 'session_expired' || reason === 'store_suspended';
+        if (isLoggedIn && !isAuthBounce) {
           return Response.redirect(new URL('/', request.nextUrl));
         }
         return true;

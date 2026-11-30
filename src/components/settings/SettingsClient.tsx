@@ -55,6 +55,7 @@ interface SettingsClientProps {
   canExportData?: boolean;
   canUseLoyalty?: boolean;
   canUseDataMigration?: boolean;
+  canManageBilling?: boolean;
   currentPlanCode?: string;
 }
 
@@ -66,6 +67,7 @@ export function SettingsClient({
   canExportData = true,
   canUseLoyalty = true,
   canUseDataMigration = true,
+  canManageBilling = true,
   currentPlanCode = 'PRO',
 }: SettingsClientProps) {
   const { language, t } = useI18n();
@@ -282,6 +284,10 @@ export function SettingsClient({
 
       <div className="page-body">
         {/* Section 1: Business Profile */}
+        <fieldset
+          disabled={!canEditSettings}
+          style={{ border: 'none', padding: 0, margin: 0, minInlineSize: 0 }}
+        >
         <div className="glass-card" style={{ marginBottom: 'var(--space-xl)' }}>
           <div style={{ marginBottom: 'var(--space-lg)' }}>
             <h3 className="heading-4" style={{ marginBottom: 4, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
@@ -390,7 +396,14 @@ export function SettingsClient({
                 )}
                 <label
                   className="btn btn-secondary btn-sm"
-                  style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                  style={{
+                    cursor: canEditSettings ? 'pointer' : 'not-allowed',
+                    opacity: canEditSettings ? 1 : 0.6,
+                    pointerEvents: canEditSettings ? undefined : 'none',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
                 >
                   <Upload size={14} strokeWidth={1.75} />
                   {t('Upload Logo', 'လိုဂိုတင်ရန်')}
@@ -605,7 +618,14 @@ export function SettingsClient({
               <div className="flex gap-sm" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
                 <label
                   className="btn btn-secondary btn-sm"
-                  style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                  style={{
+                    cursor: canEditSettings ? 'pointer' : 'not-allowed',
+                    opacity: canEditSettings ? 1 : 0.6,
+                    pointerEvents: canEditSettings ? undefined : 'none',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
                 >
                   <Upload size={14} strokeWidth={1.75} />
                   {t('Upload QR Image', 'QR ပုံတင်ရန်')}
@@ -738,9 +758,10 @@ export function SettingsClient({
                 : t('Preview', 'ပုံကြိုကြည့်ရန်')}
             </button>
             <button
+              type="button"
               className="btn btn-primary"
               onClick={saveReceipt}
-              disabled={savingReceipt}
+              disabled={savingReceipt || !canEditSettings}
             >
               {savingReceipt ? t('Saving...', 'သိမ်းနေသည်...') : t('Save', 'သိမ်းရန်')}
             </button>
@@ -795,6 +816,7 @@ export function SettingsClient({
             </div>
           )}
         </div>
+        </fieldset>
 
         {/* Section 4: Language */}
         <div className="glass-card" style={{ marginBottom: 'var(--space-xl)' }}>
@@ -872,6 +894,7 @@ export function SettingsClient({
           canUseDataMigration={canUseDataMigration}
           canExportData={canExportData}
           canEditSettings={canEditSettings}
+          canManageBilling={canManageBilling}
           currentPlanCode={currentPlanCode}
         />
 

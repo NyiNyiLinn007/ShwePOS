@@ -1,9 +1,11 @@
+import crypto from 'node:crypto';
 import { cookies } from 'next/headers';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import type { UserRole } from '@/lib/constants';
 import {
   ALL_TRUE_PLAN_FEATURES,
+  EMPTY_PERMISSIONS,
   FREE_PLAN_FEATURES,
   OWNER_PERMISSIONS,
   buildDefaultStoreRolesSeed,
@@ -25,6 +27,7 @@ export interface StoreSummary {
   name: string;
   slug: string;
   planCode: string;
+  effectivePlanCode: string;
   subscriptionStatus: string;
   roleName: string;
   systemKey: string | null;
@@ -169,10 +172,9 @@ export async function resolveAuthUserFromDb(params: {
 
   const activeMemberships = user.storeMemberships.filter((m) => m.store.isActive);
   if (activeMemberships.length === 0) {
-    // Allow Platform Super Admin to stay authenticated for /admin even if their own store is suspended/absent (M-4)
+    // Allow Platform Super Admin to stay authenticated for /admin even if their own store is suspended/absent,
+    // without granting operational store access to any suspended or missing store (H-5).
     if (user.isPlatformAdmin) {
-      const fallbackMembership = user.storeMemberships[0];
-      const fallbackStoreId = fallbackMembership?.storeId ?? '';
       return {
         status: 'ok',
         user: {
@@ -182,33 +184,33 @@ export async function resolveAuthUserFromDb(params: {
           role: 'ADMIN',
           sessionVersion: user.sessionVersion,
           isPlatformAdmin: true,
-          storeId: fallbackStoreId,
+          storeId: '',
           store: {
-            id: fallbackStoreId,
-            name: fallbackMembership?.store.name ?? 'Platform Admin',
-            slug: fallbackMembership?.store.slug ?? 'platform-admin',
-            businessType: fallbackMembership?.store.businessType ?? 'RETAIL',
-            planCode: 'BUSINESS',
-            effectivePlanCode: 'BUSINESS',
+            id: '',
+            name: 'Platform Admin',
+            slug: 'platform-admin',
+            businessType: 'RETAIL',
+            planCode: 'FREE',
+            effectivePlanCode: 'FREE',
             subscriptionStatus: 'ACTIVE',
             trialEndsAt: null,
             currentPeriodEnd: null,
             graceEndsAt: null,
             onboardingCompleted: true,
             hasDemoData: false,
-            planFeatures: { ...ALL_TRUE_PLAN_FEATURES },
+            planFeatures: { ...FREE_PLAN_FEATURES },
             planQuotas: {
-              maxProducts: -1,
-              maxUsers: -1,
-              maxMonthlySales: -1,
-              maxStores: -1,
-              reportHistoryDays: -1,
+              maxProducts: 0,
+              maxUsers: 0,
+              maxMonthlySales: 0,
+              maxStores: 0,
+              reportHistoryDays: 0,
             },
-            storeRoleId: fallbackMembership?.storeRole.id ?? '',
+            storeRoleId: '',
             roleName: 'Platform Admin',
-            roleSystemKey: 'OWNER',
-            isOwner: true,
-            permissions: normalizeRolePermissions(OWNER_PERMISSIONS),
+            roleSystemKey: null,
+            isOwner: false,
+            permissions: normalizeRolePermissions(EMPTY_PERMISSIONS),
           },
           stores: [],
         },
@@ -306,16 +308,20 @@ export async function resolveAuthUserFromDb(params: {
     permissions
   );
 
-  const stores: StoreSummary[] = activeMemberships.map((m) => ({
-    id: m.store.id,
-    name: m.store.name,
-    slug: m.store.slug,
-    planCode: m.store.planCode,
-    subscriptionStatus: m.store.subscriptionStatus,
-    roleName: m.storeRole.name,
-    systemKey: m.storeRole.systemKey,
-    isOwner: m.isOwner,
-  }));
+  const stores: StoreSummary[] = activeMemberships.map((m) => {
+    const sub = computeEffectivePlanCode(m.store, now, platformConfig.gracePeriodDays);
+    return {
+      id: m.store.id,
+      name: m.store.name,
+      slug: m.store.slug,
+      planCode: m.store.planCode,
+      effectivePlanCode: sub.effectivePlanCode,
+      subscriptionStatus: sub.effectiveStatus,
+      roleName: m.storeRole.name,
+      systemKey: m.storeRole.systemKey,
+      isOwner: m.isOwner,
+    };
+  });
 
   return {
     status: 'ok',
@@ -360,7 +366,7 @@ export function slugifyStoreName(name: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 40);
-  const suffix = Math.random().toString(36).slice(2, 6);
+  const suffix = crypto.randomBytes(3).toString('hex');
   return `${base || 'shop'}-${suffix}`;
 }
 
@@ -383,25 +389,46 @@ export async function createStoreWithOwner(params: {
   onboardingCompleted?: boolean;
   tx?: Prisma.TransactionClient;
 }) {
-  const slug = slugifyStoreName(params.name);
-
   const run = async (tx: Prisma.TransactionClient) => {
-    const store = await tx.store.create({
-      data: {
-        name: params.name.trim(),
-        slug,
-        businessType: params.businessType ?? 'RETAIL',
-        phone: params.phone ?? null,
-        address: params.address ?? null,
-        planCode: params.planCode ?? 'FREE',
-        subscriptionStatus: params.subscriptionStatus ?? 'ACTIVE',
-        trialEndsAt: params.trialEndsAt ?? null,
-        currentPeriodStart: params.currentPeriodStart ?? null,
-        currentPeriodEnd: params.currentPeriodEnd ?? null,
-        graceEndsAt: params.graceEndsAt ?? null,
-        onboardingCompleted: params.onboardingCompleted ?? false,
-      },
-    });
+    let store: Awaited<ReturnType<typeof tx.store.create>> | null = null;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const slug = slugifyStoreName(params.name);
+      const existingSlug = await tx.store.findUnique({
+        where: { slug },
+        select: { id: true },
+      });
+      if (existingSlug && attempt < 4) {
+        continue;
+      }
+      try {
+        store = await tx.store.create({
+          data: {
+            name: params.name.trim(),
+            slug,
+            businessType: params.businessType ?? 'RETAIL',
+            phone: params.phone ?? null,
+            address: params.address ?? null,
+            planCode: params.planCode ?? 'FREE',
+            subscriptionStatus: params.subscriptionStatus ?? 'ACTIVE',
+            trialEndsAt: params.trialEndsAt ?? null,
+            currentPeriodStart: params.currentPeriodStart ?? null,
+            currentPeriodEnd: params.currentPeriodEnd ?? null,
+            graceEndsAt: params.graceEndsAt ?? null,
+            onboardingCompleted: params.onboardingCompleted ?? false,
+          },
+        });
+        break;
+      } catch (err) {
+        const code = err && typeof err === 'object' && 'code' in err ? (err as { code?: string }).code : undefined;
+        if (code === 'P2002' && attempt < 4 && !params.tx) {
+          continue;
+        }
+        throw err;
+      }
+    }
+    if (!store) {
+      throw new Error('Failed to allocate unique store slug');
+    }
 
     await tx.settings.create({
       data: {

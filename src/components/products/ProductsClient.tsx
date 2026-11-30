@@ -181,7 +181,7 @@ export function ProductsClient({
       sku: product.sku,
       barcode: product.barcode || '',
       categoryId: product.categoryId,
-      costPrice: String(product.costPrice),
+      costPrice: String(product.costPrice ?? 0),
       sellingPrice: String(product.sellingPrice),
       stockQuantity: String(product.stockQuantity),
       lowStockThreshold: String(product.lowStockThreshold),
@@ -236,10 +236,12 @@ export function ProductsClient({
       errors.categoryId = t('Category is required', 'အမျိုးအစား ရွေးချယ်ရန်လိုအပ်ပါသည်');
     }
 
-    const cost = Number(formData.costPrice);
     const selling = Number(formData.sellingPrice);
-    if (isNaN(cost) || cost < 0) {
-      errors.costPrice = t('Invalid cost price', 'အရင်းဈေး မှားယွင်းနေပါသည်');
+    if (canViewCost) {
+      const cost = Number(formData.costPrice);
+      if (isNaN(cost) || cost < 0) {
+        errors.costPrice = t('Invalid cost price', 'အရင်းဈေး မှားယွင်းနေပါသည်');
+      }
     }
     if (isNaN(selling) || selling < 0) {
       errors.sellingPrice = t('Invalid selling price', 'ရောင်းဈေး မှားယွင်းနေပါသည်');
@@ -292,7 +294,11 @@ export function ProductsClient({
         sku: formData.sku.trim(),
         barcode: formData.barcode.trim() || null,
         categoryId: formData.categoryId,
-        costPrice: Number(formData.costPrice),
+        ...(canViewCost
+          ? { costPrice: Number(formData.costPrice) }
+          : editingProduct
+            ? {}
+            : { costPrice: 0 }),
         sellingPrice: Number(formData.sellingPrice),
         ...(!editingProduct ? { stockQuantity: Number(formData.stockQuantity) } : {}),
         lowStockThreshold: Number(formData.lowStockThreshold),

@@ -160,16 +160,8 @@ export function AdminStoresTab({
         payload.subscriptionStatus = 'SUSPENDED';
         payload.suspendedReason = suspendedReason.trim() || 'Suspended by platform administrator';
       } else if (extra?.isActive === true) {
+        // Standalone Unsuspend: restore active flag cleanly so updateAdminStore derives status from dates (C-8)
         payload.isActive = true;
-        payload.subscriptionStatus = editStatus === 'SUSPENDED' ? 'ACTIVE' : editStatus;
-        if (editPlan !== editing.planCode) {
-          payload.planCode = editPlan;
-        }
-        const parsedExtend = Number.parseInt(extendDays, 10);
-        if (Number.isFinite(parsedExtend) && parsedExtend > 0 && editPlan !== 'FREE') {
-          payload.extendDays = parsedExtend;
-          payload.createGrantInvoice = createGrantInvoice;
-        }
       } else {
         const currentStatus = editing.isActive ? editing.subscriptionStatus : 'SUSPENDED';
         if (editPlan !== editing.planCode) {
@@ -320,7 +312,7 @@ export function AdminStoresTab({
                       ? s.trialEndsAt
                       : s.effectiveStatus === 'PAST_DUE'
                         ? (s.graceEndsAt ?? s.currentPeriodEnd)
-                        : s.currentPeriodEnd;
+                        : (s.currentPeriodEnd ?? s.trialEndsAt);
                   return (
                     <tr key={s.id}>
                       <td>

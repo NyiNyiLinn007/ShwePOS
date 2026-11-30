@@ -20,6 +20,7 @@ interface AdminVoucherRow {
   batchLabel: string | null;
   redeemedAt: string | null;
   redeemedByStore: { id: string; name: string; slug: string } | null;
+  redeemedStores?: Array<{ id: string; name: string; slug: string }>;
   createdByName: string;
   createdAt: string;
 }
@@ -46,11 +47,13 @@ export function AdminVouchersTab({ plans }: AdminVouchersTabProps) {
   const [loading, setLoading] = useState(true);
   const [vouchers, setVouchers] = useState<AdminVoucherRow[]>([]);
   const [batchFilter, setBatchFilter] = useState('');
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
 
   const fetchVouchers = useCallback(async () => {
     setLoading(true);
     try {
-      const qs = new URLSearchParams({ limit: '100' });
+      const qs = new URLSearchParams({ page: String(page), limit: '50' });
       if (batchFilter.trim()) qs.set('batchLabel', batchFilter.trim());
       const res = await fetch(`/api/admin/vouchers?${qs.toString()}`, { cache: 'no-store' });
       const json = await res.json();
@@ -59,12 +62,13 @@ export function AdminVouchersTab({ plans }: AdminVouchersTabProps) {
         return;
       }
       setVouchers(json.vouchers ?? []);
+      setTotalPages(json.pagination?.totalPages ?? 1);
     } catch {
       addToast(t('Network error loading vouchers', 'ကွန်ရက်ချို့ယွင်းမှု ဖြစ်ပွားပါသည်'), 'error');
     } finally {
       setLoading(false);
     }
-  }, [batchFilter, addToast, t]);
+  }, [batchFilter, page, addToast, t]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -151,7 +155,9 @@ export function AdminVouchersTab({ plans }: AdminVouchersTabProps) {
           v.isActive ? 'YES' : 'NO',
           v.batchLabel ?? '',
           v.expiresAt ? formatDate(v.expiresAt) : '',
-          v.redeemedByStore?.name ?? '',
+          (v.redeemedStores && v.redeemedStores.length > 0
+            ? v.redeemedStores.map((s) => s.name).join('; ')
+            : v.redeemedByStore?.name) ?? '',
         ]
           .map(escapeCsvCell)
           .join(',')
@@ -340,7 +346,10 @@ export function AdminVouchersTab({ plans }: AdminVouchersTabProps) {
             className="input"
             style={{ maxWidth: 260 }}
             value={batchFilter}
-            onChange={(e) => setBatchFilter(e.target.value)}
+            onChange={(e) => {
+              setPage(1);
+              setBatchFilter(e.target.value);
+            }}
             placeholder={t('Filter by batch label...', 'အုပ်စုအမည်ဖြင့် ရှာရန်...')}
           />
           <button
@@ -405,9 +414,21 @@ export function AdminVouchersTab({ plans }: AdminVouchersTabProps) {
                       </td>
                       <td style={{ fontSize: 'var(--text-xs)' }}>
                         <div>{v.batchLabel || '—'}</div>
-                        {v.redeemedByStore && (
+                        {(v.redeemedStores && v.redeemedStores.length > 0
+                          ? v.redeemedStores
+                          : v.redeemedByStore
+                            ? [v.redeemedByStore]
+                            : []
+                        ).length > 0 && (
                           <div style={{ color: 'var(--text-muted)' }}>
-                            {v.redeemedByStore.name}
+                            {(v.redeemedStores && v.redeemedStores.length > 0
+                              ? v.redeemedStores
+                              : v.redeemedByStore
+                                ? [v.redeemedByStore]
+                                : []
+                            )
+                              .map((s) => s.name)
+                              .join(', ')}
                           </div>
                         )}
                       </td>
@@ -448,6 +469,30 @@ export function AdminVouchersTab({ plans }: AdminVouchersTabProps) {
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {totalPages > 1 && (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 'var(--space-md)' }}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={page <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+            >
+              {t('Previous', 'ရှေ့')}
+            </button>
+            <span style={{ fontSize: 'var(--text-xs)', alignSelf: 'center', color: 'var(--text-muted)' }}>
+              {page} / {totalPages}
+            </span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={page >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            >
+              {t('Next', 'နောက်')}
+            </button>
           </div>
         )}
       </div>

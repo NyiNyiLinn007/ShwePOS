@@ -1,5 +1,6 @@
 import prisma from '@/lib/prisma';
 import { requirePagePermission } from '@/lib/pageAuth';
+import { hasCapability } from '@/lib/permissions';
 import { listAuditLogs } from '@/services/auditService';
 import { AuditLogsClient } from '@/components/audit/AuditLogsClient';
 import { PlanUpgradeGate } from '@/components/plan/PlanUpgradeGate';
@@ -18,6 +19,7 @@ export default async function AuditLogsPage() {
       <PlanUpgradeGate
         feature="auditLogs"
         currentPlanCode={session.user.store.effectivePlanCode}
+        canManageBilling={session.user.store.isOwner}
         existingRecordCount={existingCount}
         existingRecordLabelEn="audit log entries"
         existingRecordLabelMm="စစ်ဆေးရေးမှတ်တမ်း"
@@ -43,11 +45,18 @@ export default async function AuditLogsPage() {
     role: m.storeRole.name || m.user.role,
   }));
 
+  const canExportData = hasCapability(
+    session.user.store.permissions,
+    'exportData',
+    session.user.store.isOwner
+  );
+
   return (
     <AuditLogsClient
       initialLogs={initialData.logs as Parameters<typeof AuditLogsClient>[0]['initialLogs']}
       initialPagination={initialData.pagination}
       users={users}
+      canExportData={canExportData}
     />
   );
 }

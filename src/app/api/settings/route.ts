@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { requireAuth, requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { assertPlanFeature } from '@/lib/plans';
 import { updateSettingsSchema } from '@/lib/validations';
 import { serializePrismaData } from '@/lib/number';
 import { logAudit } from '@/services/auditService';
@@ -55,6 +56,14 @@ export async function PUT(request: NextRequest) {
       mobileBankingName,
     } = parsed;
 
+    if (
+      loyaltyEnabled !== undefined ||
+      loyaltyEarnRate !== undefined ||
+      loyaltyRedeemRate !== undefined
+    ) {
+      assertPlanFeature(user.store.planFeatures, 'loyaltyPoints');
+    }
+
     const settings = await prisma.$transaction(async (tx) => {
       const saved = await tx.settings.upsert({
         where: { storeId: user.storeId },
@@ -93,14 +102,20 @@ export async function PUT(request: NextRequest) {
         },
       });
 
+      const storeSyncData: { name?: string; phone?: string | null; address?: string | null } = {};
       if (businessName !== undefined && businessName.trim()) {
+        storeSyncData.name = businessName.trim();
+      }
+      if (phone !== undefined) {
+        storeSyncData.phone = phone || null;
+      }
+      if (address !== undefined) {
+        storeSyncData.address = address || null;
+      }
+      if (Object.keys(storeSyncData).length > 0) {
         await tx.store.update({
           where: { id: user.storeId },
-          data: {
-            name: businessName.trim(),
-            ...(phone !== undefined && { phone: phone || null }),
-            ...(address !== undefined && { address: address || null }),
-          },
+          data: storeSyncData,
         });
       }
 

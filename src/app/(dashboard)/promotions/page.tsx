@@ -29,6 +29,7 @@ export default async function PromotionsPage() {
       <PlanUpgradeGate
         feature="promotions"
         currentPlanCode={session.user.store.effectivePlanCode}
+        canManageBilling={session.user.store.isOwner}
         existingRecordCount={existingCount}
         existingRecordLabelEn="promotions"
         existingRecordLabelMm="ပရိုမိုးရှင်း"

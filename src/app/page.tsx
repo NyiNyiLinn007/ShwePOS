@@ -3,6 +3,7 @@ import { getVerifiedPageSession } from '@/lib/pageAuth';
 import { NAV_ITEMS } from '@/lib/constants';
 import { hasModulePermission, type ModuleKey } from '@/lib/permissions';
 import { getAllPlanConfigs, getPlatformConfig } from '@/lib/planCache';
+import { resolveEffectiveTrialOffer } from '@/lib/planHelpers';
 import { DashboardShell } from '@/components/layout/DashboardShell';
 import { DashboardServerView } from '@/components/dashboard/DashboardServerView';
 import { LandingPage } from '@/components/marketing/LandingPage';
@@ -85,21 +86,23 @@ export default async function RootPage() {
     );
   }
 
-  const publicPlans = await getAllPlanConfigs({ publicOnly: true });
+  const allPlans = await getAllPlanConfigs();
+  const publicPlans = allPlans.filter((p) => p.isPublic);
+  const offer = resolveEffectiveTrialOffer(platformConfig, allPlans);
 
   return (
     <LandingPage
       plans={publicPlans}
       trial={{
-        planCode: platformConfig.defaultTrialPlanCode,
-        days: platformConfig.defaultTrialDays,
+        planCode: offer.planCode,
+        days: offer.days,
       }}
       support={{
         phone: platformConfig.supportPhone,
         viber: platformConfig.supportViber,
         email: platformConfig.supportEmail,
       }}
-      allowSelfRegistration={platformConfig.allowSelfRegistration}
+      allowSelfRegistration={offer.canSelfRegister}
     />
   );
 }

@@ -89,7 +89,8 @@ export function PricingCardsSection({
         }}
       >
         {plans.map((plan) => {
-          const isPro = plan.code === 'PRO';
+          const isHighlighted =
+            plan.code === (trialDays > 0 && trialPlanCode !== 'FREE' ? trialPlanCode : 'PRO');
           const price =
             billingCycle === 'YEARLY' ? plan.yearlyPriceMmk : plan.monthlyPriceMmk;
           const badge =
@@ -101,7 +102,7 @@ export function PricingCardsSection({
               className="glass-card"
               style={{
                 padding: 'var(--space-xl)',
-                border: isPro
+                border: isHighlighted
                   ? '2px solid var(--primary)'
                   : '1px solid var(--border-default)',
                 display: 'flex',
@@ -141,12 +142,12 @@ export function PricingCardsSection({
               {allowSelfRegistration ? (
                 <Link
                   href="/register"
-                  className={`btn ${isPro ? 'btn-primary' : 'btn-secondary'}`}
+                  className={`btn ${isHighlighted ? 'btn-primary' : 'btn-secondary'}`}
                   style={{ width: '100%', justifyContent: 'center' }}
                 >
                   {plan.code === 'FREE'
                     ? t('Get Started Free', 'အခမဲ့ စတင်မည်')
-                    : trialDays > 0
+                    : trialDays > 0 && plan.code === trialPlanCode
                       ? language === 'mm'
                         ? `${trialDays} ရက် အခမဲ့ စမ်းသုံးမည်`
                         : `Start ${trialDays}-Day Free Trial`

@@ -1,19 +1,28 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { hasCapability } from '@/lib/permissions';
 import { createPurchaseOrderSchema } from '@/lib/validations';
 import { createPurchaseOrder, listPurchaseOrders } from '@/services/purchaseService';
 
 export async function GET(request: NextRequest) {
   try {
     const user = await requirePermission('purchases', 'view');
+    const canViewCost = hasCapability(
+      user.store.permissions,
+      'viewCostAndProfit',
+      user.store.isOwner
+    );
     const { searchParams } = request.nextUrl;
-    const orders = await listPurchaseOrders({
-      storeId: user.storeId,
-      supplierId: searchParams.get('supplierId'),
-      status: searchParams.get('status'),
-      startDate: searchParams.get('startDate'),
-      endDate: searchParams.get('endDate'),
-    });
+    const orders = await listPurchaseOrders(
+      {
+        storeId: user.storeId,
+        supplierId: searchParams.get('supplierId'),
+        status: searchParams.get('status'),
+        startDate: searchParams.get('startDate'),
+        endDate: searchParams.get('endDate'),
+      },
+      canViewCost
+    );
     return NextResponse.json(orders);
   } catch (error) {
     return handleApiError(error, 'Failed to fetch purchase orders');

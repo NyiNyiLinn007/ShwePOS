@@ -239,6 +239,19 @@ export async function POST(request: NextRequest) {
     await validateCsrf(request);
     await requirePermission('settings', 'edit');
     const operator = await requireCapability('exportData');
+    if (
+      !hasCapability(
+        operator.store.permissions,
+        'viewCostAndProfit',
+        operator.store.isOwner
+      )
+    ) {
+      throw new ApiError(
+        'Store Excel import modifies wholesale cost prices and requires viewCostAndProfit permission.',
+        403,
+        'CAPABILITY_DENIED'
+      );
+    }
     assertPlanFeature(operator.store.planFeatures, 'dataMigration');
     const importLimit = await consumeRateLimit(`data-migration:import:${operator.id}`, {
       limit: 3,
@@ -295,6 +308,7 @@ export async function POST(request: NextRequest) {
     }
     const summary = await importDataMigration(prisma, rows, operator.storeId, {
       planQuotas: operator.store.planQuotas,
+      planFeatures: operator.store.planFeatures,
     });
     const total = Object.values(summary).reduce((sum, count) => sum + count, 0);
     const safeFileName = (upload.name || 'upload.xlsx')

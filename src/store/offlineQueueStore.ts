@@ -84,17 +84,21 @@ function readStoreQueueBucket(storeId: string): {
   }
 }
 
-function writeStoreQueueBucket(
-  storeId: string,
+function syncStoreQueueBucket(
+  scopeKey: string | null | undefined,
   queuedSales: QueuedSalePayload[],
   failedSales: FailedQueuedSale[]
 ) {
-  if (typeof window === 'undefined') return;
+  if (!scopeKey || typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(
-      `${STORE_QUEUE_PREFIX}${storeId}`,
-      JSON.stringify({ queuedSales, failedSales })
-    );
+    if (queuedSales.length === 0 && failedSales.length === 0) {
+      window.localStorage.removeItem(`${STORE_QUEUE_PREFIX}${scopeKey}`);
+    } else {
+      window.localStorage.setItem(
+        `${STORE_QUEUE_PREFIX}${scopeKey}`,
+        JSON.stringify({ queuedSales, failedSales })
+      );
+    }
   } catch {
     // ignore quota errors
   }
@@ -116,8 +120,8 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
         if (prevScopeKey === nextScopeKey && state.storeId === nextStoreId) return;
 
         if (prevScopeKey && prevScopeKey !== nextScopeKey) {
-          // Persist previous store/user offline queue bucket so offline bills are never lost or cross-posted
-          writeStoreQueueBucket(prevScopeKey, state.queuedSales, state.failedSales);
+          // Persist or clear previous store/user offline queue bucket cleanly (C-4)
+          syncStoreQueueBucket(prevScopeKey, state.queuedSales, state.failedSales);
           const nextBucket = readStoreQueueBucket(nextScopeKey);
           set({
             storeId: nextStoreId,
@@ -136,9 +140,11 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
               failedSales: nextBucket.failedSales,
             });
           } else {
+            syncStoreQueueBucket(nextScopeKey, state.queuedSales, state.failedSales);
             set({ storeId: nextStoreId, scopeKey: nextScopeKey });
           }
         } else {
+          syncStoreQueueBucket(nextScopeKey, state.queuedSales, state.failedSales);
           set({ storeId: nextStoreId, scopeKey: nextScopeKey });
         }
       },
@@ -146,8 +152,8 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
       detachOnLogout: () => {
         const state = get();
         const prevScopeKey = state.scopeKey ?? state.storeId;
-        if (prevScopeKey && (state.queuedSales.length > 0 || state.failedSales.length > 0)) {
-          writeStoreQueueBucket(prevScopeKey, state.queuedSales, state.failedSales);
+        if (prevScopeKey) {
+          syncStoreQueueBucket(prevScopeKey, state.queuedSales, state.failedSales);
         }
         set({
           storeId: null,
@@ -163,14 +169,18 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
           if (state.queuedSales.some((q) => q.clientSaleId === sale.clientSaleId)) {
             return state;
           }
-          return { queuedSales: [...state.queuedSales, sale] };
+          const nextQueued = [...state.queuedSales, sale];
+          syncStoreQueueBucket(state.scopeKey ?? state.storeId, nextQueued, state.failedSales);
+          return { queuedSales: nextQueued };
         });
       },
 
       removeQueuedSale: (clientSaleId) => {
-        set((state) => ({
-          queuedSales: state.queuedSales.filter((q) => q.clientSaleId !== clientSaleId),
-        }));
+        set((state) => {
+          const nextQueued = state.queuedSales.filter((q) => q.clientSaleId !== clientSaleId);
+          syncStoreQueueBucket(state.scopeKey ?? state.storeId, nextQueued, state.failedSales);
+          return { queuedSales: nextQueued };
+        });
       },
 
       retryFailedSale: (clientSaleId) => {
@@ -178,17 +188,22 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
           const target = state.failedSales.find((f) => f.clientSaleId === clientSaleId);
           if (!target) return state;
           const { errorMessage: _err, failedAt: _at, ...rest } = target;
+          const nextFailed = state.failedSales.filter((f) => f.clientSaleId !== clientSaleId);
+          const nextQueued = [...state.queuedSales, rest];
+          syncStoreQueueBucket(state.scopeKey ?? state.storeId, nextQueued, nextFailed);
           return {
-            failedSales: state.failedSales.filter((f) => f.clientSaleId !== clientSaleId),
-            queuedSales: [...state.queuedSales, rest],
+            failedSales: nextFailed,
+            queuedSales: nextQueued,
           };
         });
       },
 
       discardFailedSale: (clientSaleId) => {
-        set((state) => ({
-          failedSales: state.failedSales.filter((f) => f.clientSaleId !== clientSaleId),
-        }));
+        set((state) => {
+          const nextFailed = state.failedSales.filter((f) => f.clientSaleId !== clientSaleId);
+          syncStoreQueueBucket(state.scopeKey ?? state.storeId, state.queuedSales, nextFailed);
+          return { failedSales: nextFailed };
+        });
       },
 
       syncAllQueuedSales: async () => {
@@ -250,7 +265,8 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
                 const isPermanentConflict =
                   res.status === 409 &&
                   errCode !== 'STORE_MISMATCH' &&
-                  (/quotation/i.test(errMsg) ||
+                  (errCode === 'ORDER_TOTAL_CHANGED' ||
+                    /quotation/i.test(errMsg) ||
                     /order total changed/i.test(errMsg) ||
                     /usage limit/i.test(errMsg));
 
@@ -339,6 +355,12 @@ export const useOfflineQueueStore = create<OfflineQueueState>()(
             }
           }
         } finally {
+          const latest = get();
+          syncStoreQueueBucket(
+            latest.scopeKey ?? latest.storeId,
+            latest.queuedSales,
+            latest.failedSales
+          );
           set({ isSyncing: false });
         }
 

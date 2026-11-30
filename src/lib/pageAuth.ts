@@ -104,6 +104,9 @@ export async function requirePageAuth(): Promise<VerifiedPageSession> {
  */
 export async function requirePageRole(...allowedRoles: UserRole[]): Promise<VerifiedPageSession> {
   const session = await requirePageAuth();
+  if (!session.user.storeId) {
+    redirect(session.user.isPlatformAdmin ? '/admin' : '/login?reason=store_suspended');
+  }
   const userRole = session.user.role;
   if (!allowedRoles.includes(userRole)) {
     redirect('/');
@@ -119,6 +122,9 @@ export async function requirePagePermission(
   action: PermissionAction = 'view'
 ): Promise<VerifiedPageSession> {
   const session = await requirePageAuth();
+  if (!session.user.storeId) {
+    redirect(session.user.isPlatformAdmin ? '/admin' : '/login?reason=store_suspended');
+  }
   if (
     !hasModulePermission(
       session.user.store.permissions,

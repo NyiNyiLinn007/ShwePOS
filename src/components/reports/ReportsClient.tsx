@@ -272,6 +272,7 @@ interface ReportsClientProps {
   canViewCostAndProfit?: boolean;
   canExportData?: boolean;
   canCreatePurchase?: boolean;
+  canManageBilling?: boolean;
   currentPlanCode?: string;
 }
 
@@ -281,6 +282,7 @@ export function ReportsClient({
   canViewCostAndProfit = true,
   canExportData = true,
   canCreatePurchase = true,
+  canManageBilling = true,
   currentPlanCode = 'PRO',
 }: ReportsClientProps) {
   const { language, t } = useI18n();
@@ -410,7 +412,7 @@ export function ReportsClient({
                 if (!data) return;
                 const effectiveStart = data.planLimit?.effectiveStartDate || activeRange.start;
                 const effectiveEnd = data.planLimit?.effectiveEndDate || activeRange.end;
-                downloadReportCsv(data, effectiveStart, effectiveEnd);
+                downloadReportCsv(data, effectiveStart, effectiveEnd, canViewCostAndProfit);
                 addToast(
                   t('Report exported to CSV', 'အစီရင်ခံစာ CSV ထုတ်ယူပြီးပါပြီ'),
                   'success'
@@ -559,13 +561,21 @@ export function ReportsClient({
               canCreatePurchase={canCreatePurchase}
             />
           ) : (
-            <PlanUpgradeGate feature="advancedReports" currentPlanCode={currentPlanCode} />
+            <PlanUpgradeGate
+              feature="advancedReports"
+              currentPlanCode={currentPlanCode}
+              canManageBilling={canManageBilling}
+            />
           ))}
         {activeTab === 'aging' &&
           (canUseAdvancedReports ? (
             <AgingReportTab canExportData={canExportData} />
           ) : (
-            <PlanUpgradeGate feature="advancedReports" currentPlanCode={currentPlanCode} />
+            <PlanUpgradeGate
+              feature="advancedReports"
+              currentPlanCode={currentPlanCode}
+              canManageBilling={canManageBilling}
+            />
           ))}
         {activeTab === 'cashier' &&
           (canUseAdvancedReports ? (
@@ -575,7 +585,11 @@ export function ReportsClient({
               canExportData={canExportData}
             />
           ) : (
-            <PlanUpgradeGate feature="advancedReports" currentPlanCode={currentPlanCode} />
+            <PlanUpgradeGate
+              feature="advancedReports"
+              currentPlanCode={currentPlanCode}
+              canManageBilling={canManageBilling}
+            />
           ))}
 
         {activeTab === 'pnl' && (loading ? (
@@ -1014,6 +1028,7 @@ export function ReportsClient({
         data={data}
         startDate={data?.planLimit?.effectiveStartDate || activeRange.start}
         endDate={data?.planLimit?.effectiveEndDate || activeRange.end}
+        canViewCostAndProfit={canViewCostAndProfit}
         onClose={() => setShowPrintModal(false)}
       />
     </>

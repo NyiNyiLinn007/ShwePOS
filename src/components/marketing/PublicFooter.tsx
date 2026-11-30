@@ -9,9 +9,15 @@ interface PublicFooterProps {
     viber?: string | null;
     email?: string | null;
   };
+  allowSelfRegistration?: boolean;
+  trialDays?: number;
 }
 
-export function PublicFooter({ support }: PublicFooterProps) {
+export function PublicFooter({
+  support,
+  allowSelfRegistration = true,
+  trialDays = 14,
+}: PublicFooterProps) {
   const { t } = useI18n();
 
   return (
@@ -58,9 +64,13 @@ export function PublicFooter({ support }: PublicFooterProps) {
             <Link href="/pricing" style={{ color: 'var(--text-muted)', textDecoration: 'none' }}>
               {t('Pricing & Plans', 'ဈေးနှုန်းနှင့် Plan များ')}
             </Link>
-            <Link href="/register" style={{ color: 'var(--text-muted)', textDecoration: 'none' }}>
-              {t('Start Free Trial', 'အခမဲ့ စတင်မည်')}
-            </Link>
+            {allowSelfRegistration && (
+              <Link href="/register" style={{ color: 'var(--text-muted)', textDecoration: 'none' }}>
+                {trialDays > 0
+                  ? t('Start Free Trial', 'အခမဲ့ စတင်မည်')
+                  : t('Create Free Store', 'အခမဲ့ ဆိုင်ဖွင့်မည်')}
+              </Link>
+            )}
             <Link href="/login" style={{ color: 'var(--text-muted)', textDecoration: 'none' }}>
               {t('Sign In', 'ဝင်ရောက်မည်')}
             </Link>

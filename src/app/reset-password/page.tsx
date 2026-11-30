@@ -44,11 +44,17 @@ function ResetPasswordForm() {
       );
       return;
     }
-    if (newPassword.length < 8) {
+    if (
+      newPassword.length < 8 ||
+      newPassword.length > 72 ||
+      !newPassword.trim() ||
+      !/[A-Za-z]/.test(newPassword) ||
+      !/[0-9]/.test(newPassword)
+    ) {
       setError(
         t(
-          'New password must be at least 8 characters.',
-          'စကားဝှက်အသစ်သည် အနည်းဆုံး စာလုံး ၈ လုံး ရှိရပါမည်။'
+          'New password must be 8–72 characters and include both letters and numbers.',
+          'စကားဝှက်အသစ်သည် စာလုံး ၈ လုံးမှ ၇၂ လုံးအတွင်းရှိပြီး အင်္ဂလိပ်စာလုံးနှင့် ဂဏန်း ပါဝင်ရပါမည်။'
         )
       );
       return;

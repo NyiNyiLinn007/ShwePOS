@@ -65,6 +65,7 @@ interface QuotationsClientProps {
   currentUserId?: string;
   canEdit?: boolean;
   canManageAll?: boolean;
+  canOverridePrice?: boolean;
 }
 
 function defaultValidDate(): string {
@@ -79,6 +80,7 @@ export function QuotationsClient({
   currentUserId,
   canEdit = true,
   canManageAll = true,
+  canOverridePrice = true,
 }: QuotationsClientProps) {
   const router = useRouter();
   const { language, t } = useI18n();
@@ -238,6 +240,8 @@ export function QuotationsClient({
     const cartItems: CartItem[] = [];
     const skippedInactive: string[] = [];
     const brokenUnits: string[] = [];
+    const insufficientStock: string[] = [];
+    const remainingBaseByProduct = new Map<string, number>();
 
     for (let idx = 0; idx < (quote.items ?? []).length; idx++) {
       const item = quote.items![idx];
@@ -246,16 +250,30 @@ export function QuotationsClient({
         skippedInactive.push(item.product?.name || item.productId);
         continue;
       }
+      const quotedFactor = item.unitFactor || 1;
       const isAltUnit =
-        Boolean(item.unitName && item.unitName !== prod.unit) || (item.unitFactor || 1) > 1;
+        Boolean(item.unitName && item.unitName !== prod.unit) || quotedFactor > 1;
       const matchedUnit = item.unitName
-        ? prod.productUnits.find((u) => u.unitName === item.unitName) ?? null
+        ? prod.productUnits.find(
+            (u) =>
+              u.unitName === item.unitName &&
+              Math.abs(u.conversionFactor - quotedFactor) <= 1e-6
+          ) ?? null
         : null;
 
       if (isAltUnit && !matchedUnit) {
-        brokenUnits.push(`${prod.name} (${item.unitName || `x${item.unitFactor}`})`);
+        brokenUnits.push(`${prod.name} (${item.unitName || `x${quotedFactor}`})`);
         continue;
       }
+
+      const activeFactor = matchedUnit ? matchedUnit.conversionFactor : 1;
+      const neededBase = item.quantity * activeFactor;
+      const availBase = remainingBaseByProduct.get(prod.id) ?? prod.stockQuantity;
+      if (neededBase > availBase + 1e-6) {
+        insufficientStock.push(prod.name);
+        continue;
+      }
+      remainingBaseByProduct.set(prod.id, Math.max(0, availBase - neededBase));
 
       cartItems.push({
         lineKey: `${prod.id}:${matchedUnit?.id ?? 'base'}:q${idx}`,
@@ -274,7 +292,7 @@ export function QuotationsClient({
         unit: matchedUnit ? matchedUnit.unitName : prod.unit,
         baseUnit: prod.unit,
         productUnitId: matchedUnit?.id ?? null,
-        unitFactor: matchedUnit ? matchedUnit.conversionFactor : 1,
+        unitFactor: activeFactor,
         availableUnits: prod.productUnits,
         imageUrl: prod.imageUrl,
       });
@@ -283,8 +301,19 @@ export function QuotationsClient({
     if (brokenUnits.length > 0) {
       addToast(
         t(
-          `Cannot load quotation: packaging unit removed for ${brokenUnits.join(', ')}`,
-          `ထုပ်ပိုးမှုယူနစ် မရှိတော့သဖြင့် POS သို့ ထည့်မရပါ: ${brokenUnits.join(', ')}`
+          `Cannot load quotation: packaging unit changed or removed for ${brokenUnits.join(', ')}`,
+          `ထုပ်ပိုးမှုယူနစ် ပြောင်းလဲထားသည် သို့မဟုတ် မရှိတော့သဖြင့် POS သို့ ထည့်မရပါ: ${brokenUnits.join(', ')}`
+        ),
+        'error'
+      );
+      return;
+    }
+
+    if (insufficientStock.length > 0) {
+      addToast(
+        t(
+          `Cannot load quotation: insufficient stock for ${insufficientStock.join(', ')}`,
+          `လက်ကျန်မလုံလောက်သဖြင့် POS သို့ ထည့်မရပါ: ${insufficientStock.join(', ')}`
         ),
         'error'
       );
@@ -647,6 +676,7 @@ export function QuotationsClient({
                           type="number"
                           min="0"
                           className="input"
+                          disabled={!canOverridePrice}
                           value={row.unitPrice}
                           onChange={(e) =>
                             setRows((prev) =>
@@ -659,6 +689,7 @@ export function QuotationsClient({
                           type="number"
                           min="0"
                           className="input"
+                          disabled={!canOverridePrice}
                           value={row.discount}
                           onChange={(e) =>
                             setRows((prev) =>
@@ -689,6 +720,7 @@ export function QuotationsClient({
                     type="number"
                     min="0"
                     className="input"
+                    disabled={!canOverridePrice}
                     value={discountStr}
                     onChange={(e) => setDiscountStr(e.target.value)}
                   />

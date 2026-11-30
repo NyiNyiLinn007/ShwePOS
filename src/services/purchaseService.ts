@@ -1,5 +1,6 @@
 import prisma from '@/lib/prisma';
 import { ApiError, AuthUser } from '@/lib/apiAuth';
+import { hasCapability } from '@/lib/permissions';
 import { CreatePurchaseOrderInput } from '@/lib/validations';
 import { roundMoney, serializePrismaData, toNumber } from '@/lib/number';
 import {
@@ -18,7 +19,36 @@ export interface ListPurchaseOrdersFilters {
   endDate?: string | null;
 }
 
-export async function listPurchaseOrders(filters: ListPurchaseOrdersFilters) {
+function redactPurchaseOrder<
+  T extends {
+    subtotal: number;
+    discountAmount: number;
+    totalAmount: number;
+    paidAmount: number;
+    dueAmount: number;
+    items: Array<{ unitCost: number; total: number }>;
+  },
+>(po: T, canViewCost: boolean): T {
+  if (canViewCost) return po;
+  return {
+    ...po,
+    subtotal: 0,
+    discountAmount: 0,
+    totalAmount: 0,
+    paidAmount: 0,
+    dueAmount: 0,
+    items: po.items.map((item) => ({
+      ...item,
+      unitCost: 0,
+      total: 0,
+    })),
+  };
+}
+
+export async function listPurchaseOrders(
+  filters: ListPurchaseOrdersFilters,
+  canViewCost = true
+) {
   const where: Record<string, unknown> = {
     storeId: filters.storeId,
   };
@@ -61,13 +91,19 @@ export async function listPurchaseOrders(filters: ListPurchaseOrdersFilters) {
     take: 200,
   });
 
-  return serializePrismaData(orders);
+  return serializePrismaData(orders).map((po) => redactPurchaseOrder(po, canViewCost));
 }
 
 export async function createPurchaseOrder(
   input: CreatePurchaseOrderInput,
   user: AuthUser
 ) {
+  const canViewCost = hasCapability(
+    user.store.permissions,
+    'viewCostAndProfit',
+    user.store.isOwner
+  );
+
   const order = await prisma.$transaction(
     async (tx) => {
       const supplier = await tx.supplier.findFirst({
@@ -114,7 +150,9 @@ export async function createPurchaseOrder(
             400
           );
         }
-        const unitCost = roundMoney(item.unitCost);
+        const unitCost = canViewCost
+          ? roundMoney(item.unitCost)
+          : roundMoney(toNumber(product.costPrice));
         const lineTotal = roundMoney(unitCost * qty);
         subtotal = roundMoney(subtotal + lineTotal);
 
@@ -130,10 +168,12 @@ export async function createPurchaseOrder(
         });
       }
 
-      const discountAmount = roundMoney(Math.min(input.discountAmount || 0, subtotal));
+      const discountAmount = canViewCost
+        ? roundMoney(Math.min(input.discountAmount || 0, subtotal))
+        : 0;
       const totalAmount = roundMoney(Math.max(0, subtotal - discountAmount));
       const paidAmount =
-        input.paidAmount !== undefined
+        canViewCost && input.paidAmount !== undefined
           ? roundMoney(Math.min(Math.max(0, input.paidAmount), totalAmount))
           : input.paymentMethod === 'CREDIT'
             ? 0
@@ -185,7 +225,7 @@ export async function createPurchaseOrder(
           where: { id: item.productId },
           data: {
             stockQuantity: { increment: item.quantity },
-            costPrice: item.unitCost,
+            ...(canViewCost ? { costPrice: item.unitCost } : {}),
             ...(item.batchNumber ? { batchNumber: item.batchNumber } : {}),
             ...(item.expiryDate ? { expiryDate: item.expiryDate } : {}),
           },
@@ -244,10 +284,16 @@ export async function createPurchaseOrder(
     { maxWait: 10000, timeout: 15000 }
   );
 
-  return serializePrismaData(order);
+  return redactPurchaseOrder(serializePrismaData(order), canViewCost);
 }
 
 export async function cancelPurchaseOrder(id: string, user: AuthUser) {
+  const canViewCost = hasCapability(
+    user.store.permissions,
+    'viewCostAndProfit',
+    user.store.isOwner
+  );
+
   const cancelled = await prisma.$transaction(
     async (tx) => {
       const poMeta = await tx.purchaseOrder.findFirst({
@@ -259,7 +305,7 @@ export async function cancelPurchaseOrder(id: string, user: AuthUser) {
       }
 
       await tx.$executeRaw`SELECT 1 FROM "Supplier" WHERE "id" = ${poMeta.supplierId} AND "storeId" = ${user.storeId} FOR UPDATE`;
-      await tx.$executeRaw`SELECT 1 FROM "PurchaseOrder" WHERE "id" = ${id} AND "storeId" = ${user.storeId} FOR UPDATE`;
+      await tx.$executeRaw`SELECT 1 FROM "PurchaseOrder" WHERE "supplierId" = ${poMeta.supplierId} AND "storeId" = ${user.storeId} AND "status" = 'RECEIVED' FOR UPDATE`;
 
       const po = await tx.purchaseOrder.findFirst({
         where: { id, storeId: user.storeId },
@@ -276,9 +322,51 @@ export async function cancelPurchaseOrder(id: string, user: AuthUser) {
         throw new ApiError('Purchase order is already cancelled', 409);
       }
 
+      // Compute any post-creation AP debt repayments (repaySupplierDebt) FIFO-applied onto this PO (C-6)
+      const currentPoDue = roundMoney(toNumber(po.dueAmount));
+      const currentPoPaid = roundMoney(toNumber(po.paidAmount));
+      const supplierCreditBalance = roundMoney(toNumber(po.supplier.creditBalance));
+
+      const creationAudit = await tx.auditLog.findFirst({
+        where: {
+          storeId: user.storeId,
+          entityType: 'PURCHASE_ORDER',
+          entityId: po.id,
+          action: 'PURCHASE_ORDER_CREATED',
+        },
+        select: { metadata: true },
+        orderBy: { createdAt: 'asc' },
+      });
+
+      let repaidCreditOnPo = 0;
+      const metaObj =
+        creationAudit?.metadata && typeof creationAudit.metadata === 'object'
+          ? (creationAudit.metadata as Record<string, unknown>)
+          : null;
+      if (metaObj && typeof metaObj.dueAmount === 'number' && Number.isFinite(metaObj.dueAmount)) {
+        const initialDue = roundMoney(metaObj.dueAmount);
+        repaidCreditOnPo = roundMoney(Math.max(0, initialDue - currentPoDue));
+      } else if (po.paymentMethod === 'CREDIT' && currentPoPaid > 0) {
+        const paymentsAgg = await tx.supplierPayment.aggregate({
+          where: { storeId: user.storeId, supplierId: po.supplierId },
+          _sum: { amount: true },
+        });
+        const totalSupplierPayments = roundMoney(toNumber(paymentsAgg._sum.amount));
+        repaidCreditOnPo = roundMoney(Math.min(currentPoPaid, totalSupplierPayments));
+      }
+
+      const totalCreditReversal = roundMoney(currentPoDue + repaidCreditOnPo);
+      if (repaidCreditOnPo > 0 && supplierCreditBalance + 0.005 < totalCreditReversal) {
+        throw new ApiError(
+          `Cannot cancel ${po.poNumber}: ${repaidCreditOnPo} K has already been paid to ${po.supplier.name} via supplier debt repayment with insufficient remaining payable balance (${supplierCreditBalance} K) to reallocate.`,
+          409
+        );
+      }
+
+      const nextCancelledPaid = roundMoney(Math.max(0, currentPoPaid - repaidCreditOnPo));
       const claimed = await tx.purchaseOrder.updateMany({
         where: { id, storeId: user.storeId, status: 'RECEIVED' },
-        data: { status: 'CANCELLED', dueAmount: 0 },
+        data: { status: 'CANCELLED', dueAmount: 0, paidAmount: nextCancelledPaid },
       });
       if (claimed.count === 0) {
         throw new ApiError('Purchase order was already cancelled', 409);
@@ -362,9 +450,7 @@ export async function cancelPurchaseOrder(id: string, user: AuthUser) {
         });
       }
 
-      const dueToReverse = roundMoney(
-        Math.min(toNumber(po.supplier.creditBalance), toNumber(po.dueAmount))
-      );
+      const dueToReverse = roundMoney(Math.min(supplierCreditBalance, totalCreditReversal));
       if (dueToReverse > 0) {
         const reversed = await tx.supplier.updateMany({
           where: { id: po.supplierId, storeId: user.storeId, creditBalance: { gte: dueToReverse } },
@@ -375,6 +461,35 @@ export async function cancelPurchaseOrder(id: string, user: AuthUser) {
             'Supplier payable balance changed concurrently. Please retry.',
             409
           );
+        }
+      }
+
+      if (repaidCreditOnPo > 0) {
+        const remainingUnpaidPos = await tx.purchaseOrder.findMany({
+          where: {
+            storeId: user.storeId,
+            supplierId: po.supplierId,
+            status: 'RECEIVED',
+            id: { not: po.id },
+            dueAmount: { gt: 0 },
+          },
+          select: { id: true, paidAmount: true, dueAmount: true },
+          orderBy: { createdAt: 'asc' },
+        });
+
+        let remainingToReallocate = repaidCreditOnPo;
+        for (const otherPo of remainingUnpaidPos) {
+          if (remainingToReallocate <= 0) break;
+          const otherDue = roundMoney(toNumber(otherPo.dueAmount));
+          const applied = roundMoney(Math.min(otherDue, remainingToReallocate));
+          await tx.purchaseOrder.update({
+            where: { id: otherPo.id },
+            data: {
+              dueAmount: roundMoney(Math.max(0, otherDue - applied)),
+              paidAmount: roundMoney(toNumber(otherPo.paidAmount) + applied),
+            },
+          });
+          remainingToReallocate = roundMoney(remainingToReallocate - applied);
         }
       }
 
@@ -405,6 +520,7 @@ export async function cancelPurchaseOrder(id: string, user: AuthUser) {
             poNumber: po.poNumber,
             supplierName: po.supplier.name,
             reversedPayable: dueToReverse,
+            reallocatedRepayment: repaidCreditOnPo,
           },
         },
         tx
@@ -415,5 +531,5 @@ export async function cancelPurchaseOrder(id: string, user: AuthUser) {
     { maxWait: 10000, timeout: 15000 }
   );
 
-  return serializePrismaData(cancelled);
+  return redactPurchaseOrder(serializePrismaData(cancelled), canViewCost);
 }

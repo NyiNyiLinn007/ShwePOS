@@ -8,6 +8,7 @@ import {
   parseMyanmarDateBoundary,
   roundQuantity,
 } from '@/lib/utils';
+import { canViewAllStoreSales, hasModulePermission } from '@/lib/permissions';
 import type { VerifiedPageSession } from '@/lib/pageAuth';
 import DashboardClient from '@/components/dashboard/DashboardClient';
 import { toNumber } from '@/lib/number';
@@ -30,8 +31,14 @@ function getMyanmarDaysAheadEnd(daysAhead: number): Date {
 
 export async function DashboardServerView({ session }: { session: VerifiedPageSession }) {
   const storeId = session.user.storeId;
-  const isCashier = session.user.role === 'CASHIER';
-  const saleScope = isCashier ? { storeId, userId: session.user.id } : { storeId };
+  const perms = session.user.store.permissions;
+  const isOwner = session.user.store.isOwner;
+  const canViewSalesHistory = hasModulePermission(perms, 'sales', 'view', isOwner);
+  const canViewReports = hasModulePermission(perms, 'reports', 'view', isOwner);
+  const canViewSales = canViewSalesHistory || canViewReports;
+  const canViewAllSales = canViewAllStoreSales(perms, isOwner, session.user.store.roleSystemKey);
+  const canViewInventory = hasModulePermission(perms, 'inventory', 'view', isOwner);
+  const saleScope = canViewAllSales ? { storeId } : { storeId, userId: session.user.id };
   const { start: todayStart, end: todayEnd } = getTodayRange();
   const thirtyDaysFromNow = getMyanmarDaysAheadEnd(30);
   const thirtyDaysAgo = getMyanmarDaysAgoStart(30);
@@ -45,23 +52,25 @@ export async function DashboardServerView({ session }: { session: VerifiedPageSe
     topProductsRaw,
     last7DaysSales,
   ] = await Promise.all([
-    prisma.sale.findMany({
-      where: {
-        ...saleScope,
-        createdAt: { gte: todayStart, lte: todayEnd },
-        status: { in: ACTIVE_SALE_STATUSES },
-      },
-      select: {
-        id: true,
-        invoiceNumber: true,
-        totalAmount: true,
-        paymentMethod: true,
-        createdAt: true,
-        customer: { select: { name: true } },
-        _count: { select: { items: true } },
-      },
-      orderBy: { createdAt: 'desc' },
-    }),
+    canViewSales
+      ? prisma.sale.findMany({
+          where: {
+            ...saleScope,
+            createdAt: { gte: todayStart, lte: todayEnd },
+            status: { in: ACTIVE_SALE_STATUSES },
+          },
+          select: {
+            id: true,
+            invoiceNumber: true,
+            totalAmount: true,
+            paymentMethod: true,
+            createdAt: true,
+            customer: { select: { name: true } },
+            _count: { select: { items: true } },
+          },
+          orderBy: { createdAt: 'desc' },
+        })
+      : Promise.resolve([]),
     prisma.product.count({
       where: { storeId, isActive: true },
     }),
@@ -96,79 +105,83 @@ export async function DashboardServerView({ session }: { session: VerifiedPageSe
       ORDER BY "stockQuantity" ASC, "expiryDate" ASC NULLS LAST
       LIMIT 8
     `,
-    prisma.$queryRaw<
-      Array<{
-        productId: string;
-        productName: string;
-        totalQuantity: number;
-        totalRevenue: number;
-      }>
-    >`
-      WITH line_net AS (
-        SELECT
-          si."saleId",
-          si."productId",
-          GREATEST(0, si."quantity" - si."refundedQuantity") * COALESCE(NULLIF(si."unitFactor", 0), 1) AS net_qty,
-          CASE
-            WHEN si."quantity" > 0 THEN si."total" * (GREATEST(0, si."quantity" - si."refundedQuantity") / si."quantity")
-            ELSE 0
-          END AS item_net_total
-        FROM "SaleItem" si
-        INNER JOIN "Sale" s ON s."id" = si."saleId"
-        WHERE s."storeId" = ${storeId}
-          AND s."status" IN ('COMPLETED', 'PARTIALLY_REFUNDED')
-          AND s."createdAt" >= ${thirtyDaysAgo}
-          AND GREATEST(0, si."quantity" - si."refundedQuantity") > 0
-          ${isCashier ? Prisma.sql`AND s."userId" = ${session.user.id}` : Prisma.empty}
-      ),
-      sale_totals AS (
-        SELECT
-          ln."saleId",
-          SUM(ln.item_net_total) AS sum_item_net,
-          CASE
-            WHEN s."taxAmount" > 0 AND s."totalAmount" > 0 THEN
-              GREATEST(
-                0,
-                s."totalAmount" - (
-                  s."taxAmount" * (
-                    s."totalAmount" / GREATEST(s."totalAmount", s."subtotal" - s."discountAmount" + s."taxAmount")
+    canViewSales
+      ? prisma.$queryRaw<
+          Array<{
+            productId: string;
+            productName: string;
+            totalQuantity: number;
+            totalRevenue: number;
+          }>
+        >`
+          WITH line_net AS (
+            SELECT
+              si."saleId",
+              si."productId",
+              GREATEST(0, si."quantity" - si."refundedQuantity") * COALESCE(NULLIF(si."unitFactor", 0), 1) AS net_qty,
+              CASE
+                WHEN si."quantity" > 0 THEN si."total" * (GREATEST(0, si."quantity" - si."refundedQuantity") / si."quantity")
+                ELSE 0
+              END AS item_net_total
+            FROM "SaleItem" si
+            INNER JOIN "Sale" s ON s."id" = si."saleId"
+            WHERE s."storeId" = ${storeId}
+              AND s."status" IN ('COMPLETED', 'PARTIALLY_REFUNDED')
+              AND s."createdAt" >= ${thirtyDaysAgo}
+              AND GREATEST(0, si."quantity" - si."refundedQuantity") > 0
+              ${!canViewAllSales ? Prisma.sql`AND s."userId" = ${session.user.id}` : Prisma.empty}
+          ),
+          sale_totals AS (
+            SELECT
+              ln."saleId",
+              SUM(ln.item_net_total) AS sum_item_net,
+              CASE
+                WHEN s."taxAmount" > 0 AND s."totalAmount" > 0 THEN
+                  GREATEST(
+                    0,
+                    s."totalAmount" - (
+                      s."taxAmount" * (
+                        s."totalAmount" / GREATEST(s."totalAmount", s."subtotal" - s."discountAmount" + s."taxAmount")
+                      )
+                    )
                   )
-                )
-              )
-            ELSE GREATEST(0, s."totalAmount")
-          END AS sale_net_ex_tax
-        FROM line_net ln
-        INNER JOIN "Sale" s ON s."id" = ln."saleId"
-        GROUP BY ln."saleId", s."totalAmount", s."taxAmount", s."subtotal", s."discountAmount"
-      )
-      SELECT
-        ln."productId",
-        COALESCE(p."name", 'Unknown Product') AS "productName",
-        ROUND(SUM(ln.net_qty)::numeric, 3)::float8 AS "totalQuantity",
-        ROUND(SUM(
-          CASE
-            WHEN st.sum_item_net > 0 THEN ln.item_net_total * (st.sale_net_ex_tax / st.sum_item_net)
-            ELSE 0
-          END
-        )::numeric, 0)::float8 AS "totalRevenue"
-      FROM line_net ln
-      INNER JOIN sale_totals st ON st."saleId" = ln."saleId"
-      LEFT JOIN "Product" p ON p."id" = ln."productId"
-      GROUP BY ln."productId", p."name"
-      ORDER BY "totalRevenue" DESC
-      LIMIT 5
-    `,
-    prisma.sale.findMany({
-      where: {
-        ...saleScope,
-        createdAt: { gte: sevenDaysAgo },
-        status: { in: ACTIVE_SALE_STATUSES },
-      },
-      select: {
-        totalAmount: true,
-        createdAt: true,
-      },
-    }),
+                ELSE GREATEST(0, s."totalAmount")
+              END AS sale_net_ex_tax
+            FROM line_net ln
+            INNER JOIN "Sale" s ON s."id" = ln."saleId"
+            GROUP BY ln."saleId", s."totalAmount", s."taxAmount", s."subtotal", s."discountAmount"
+          )
+          SELECT
+            ln."productId",
+            COALESCE(p."name", 'Unknown Product') AS "productName",
+            ROUND(SUM(ln.net_qty)::numeric, 3)::float8 AS "totalQuantity",
+            ROUND(SUM(
+              CASE
+                WHEN st.sum_item_net > 0 THEN ln.item_net_total * (st.sale_net_ex_tax / st.sum_item_net)
+                ELSE 0
+              END
+            )::numeric, 0)::float8 AS "totalRevenue"
+          FROM line_net ln
+          INNER JOIN sale_totals st ON st."saleId" = ln."saleId"
+          LEFT JOIN "Product" p ON p."id" = ln."productId"
+          GROUP BY ln."productId", p."name"
+          ORDER BY "totalRevenue" DESC
+          LIMIT 5
+        `
+      : Promise.resolve([]),
+    canViewSales
+      ? prisma.sale.findMany({
+          where: {
+            ...saleScope,
+            createdAt: { gte: sevenDaysAgo },
+            status: { in: ACTIVE_SALE_STATUSES },
+          },
+          select: {
+            totalAmount: true,
+            createdAt: true,
+          },
+        })
+      : Promise.resolve([]),
   ]);
 
   const todayRevenue = todaySales.reduce((sum, sale) => sum + toNumber(sale.totalAmount), 0);
@@ -222,6 +235,10 @@ export async function DashboardServerView({ session }: { session: VerifiedPageSe
   return (
     <DashboardClient
       role={session.user.role}
+      roleName={session.user.store.roleName}
+      canViewSales={canViewSales}
+      canViewSalesHistory={canViewSalesHistory}
+      canViewInventory={canViewInventory}
       todayRevenue={todayRevenue}
       totalSales={totalSalesToday}
       totalProducts={totalProducts}

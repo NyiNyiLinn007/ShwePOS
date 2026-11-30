@@ -231,7 +231,7 @@ export function StoreSwitcher({ activeStore, stores, collapsed }: StoreSwitcherP
                         {s.name}
                       </div>
                       <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-                        {s.roleName} · {s.planCode}
+                        {s.roleName} · {s.effectivePlanCode || s.planCode}
                       </div>
                     </div>
                     {isCurrent && <Check size={14} style={{ color: 'var(--primary)', flexShrink: 0 }} />}

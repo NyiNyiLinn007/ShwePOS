@@ -141,7 +141,7 @@ export class ApiError extends Error {
  * Get authenticated user + verified active store + StoreRole permissions from DB.
  * Throws ApiError(401) if unauthenticated/expired or ApiError(403) if store suspended/missing.
  */
-export async function requireAuth(): Promise<AuthUser> {
+export async function requireAuth(options?: { allowEmptyStore?: boolean }): Promise<AuthUser> {
   const session = await auth();
   if (!session?.user?.id) {
     throw new ApiError('Authentication required', 401);
@@ -161,6 +161,14 @@ export async function requireAuth(): Promise<AuthUser> {
   }
   if (resolved.status === 'suspended' || resolved.status === 'no_store') {
     throw new ApiError(resolved.reason, 403);
+  }
+
+  if (!options?.allowEmptyStore && !resolved.user.storeId) {
+    throw new ApiError(
+      'No active store selected or your store is currently suspended.',
+      403,
+      'NO_ACTIVE_STORE'
+    );
   }
 
   return resolved.user;
@@ -261,7 +269,7 @@ export async function requireCapability(capability: CapabilityKey): Promise<Auth
  * Require Platform Super Admin privileges (/api/admin/*).
  */
 export async function requirePlatformAdmin(): Promise<AuthUser> {
-  const user = await requireAuth();
+  const user = await requireAuth({ allowEmptyStore: true });
   if (!user.isPlatformAdmin) {
     throw new ApiError('Platform administrator access required', 403);
   }

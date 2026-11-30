@@ -11,6 +11,7 @@ import {
   MODULE_DEFINITIONS,
   OWNER_PERMISSIONS,
   VIEW_ONLY_PERMISSIONS,
+  isPermissionSubset,
   normalizeRolePermissions,
   type CapabilityKey,
   type ModuleKey,
@@ -34,6 +35,8 @@ export interface StoreRoleRecord {
 
 interface StoreRolesSectionProps {
   roles: StoreRoleRecord[];
+  isStoreOwner?: boolean;
+  operatorPermissions?: RolePermissions;
   canEditRoles: boolean;
   canDeleteRoles: boolean;
   canUseCustomRoles?: boolean;
@@ -51,6 +54,8 @@ const GROUP_LABELS: Record<string, { en: string; mm: string }> = {
 
 export function StoreRolesSection({
   roles,
+  isStoreOwner = true,
+  operatorPermissions = OWNER_PERMISSIONS,
   canEditRoles,
   canDeleteRoles,
   canUseCustomRoles = true,
@@ -59,6 +64,13 @@ export function StoreRolesSection({
 }: StoreRolesSectionProps) {
   const { t, language } = useI18n();
   const { addToast } = useToast();
+  const normalizedOperatorPerms = normalizeRolePermissions(operatorPermissions);
+
+  const canModifyRole = (role: StoreRoleRecord) => {
+    if (role.systemKey === 'OWNER') return false;
+    if (isStoreOwner) return true;
+    return isPermissionSubset(normalizeRolePermissions(role.permissions), normalizedOperatorPerms);
+  };
 
   const [showModal, setShowModal] = useState(false);
   const [editingRole, setEditingRole] = useState<StoreRoleRecord | null>(null);
@@ -124,7 +136,28 @@ export function StoreRolesSection({
   }
 
   function applyPreset(preset: RolePermissions) {
-    setPermissions(normalizeRolePermissions(preset));
+    const normalized = normalizeRolePermissions(preset);
+    if (isStoreOwner) {
+      setPermissions(normalized);
+      return;
+    }
+    const clamped: RolePermissions = {
+      modules: { ...normalized.modules },
+      capabilities: { ...normalized.capabilities },
+    };
+    for (const def of MODULE_DEFINITIONS) {
+      const m = clamped.modules[def.key];
+      const ceil = normalizedOperatorPerms.modules[def.key];
+      const edit = m.edit && ceil.edit;
+      const del = m.delete && ceil.delete;
+      const view = (m.view && ceil.view) || edit || del;
+      clamped.modules[def.key] = { view, edit, delete: del };
+    }
+    for (const cap of CAPABILITY_DEFINITIONS) {
+      clamped.capabilities[cap.key] =
+        clamped.capabilities[cap.key] && normalizedOperatorPerms.capabilities[cap.key];
+    }
+    setPermissions(clamped);
   }
 
   async function handleSave() {
@@ -210,6 +243,7 @@ export function StoreRolesSection({
           <PlanUpgradeGate
             feature="customRoles"
             currentPlanCode={currentPlanCode}
+            canManageBilling={isStoreOwner}
             compact
           />
         </div>
@@ -290,7 +324,7 @@ export function StoreRolesSection({
                   </span>
                 </div>
                 <div style={{ display: 'flex', gap: 4 }}>
-                  {canEditRoles && !isOwner && (
+                  {canEditRoles && !isOwner && canModifyRole(role) && (
                     <button
                       className="btn btn-ghost btn-sm"
                       onClick={() => openEdit(role)}
@@ -299,7 +333,7 @@ export function StoreRolesSection({
                       <Pencil size={14} strokeWidth={1.75} />
                     </button>
                   )}
-                  {canDeleteRoles && !isSystem && (
+                  {canDeleteRoles && !isSystem && canModifyRole(role) && (
                     <button
                       className="btn btn-ghost btn-sm"
                       onClick={() => setDeleteTarget(role)}
@@ -476,6 +510,7 @@ export function StoreRolesSection({
                           </tr>
                           {items.map((mod) => {
                             const perm = permissions.modules[mod.key];
+                            const ceil = normalizedOperatorPerms.modules[mod.key];
                             return (
                               <tr key={mod.key}>
                                 <td style={{ fontWeight: 500, fontSize: 'var(--text-sm)' }}>
@@ -485,7 +520,7 @@ export function StoreRolesSection({
                                   <input
                                     type="checkbox"
                                     checked={perm.view}
-                                    disabled={isLockedOwner}
+                                    disabled={isLockedOwner || (!isStoreOwner && !ceil.view)}
                                     onChange={(e) =>
                                       toggleModuleAction(mod.key, 'view', e.target.checked)
                                     }
@@ -495,7 +530,7 @@ export function StoreRolesSection({
                                   <input
                                     type="checkbox"
                                     checked={perm.edit}
-                                    disabled={isLockedOwner}
+                                    disabled={isLockedOwner || (!isStoreOwner && !ceil.edit)}
                                     onChange={(e) =>
                                       toggleModuleAction(mod.key, 'edit', e.target.checked)
                                     }
@@ -505,7 +540,7 @@ export function StoreRolesSection({
                                   <input
                                     type="checkbox"
                                     checked={perm.delete}
-                                    disabled={isLockedOwner}
+                                    disabled={isLockedOwner || (!isStoreOwner && !ceil.delete)}
                                     onChange={(e) =>
                                       toggleModuleAction(mod.key, 'delete', e.target.checked)
                                     }
@@ -534,37 +569,41 @@ export function StoreRolesSection({
                   {t('Sensitive POS & Financial Permissions', 'အရေးကြီး POS နှင့် ငွေကြေးခွင့်ပြုချက်များ')}
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 'var(--space-sm)' }}>
-                  {CAPABILITY_DEFINITIONS.map((cap) => (
-                    <label
-                      key={cap.key}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'flex-start',
-                        gap: 8,
-                        padding: 8,
-                        borderRadius: 'var(--radius-sm)',
-                        background: 'var(--bg-primary)',
-                        border: '1px solid var(--border-subtle)',
-                        cursor: isLockedOwner ? 'default' : 'pointer',
-                      }}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={permissions.capabilities[cap.key]}
-                        disabled={isLockedOwner}
-                        onChange={(e) => toggleCapability(cap.key, e.target.checked)}
-                        style={{ marginTop: 3 }}
-                      />
-                      <div>
-                        <div style={{ fontWeight: 600, fontSize: 'var(--text-sm)' }}>
-                          {language === 'mm' ? cap.labelMm : cap.labelEn}
+                  {CAPABILITY_DEFINITIONS.map((cap) => {
+                    const capAllowed = isStoreOwner || normalizedOperatorPerms.capabilities[cap.key];
+                    return (
+                      <label
+                        key={cap.key}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          gap: 8,
+                          padding: 8,
+                          borderRadius: 'var(--radius-sm)',
+                          background: 'var(--bg-primary)',
+                          border: '1px solid var(--border-subtle)',
+                          cursor: isLockedOwner || !capAllowed ? 'default' : 'pointer',
+                          opacity: capAllowed ? 1 : 0.6,
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={permissions.capabilities[cap.key]}
+                          disabled={isLockedOwner || !capAllowed}
+                          onChange={(e) => toggleCapability(cap.key, e.target.checked)}
+                          style={{ marginTop: 3 }}
+                        />
+                        <div>
+                          <div style={{ fontWeight: 600, fontSize: 'var(--text-sm)' }}>
+                            {language === 'mm' ? cap.labelMm : cap.labelEn}
+                          </div>
+                          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
+                            {language === 'mm' ? cap.descriptionMm : cap.descriptionEn}
+                          </div>
                         </div>
-                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
-                          {language === 'mm' ? cap.descriptionMm : cap.descriptionEn}
-                        </div>
-                      </div>
-                    </label>
-                  ))}
+                      </label>
+                    );
+                  })}
                 </div>
               </div>
             </div>

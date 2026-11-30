@@ -47,8 +47,7 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
     );
     const serialized = serializePrismaData(product);
     if (!canViewCost) {
-      const { costPrice: _omit, ...rest } = serialized;
-      return NextResponse.json(rest);
+      return NextResponse.json({ ...serialized, costPrice: 0 });
     }
 
     return NextResponse.json(serialized);
@@ -430,8 +429,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
 
     const serialized = serializePrismaData(product);
     if (!canViewCost) {
-      const { costPrice: _omit, ...rest } = serialized;
-      return NextResponse.json(rest);
+      return NextResponse.json({ ...serialized, costPrice: 0 });
     }
 
     return NextResponse.json(serialized);
@@ -472,9 +470,15 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
       },
     });
 
+    const canViewCost = hasCapability(
+      user.store.permissions,
+      'viewCostAndProfit',
+      user.store.isOwner
+    );
+    const serialized = serializePrismaData(product);
     return NextResponse.json({
       message: 'Product deactivated successfully',
-      product: serializePrismaData(product),
+      product: canViewCost ? serialized : { ...serialized, costPrice: 0 },
     });
   } catch (error) {
     return handleApiError(error, 'Failed to delete product');

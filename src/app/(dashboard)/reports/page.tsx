@@ -30,6 +30,7 @@ export default async function ReportsPage() {
       canViewCostAndProfit={canViewCostAndProfit}
       canExportData={canExportData}
       canCreatePurchase={canCreatePurchase}
+      canManageBilling={session.user.store.isOwner}
       currentPlanCode={session.user.store.effectivePlanCode}
     />
   );

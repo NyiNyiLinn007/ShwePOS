@@ -292,6 +292,7 @@ export default function POSClient({
 
   // Broadcast cart / completed state to dual-screen Customer Display (/pos/display)
   useEffect(() => {
+    if (!canUseCustomerDisplay) return;
     if (showPayment) return; // PaymentModal manages QR broadcast while open
     if (receiptData) {
       broadcastCustomerDisplay(
@@ -394,6 +395,7 @@ export default function POSClient({
     cartPromoCode,
     activePromotions,
     canUsePromotions,
+    canUseCustomerDisplay,
     taxRate,
     receiptData,
     showPayment,
@@ -520,9 +522,12 @@ export default function POSClient({
       }
       if (e.key === 'F8') {
         e.preventDefault();
+        if (!canSell) return;
         const items = useCartStore.getState().items;
         if (items.length > 0 && !showPayment && !receiptData) {
-          void refreshActivePromotions();
+          if (canUsePromotions) {
+            void refreshActivePromotions();
+          }
           setFocusPaymentCustomer(true);
           setShowPayment(true);
         }
@@ -530,9 +535,12 @@ export default function POSClient({
       }
       if (e.key === 'F9' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
         e.preventDefault();
+        if (!canSell) return;
         const items = useCartStore.getState().items;
         if (items.length > 0 && !showPayment && !receiptData) {
-          void refreshActivePromotions();
+          if (canUsePromotions) {
+            void refreshActivePromotions();
+          }
           setFocusPaymentCustomer(false);
           setShowPayment(true);
         }
@@ -568,6 +576,8 @@ export default function POSClient({
       showFailedQueueModal,
       showShortcutsModal,
       receiptData,
+      canSell,
+      canUsePromotions,
       refreshActivePromotions,
       addToast,
       t,
@@ -1150,6 +1160,7 @@ export default function POSClient({
           canUseLoyaltyPoints={canUseLoyaltyPoints}
           canUsePromotions={canUsePromotions}
           canUseQuotations={canUseQuotations}
+          canUseCustomerDisplay={canUseCustomerDisplay}
           canOverridePrice={canOverridePrice}
         />
       )}

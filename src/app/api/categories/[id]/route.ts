@@ -52,10 +52,22 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
 
     const target = await prisma.category.findFirst({
       where: { id, storeId: user.storeId },
-      select: { id: true },
+      select: { id: true, isActive: true },
     });
     if (!target) {
       return NextResponse.json({ error: 'Category not found' }, { status: 404 });
+    }
+
+    if (
+      parsed.data.isActive === false &&
+      target.isActive === true &&
+      !user.store.isOwner &&
+      !user.store.permissions.modules.categories.delete
+    ) {
+      return NextResponse.json(
+        { error: 'Insufficient permissions to deactivate categories' },
+        { status: 403 }
+      );
     }
 
     if (parsed.data.slug) {

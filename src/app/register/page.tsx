@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAppStore } from '@/lib/store';
@@ -32,6 +32,37 @@ export default function RegisterPage() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [trialOffer, setTrialOffer] = useState<{
+    planCode: string;
+    days: number;
+    canSelfRegister: boolean;
+    maintenanceMode: boolean;
+  }>({
+    planCode: 'PRO',
+    days: 14,
+    canSelfRegister: true,
+    maintenanceMode: false,
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/plans/public', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!cancelled && json) {
+          setTrialOffer({
+            planCode: json.trial?.planCode ?? 'PRO',
+            days: typeof json.trial?.days === 'number' ? json.trial.days : 0,
+            canSelfRegister: json.canSelfRegister !== false,
+            maintenanceMode: Boolean(json.maintenanceMode),
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -41,11 +72,17 @@ export default function RegisterPage() {
       setError(t('Please complete all required fields.', 'လိုအပ်သော အချက်အလက်အားလုံး ဖြည့်စွက်ပါ။'));
       return;
     }
-    if (password.length < 8) {
+    if (
+      password.length < 8 ||
+      password.length > 72 ||
+      !password.trim() ||
+      !/[A-Za-z]/.test(password) ||
+      !/[0-9]/.test(password)
+    ) {
       setError(
         t(
-          'Password must be at least 8 characters.',
-          'စကားဝှက်သည် အနည်းဆုံး စာလုံး ၈ လုံး ရှိရပါမည်။'
+          'Password must be 8–72 characters and include both letters and numbers.',
+          'စကားဝှက်သည် စာလုံး ၈ လုံးမှ ၇၂ လုံးအတွင်းရှိပြီး အင်္ဂလိပ်စာလုံးနှင့် ဂဏန်း ပါဝင်ရပါမည်။'
         )
       );
       return;
@@ -127,10 +164,28 @@ export default function RegisterPage() {
           <div style={{ marginTop: 8 }}>
             <span className="badge badge-primary" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
               <Sparkles size={12} />
-              {t('Includes 14-Day Free Pro Trial', '၁၄ ရက် အခမဲ့ Pro အစမ်းသုံး ပါဝင်သည်')}
+              {trialOffer.days > 0
+                ? language === 'mm'
+                  ? `${trialOffer.days} ရက် အခမဲ့ ${trialOffer.planCode} အစမ်းသုံး ပါဝင်သည်`
+                  : `Includes ${trialOffer.days}-Day Free ${trialOffer.planCode} Trial`
+                : t('Free Starter Plan Included', 'အခမဲ့ Starter Plan ပါဝင်သည်')}
             </span>
           </div>
         </div>
+
+        {!trialOffer.canSelfRegister && (
+          <div className="login-error animate-fade-in" role="alert">
+            {trialOffer.maintenanceMode
+              ? t(
+                  'ShwePOS is currently undergoing scheduled maintenance. New signups are temporarily paused.',
+                  'ShwePOS စနစ် ပြုပြင်ထိန်းသိမ်းမှု ပြုလုပ်နေသဖြင့် အကောင့်အသစ်ဖွင့်ခြင်း ခေတ္တရပ်နားထားပါသည်။'
+                )
+              : t(
+                  'Public registration is currently paused by the platform administrator.',
+                  'အကောင့်အသစ် ကိုယ်တိုင်ဖွင့်ခြင်းကို ခေတ္တရပ်နားထားပါသည်။'
+                )}
+          </div>
+        )}
 
         {error && (
           <div className="login-error animate-fade-in" role="alert">
@@ -265,12 +320,16 @@ export default function RegisterPage() {
           <button
             type="submit"
             className="btn btn-primary btn-lg"
-            disabled={submitting}
+            disabled={submitting || !trialOffer.canSelfRegister}
             style={{ width: '100%', justifyContent: 'center' }}
           >
             {submitting
               ? t('Creating your store...', 'ဆိုင်အကောင့် ဖန်တီးနေသည်...')
-              : t('Start 14-Day Free Pro Trial', '၁၄ ရက် အခမဲ့ Pro အစမ်းသုံး စတင်မည်')}
+              : trialOffer.days > 0
+                ? language === 'mm'
+                  ? `${trialOffer.days} ရက် အခမဲ့ ${trialOffer.planCode} အစမ်းသုံး စတင်မည်`
+                  : `Start ${trialOffer.days}-Day Free ${trialOffer.planCode} Trial`
+                : t('Create Free Store', 'အခမဲ့ ဆိုင်အသစ်ဖွင့်မည်')}
           </button>
         </form>
 

@@ -88,7 +88,12 @@ export function calculateSinglePromotionDiscount(
     case 'PERCENT_OFF': {
       if (eligibleSubtotal <= 0 || promo.discountValue <= 0) return 0;
       const pct = Math.min(100, Math.max(0, promo.discountValue));
-      return roundMmk(Math.min(eligibleSubtotal, (eligibleSubtotal * pct) / 100));
+      const scaledEligibleSubtotal =
+        totalCartNet > 0
+          ? roundMmk((eligibleSubtotal * postCartDiscountSpend) / totalCartNet)
+          : 0;
+      if (scaledEligibleSubtotal <= 0) return 0;
+      return roundMmk(Math.min(scaledEligibleSubtotal, (scaledEligibleSubtotal * pct) / 100));
     }
     case 'FIXED_OFF': {
       if (eligibleSubtotal <= 0 || promo.discountValue <= 0) return 0;

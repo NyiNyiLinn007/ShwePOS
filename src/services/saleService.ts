@@ -387,7 +387,27 @@ export async function createSale(
           }
 
           const nowTs = new Date();
-          let approvedQuotationPrices: Map<string, Set<number>> | null = null;
+          let effectiveEvalTs = nowTs;
+          if (clientSaleId && input.offlineSoldAt) {
+            const parsedOfflineTs = new Date(input.offlineSoldAt);
+            if (!Number.isNaN(parsedOfflineTs.getTime())) {
+              const minAllowed = nowTs.getTime() - 30 * 86_400_000;
+              const maxAllowed = nowTs.getTime() + 5 * 60_000;
+              const clampedMs = Math.min(
+                maxAllowed,
+                Math.max(minAllowed, parsedOfflineTs.getTime())
+              );
+              effectiveEvalTs = new Date(clampedMs);
+            }
+          }
+
+          interface QuotedLineBucket {
+            origQty: number;
+            remainingQty: number;
+            unitPrice: number;
+            lineDiscount: number;
+          }
+          let approvedQuotationBuckets: Map<string, QuotedLineBucket[]> | null = null;
           let approvedQuotationDiscount = 0;
 
           if (quotationId) {
@@ -396,7 +416,7 @@ export async function createSale(
                 id: quotationId,
                 storeId: user.storeId,
                 status: { in: ['DRAFT', 'SENT', 'ACCEPTED'] },
-                validUntil: { gte: nowTs },
+                validUntil: { gte: effectiveEvalTs },
               },
               select: {
                 id: true,
@@ -404,8 +424,10 @@ export async function createSale(
                 items: {
                   select: {
                     productId: true,
+                    quantity: true,
                     unitFactor: true,
                     unitPrice: true,
+                    discount: true,
                   },
                 },
               },
@@ -417,12 +439,18 @@ export async function createSale(
               );
             }
             approvedQuotationDiscount = roundMmk(toNumber(approvedQuote.discountAmount));
-            approvedQuotationPrices = new Map<string, Set<number>>();
+            approvedQuotationBuckets = new Map<string, QuotedLineBucket[]>();
             for (const qItem of approvedQuote.items) {
               const qKey = `${qItem.productId}:${roundQuantity(toNumber(qItem.unitFactor))}`;
-              const bucket = approvedQuotationPrices.get(qKey) ?? new Set<number>();
-              bucket.add(roundMmk(toNumber(qItem.unitPrice)));
-              approvedQuotationPrices.set(qKey, bucket);
+              const origQty = roundQuantity(toNumber(qItem.quantity));
+              const list = approvedQuotationBuckets.get(qKey) ?? [];
+              list.push({
+                origQty,
+                remainingQty: origQty,
+                unitPrice: roundMmk(toNumber(qItem.unitPrice)),
+                lineDiscount: roundMmk(toNumber(qItem.discount)),
+              });
+              approvedQuotationBuckets.set(qKey, list);
             }
           }
 
@@ -494,9 +522,22 @@ export async function createSale(
             const sellingPrice =
               item.unitPrice !== undefined ? roundMmk(item.unitPrice) : roundMmk(catalogPrice);
             const quoteKey = `${product.id}:${roundQuantity(unitFactor)}`;
-            const matchesApprovedQuotePrice = Boolean(
-              approvedQuotationPrices?.get(quoteKey)?.has(sellingPrice)
-            );
+            let matchesApprovedQuotePrice = false;
+            let allowedQuoteLineDisc = 0;
+            const matchingBucket = approvedQuotationBuckets
+              ?.get(quoteKey)
+              ?.find((b) => b.unitPrice === sellingPrice && b.remainingQty >= qty - 1e-6);
+            if (matchingBucket) {
+              matchesApprovedQuotePrice = true;
+              allowedQuoteLineDisc =
+                matchingBucket.origQty > 0
+                  ? roundMmk((matchingBucket.lineDiscount * qty) / matchingBucket.origQty)
+                  : 0;
+              matchingBucket.remainingQty = roundQuantity(
+                Math.max(0, matchingBucket.remainingQty - qty)
+              );
+            }
+
             if (sellingPrice !== roundMmk(catalogPrice) && !matchesApprovedQuotePrice) {
               if (!canOverridePrice) {
                 throw new ApiError(
@@ -519,7 +560,8 @@ export async function createSale(
             if ((item.discount || 0) < 0) {
               throw new ApiError('Discount cannot be negative', 400);
             }
-            if ((item.discount || 0) > 0 && !canOverridePrice) {
+            const requestedLineDisc = roundMmk(item.discount || 0);
+            if (requestedLineDisc > allowedQuoteLineDisc && !canOverridePrice) {
               throw new ApiError(
                 'Your role does not permit manual POS line-item discounts',
                 403,
@@ -528,11 +570,11 @@ export async function createSale(
             }
             const { gross: itemSubtotal, discount: itemDiscount, total: itemTotal } =
               calculateLineAmounts(sellingPrice, qty, item.discount || 0);
-            if (itemDiscount > 0) {
+            if (itemDiscount > allowedQuoteLineDisc) {
               manualItemDiscounts.push({
                 productId: product.id,
                 productName: product.name,
-                discount: itemDiscount,
+                discount: roundMmk(itemDiscount - allowedQuoteLineDisc),
               });
             }
 
@@ -576,8 +618,8 @@ export async function createSale(
                   where: {
                     storeId: user.storeId,
                     isActive: true,
-                    startDate: { lte: nowTs },
-                    endDate: { gte: nowTs },
+                    startDate: { lte: effectiveEvalTs },
+                    endDate: { gte: effectiveEvalTs },
                   },
                 });
           const evaluablePromos: EvaluablePromotion[] = activePromosRaw.map((p) => ({
@@ -611,7 +653,7 @@ export async function createSale(
                 promoLines,
                 evaluablePromos,
                 promotionCode,
-                nowTs,
+                effectiveEvalTs,
                 cartDiscountAmount
               );
           const appliedPromoCandidate = promoEval.best?.promotion ?? null;
@@ -640,6 +682,17 @@ export async function createSale(
           const effectiveDiscount = orderTotals.effectiveDiscount;
           const taxAmount = orderTotals.taxAmount;
           const totalAmount = orderTotals.totalAmount;
+
+          if (
+            input.expectedTotalAmount !== undefined &&
+            Math.abs(roundMmk(input.expectedTotalAmount) - totalAmount) > 0
+          ) {
+            throw new ApiError(
+              `Order total changed to ${totalAmount} K (submitted ${roundMmk(input.expectedTotalAmount)} K). Please verify total and retry.`,
+              409,
+              'ORDER_TOTAL_CHANGED'
+            );
+          }
 
           const normalizedLegs: Array<{
             method: 'CASH' | 'CARD' | 'MOBILE_BANKING' | 'CREDIT';
@@ -985,7 +1038,7 @@ export async function createSale(
                 id: quotationId,
                 storeId: user.storeId,
                 status: { in: ['DRAFT', 'SENT', 'ACCEPTED'] },
-                validUntil: { gte: nowTs },
+                validUntil: { gte: effectiveEvalTs },
               },
               data: { status: 'CONVERTED', convertedSaleId: newSale.id },
             });
@@ -1100,6 +1153,12 @@ export async function refundOrVoidSale(
       if (existingSale.status === 'REFUNDED' || existingSale.status === 'VOIDED') {
         throw new ApiError(
           `Cannot ${requestedStatus.toLowerCase()} — sale is already ${existingSale.status}`,
+          409
+        );
+      }
+      if (requestedStatus === 'VOIDED' && existingSale.status !== 'COMPLETED') {
+        throw new ApiError(
+          `Cannot void sale — sale status is ${existingSale.status}. Use Refund for partially refunded sales.`,
           409
         );
       }

@@ -24,11 +24,13 @@ export function SettingsInitializer({
   const resetForStore = useSettingsStore((s) => s.resetForStore);
 
   useEffect(() => {
-    if (activeStoreId) {
-      setActiveCustomerDisplayStoreId(activeStoreId);
-      useCartStore.getState().syncStoreScope(activeStoreId, activeUserId);
-      useOfflineQueueStore.getState().syncStoreScope(activeStoreId, activeUserId);
+    if (!activeStoreId) {
+      return;
     }
+
+    setActiveCustomerDisplayStoreId(activeStoreId);
+    useCartStore.getState().syncStoreScope(activeStoreId, activeUserId);
+    useOfflineQueueStore.getState().syncStoreScope(activeStoreId, activeUserId);
 
     const { loaded, lastSyncedAt, storeId: cachedStoreId } = useSettingsStore.getState();
     const storeChanged = Boolean(activeStoreId && cachedStoreId && cachedStoreId !== activeStoreId);

@@ -11,6 +11,7 @@ import {
   getPlatformConfig,
   invalidatePlanCache,
   invalidatePlatformConfigCache,
+  syncMultiBranchSiblingStores,
 } from '@/lib/plans';
 import { getMyanmarDateCompact } from '@/lib/utils';
 import type {
@@ -95,6 +96,7 @@ export async function getPlatformOverview() {
         createdAt: true,
         members: {
           where: { isOwner: true, isActive: true },
+          orderBy: { id: 'desc' },
           take: 1,
           select: {
             user: { select: { name: true, email: true } },
@@ -247,6 +249,29 @@ export async function updatePlanConfigAsAdmin(
   }
   if (normalizedCode === 'FREE' && !input.isActive) {
     throw new ApiError('The FREE fallback plan cannot be deactivated', 400);
+  }
+  if (!input.isActive) {
+    const platformConfig = await getPlatformConfig();
+    if (
+      platformConfig.defaultTrialDays > 0 &&
+      platformConfig.defaultTrialPlanCode.trim().toUpperCase() === normalizedCode
+    ) {
+      throw new ApiError(
+        `Cannot deactivate plan '${normalizedCode}' while it is configured as the default free-trial plan. Change the default trial plan in Platform Settings first.`,
+        400
+      );
+    }
+  }
+  if (
+    normalizedCode !== 'FREE' &&
+    input.isActive &&
+    input.isPublic &&
+    (input.monthlyPriceMmk <= 0 || input.yearlyPriceMmk <= 0)
+  ) {
+    throw new ApiError(
+      'Active public paid plans must have monthly and yearly prices greater than 0 MMK',
+      400
+    );
   }
 
   const normalizedFeatures = normalizePlanFeatures(input.features);
@@ -419,6 +444,7 @@ export async function listAdminStores(params: {
         members: {
           some: {
             isOwner: true,
+            isActive: true,
             user: {
               OR: [
                 { name: { contains: search, mode: 'insensitive' } },
@@ -483,7 +509,8 @@ export async function listAdminStores(params: {
             orderBy: { createdAt: 'desc' },
             include: {
               members: {
-                where: { isOwner: true },
+                where: { isOwner: true, isActive: true },
+                orderBy: { id: 'desc' },
                 take: 1,
                 include: {
                   user: {
@@ -507,7 +534,8 @@ export async function listAdminStores(params: {
           orderBy: { createdAt: 'desc' },
           include: {
             members: {
-              where: { isOwner: true },
+              where: { isOwner: true, isActive: true },
+              orderBy: { id: 'desc' },
               take: 1,
               include: {
                 user: {
@@ -641,29 +669,15 @@ export async function updateAdminStore(
     nextPlanCode = targetCode;
   }
 
+  const [platformConfig, targetPlanInfo] = await Promise.all([
+    getPlatformConfig(),
+    prisma.planConfig.findUnique({
+      where: { code: nextPlanCode },
+      select: { code: true, maxStores: true, sortOrder: true },
+    }),
+  ]);
+
   const now = new Date();
-  let nextIsActive = input.isActive !== undefined ? input.isActive : existing.isActive;
-  let nextStatus = input.subscriptionStatus ?? existing.subscriptionStatus;
-  let nextSuspendedReason =
-    input.suspendedReason !== undefined
-      ? input.suspendedReason?.trim() || null
-      : existing.suspendedReason;
-
-  // Keep Store.isActive and subscriptionStatus strictly synchronized (H-15)
-  if (input.isActive === false || nextStatus === 'SUSPENDED') {
-    nextIsActive = false;
-    nextStatus = 'SUSPENDED';
-  } else if (
-    input.isActive === true ||
-    (input.subscriptionStatus !== undefined && input.subscriptionStatus !== 'SUSPENDED')
-  ) {
-    nextIsActive = true;
-    if (nextStatus === 'SUSPENDED') {
-      nextStatus = 'ACTIVE';
-    }
-    nextSuspendedReason = null;
-  }
-
   let nextTrialEndsAt =
     input.trialEndsAt !== undefined
       ? input.trialEndsAt
@@ -684,11 +698,68 @@ export async function updateAdminStore(
         : null
       : existing.graceEndsAt;
 
-  // Clear stale paid/trial period dates when moving a store to FREE (H-15)
+  let nextIsActive = input.isActive !== undefined ? input.isActive : existing.isActive;
+  let nextStatus = input.subscriptionStatus ?? existing.subscriptionStatus;
+  let nextSuspendedReason =
+    input.suspendedReason !== undefined
+      ? input.suspendedReason?.trim() || null
+      : existing.suspendedReason;
+
+  // Keep Store.isActive and subscriptionStatus strictly synchronized (H-15, C-8)
+  if (input.isActive === false || nextStatus === 'SUSPENDED') {
+    nextIsActive = false;
+    nextStatus = 'SUSPENDED';
+  } else if (
+    input.isActive === true ||
+    (input.subscriptionStatus !== undefined && input.subscriptionStatus !== 'SUSPENDED')
+  ) {
+    nextIsActive = true;
+    nextSuspendedReason = null;
+    if (nextStatus === 'SUSPENDED') {
+      // Derive restored status from existing dates when unsuspending without explicit status (C-8)
+      if (nextPlanCode === 'FREE') {
+        nextStatus = nextTrialEndsAt || nextPeriodEnd ? 'EXPIRED' : 'ACTIVE';
+      } else if (nextTrialEndsAt && nextTrialEndsAt.getTime() >= now.getTime()) {
+        nextStatus = 'TRIALING';
+      } else if (nextPeriodEnd && nextPeriodEnd.getTime() >= now.getTime()) {
+        nextStatus = 'ACTIVE';
+      } else if (nextPeriodEnd && nextPeriodEnd.getTime() < now.getTime()) {
+        const safeGraceDays = Math.max(0, Math.floor(platformConfig.gracePeriodDays));
+        const graceDeadline =
+          nextGraceEndsAt ??
+          (safeGraceDays > 0
+            ? new Date(nextPeriodEnd.getTime() + safeGraceDays * 86_400_000)
+            : nextPeriodEnd);
+        if (graceDeadline.getTime() >= now.getTime()) {
+          nextStatus = 'PAST_DUE';
+          nextGraceEndsAt = graceDeadline;
+        } else {
+          nextPlanCode = 'FREE';
+          nextStatus = 'EXPIRED';
+          nextGraceEndsAt = null;
+        }
+      } else if (nextTrialEndsAt && nextTrialEndsAt.getTime() < now.getTime()) {
+        nextPlanCode = 'FREE';
+        nextStatus = 'EXPIRED';
+      } else if (!nextTrialEndsAt && !nextPeriodEnd && existing.planCode === nextPlanCode) {
+        nextStatus = 'ACTIVE';
+      } else {
+        nextPlanCode = 'FREE';
+        nextStatus = 'ACTIVE';
+      }
+    }
+  }
+
+  // Clear stale paid/trial period dates when moving a store to FREE or EXPIRED (H-15, C-8)
+  if (nextPlanCode !== 'FREE' && nextStatus === 'EXPIRED') {
+    nextPlanCode = 'FREE';
+  }
   if (nextPlanCode === 'FREE') {
-    nextTrialEndsAt = null;
-    nextPeriodStart = null;
-    nextPeriodEnd = null;
+    if (nextStatus !== 'EXPIRED') {
+      nextTrialEndsAt = null;
+      nextPeriodStart = null;
+      nextPeriodEnd = null;
+    }
     nextGraceEndsAt = null;
     if (nextStatus === 'TRIALING' || nextStatus === 'PAST_DUE') {
       nextStatus = 'ACTIVE';
@@ -721,21 +792,31 @@ export async function updateAdminStore(
     }
   }
 
-  // Prevent accidentally granting an indefinite (null periodEnd) paid ACTIVE subscription (H-15)
+  // Prevent accidentally granting an indefinite paid subscription via ACTIVE, TRIALING, or PAST_DUE (H-15, C-8)
   const wasAlreadyIndefinitePaidActive =
     existing.planCode === nextPlanCode &&
-    existing.subscriptionStatus === 'ACTIVE' &&
-    existing.currentPeriodEnd === null;
-  if (
-    nextPlanCode !== 'FREE' &&
-    nextStatus === 'ACTIVE' &&
-    !nextPeriodEnd &&
-    !wasAlreadyIndefinitePaidActive
-  ) {
-    throw new ApiError(
-      'Please specify extension days (e.g. +30d) when activating a paid plan',
-      400
-    );
+    (existing.subscriptionStatus === 'ACTIVE' || !existing.isActive) &&
+    existing.currentPeriodEnd === null &&
+    existing.trialEndsAt === null;
+  if (nextPlanCode !== 'FREE') {
+    if (nextStatus === 'ACTIVE' && !nextPeriodEnd && !wasAlreadyIndefinitePaidActive) {
+      throw new ApiError(
+        'Please specify extension days (e.g. +30d) when activating a paid plan',
+        400
+      );
+    }
+    if (nextStatus === 'TRIALING' && !nextTrialEndsAt) {
+      throw new ApiError(
+        'Please specify trial extension days (e.g. +14d) when setting a paid plan to TRIALING',
+        400
+      );
+    }
+    if (nextStatus === 'PAST_DUE' && !nextPeriodEnd && !nextGraceEndsAt) {
+      throw new ApiError(
+        'PAST_DUE status requires an existing billing period end or grace period end date',
+        400
+      );
+    }
   }
 
   const result = await prisma.$transaction(async (tx) => {
@@ -752,6 +833,25 @@ export async function updateAdminStore(
         graceEndsAt: nextGraceEndsAt,
       },
     });
+
+    if (
+      nextIsActive &&
+      nextPlanCode !== 'FREE' &&
+      (nextStatus === 'ACTIVE' || nextStatus === 'TRIALING') &&
+      targetPlanInfo
+    ) {
+      await syncMultiBranchSiblingStores(tx, {
+        sourceStoreId: existing.id,
+        targetPlanCode: nextPlanCode,
+        targetPlanMaxStores: targetPlanInfo.maxStores,
+        targetPlanSortOrder: targetPlanInfo.sortOrder,
+        nextStatus,
+        periodStart: nextPeriodStart,
+        periodEnd: nextPeriodEnd,
+        trialEndsAt: nextTrialEndsAt,
+        now,
+      });
+    }
 
     let verifiedOwners = 0;
     if (input.verifyOwnerEmail && existing.members.length > 0) {

@@ -29,8 +29,11 @@ import {
   getMyanmarCurrentMonthRange,
   getRemainingDays,
   isUnlimitedQuota,
+  resolveEffectiveTrialOffer,
 } from '@/lib/planHelpers';
 import {
+  createSaleSchema,
+  createUserSchema,
   generateVouchersSchema,
   registerAccountSchema,
   resetPasswordSchema,
@@ -38,6 +41,7 @@ import {
   updatePlanConfigSchema,
   updatePlatformConfigSchema,
 } from '@/lib/validations';
+import { calculateSinglePromotionDiscount } from '@/lib/promotionEngine';
 import {
   buildOtpEmailTemplate,
   maskEmailAddress,
@@ -665,5 +669,148 @@ describe('Audit v3 Security, RBAC, Grace-Period & Report Clamping Invariants', (
     });
     assert.equal(invalid.wasClamped, false);
     assert.equal(invalid.effectiveStartDate, 'not-a-date');
+  });
+});
+
+describe('Audit v4 Lifecycle, Trial Sync, Promo Scaling & Password Hardening Invariants', () => {
+  it('applies gracePeriodDays fallback when evaluating PAST_DUE stores with null graceEndsAt (H-12)', () => {
+    const now = new Date('2026-11-29T12:00:00Z');
+
+    // PAST_DUE store whose currentPeriodEnd passed 1 day ago with null graceEndsAt (3d grace configured)
+    const stillInGrace = evaluateLifecycleTransition(
+      {
+        planCode: 'PRO',
+        subscriptionStatus: 'PAST_DUE',
+        trialEndsAt: null,
+        currentPeriodEnd: new Date('2026-11-28T12:00:00Z'),
+        graceEndsAt: null,
+        isActive: true,
+      },
+      3,
+      now
+    );
+    assert.equal(stillInGrace.changed, false);
+    assert.equal(stillInGrace.nextPlanCode, 'PRO');
+
+    // Once currentPeriodEnd + 3d has passed, transitions cleanly to FREE / EXPIRED
+    const expiredPastDue = evaluateLifecycleTransition(
+      {
+        planCode: 'PRO',
+        subscriptionStatus: 'PAST_DUE',
+        trialEndsAt: null,
+        currentPeriodEnd: new Date('2026-11-25T12:00:00Z'),
+        graceEndsAt: null,
+        isActive: true,
+      },
+      3,
+      now
+    );
+    assert.equal(expiredPastDue.changed, true);
+    assert.equal(expiredPastDue.reason, 'GRACE_EXPIRED');
+    assert.equal(expiredPastDue.nextPlanCode, 'FREE');
+    assert.equal(expiredPastDue.nextStatus, 'EXPIRED');
+  });
+
+  it('resolves public trial offers & signup availability accurately across maintenance and inactive trial plans (M-13)', () => {
+    const plans = [
+      { code: 'FREE', nameEn: 'Free', isActive: true },
+      { code: 'PRO', nameEn: 'Pro', isActive: false },
+      { code: 'BUSINESS', nameEn: 'Business', isActive: true },
+    ];
+
+    // Inactive PRO trial plan falls back safely to FREE (0 days)
+    const inactiveTrial = resolveEffectiveTrialOffer(
+      {
+        defaultTrialPlanCode: 'PRO',
+        defaultTrialDays: 14,
+        allowSelfRegistration: true,
+        maintenanceMode: false,
+      },
+      plans
+    );
+    assert.equal(inactiveTrial.planCode, 'FREE');
+    assert.equal(inactiveTrial.days, 0);
+    assert.equal(inactiveTrial.canSelfRegister, true);
+
+    // Maintenance mode pauses public self-registration even when allowSelfRegistration=true
+    const maintenanceOffer = resolveEffectiveTrialOffer(
+      {
+        defaultTrialPlanCode: 'BUSINESS',
+        defaultTrialDays: 30,
+        allowSelfRegistration: true,
+        maintenanceMode: true,
+      },
+      plans
+    );
+    assert.equal(maintenanceOffer.planCode, 'BUSINESS');
+    assert.equal(maintenanceOffer.days, 30);
+    assert.equal(maintenanceOffer.canSelfRegister, false);
+    assert.equal(maintenanceOffer.maintenanceMode, true);
+  });
+
+  it('scales PERCENT_OFF promotions with post-cart-discount spend and validates unified password/offline sale schemas (L-1, L-4, C-5, H-10)', () => {
+    // 50% off eligible line (10,000 K) when 2,000 K cart discount already reduced net spend to 8,000 K => 4,000 K
+    const scaled = calculateSinglePromotionDiscount(
+      [
+        {
+          productId: 'prod_1',
+          categoryId: 'cat_1',
+          quantity: 1,
+          unitPrice: 10000,
+          lineTotal: 10000,
+        },
+      ],
+      {
+        id: 'promo_1',
+        name: 'Half Off',
+        code: null,
+        type: 'PERCENT_OFF',
+        discountValue: 50,
+        startDate: '2026-01-01T00:00:00Z',
+        endDate: '2027-01-01T00:00:00Z',
+        isActive: true,
+      },
+      2000
+    );
+    assert.equal(scaled, 4000);
+
+    // Unified strong password check across createUserSchema & registerAccountSchema (8-72 chars, letter + digit)
+    assert.equal(
+      createUserSchema.safeParse({
+        name: 'Cashier',
+        email: 'cashier@shop.com',
+        password: 'short1',
+      }).success,
+      false
+    );
+    assert.equal(
+      createUserSchema.safeParse({
+        name: 'Cashier',
+        email: 'cashier@shop.com',
+        password: 'a1' + 'x'.repeat(75), // > 72 bcrypt byte truncation boundary
+      }).success,
+      false
+    );
+    assert.equal(
+      createUserSchema.safeParse({
+        name: 'Cashier',
+        email: 'cashier@shop.com',
+        password: 'ValidPassword1',
+      }).success,
+      true
+    );
+
+    // Offline sale schema accepts expectedTotalAmount & offlineSoldAt ISO timestamp
+    assert.equal(
+      createSaleSchema.safeParse({
+        clientSaleId: '550e8400-e29b-41d4-a716-446655440000',
+        offlineSoldAt: '2026-11-30T05:00:00.000Z',
+        expectedTotalAmount: 5000,
+        items: [{ productId: 'prod_1', quantity: 1 }],
+        paymentMethod: 'CASH',
+        paidAmount: 5000,
+      }).success,
+      true
+    );
   });
 });

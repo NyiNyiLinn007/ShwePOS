@@ -1,23 +1,31 @@
 import { NextResponse } from 'next/server';
 import { handleApiError } from '@/lib/apiAuth';
 import { getAllPlanConfigs, getPlatformConfig } from '@/lib/planCache';
+import { resolveEffectiveTrialOffer } from '@/lib/planHelpers';
 
 export async function GET() {
   try {
-    const [plans, platform] = await Promise.all([
-      getAllPlanConfigs({ publicOnly: true }),
+    const [allPlans, platform] = await Promise.all([
+      getAllPlanConfigs(),
       getPlatformConfig(),
     ]);
 
-    const publicPlans = plans.map(({ updatedBy: _redacted, ...rest }) => rest);
+    const offer = resolveEffectiveTrialOffer(platform, allPlans);
+    const publicPlans = allPlans
+      .filter((p) => p.isPublic)
+      .map(({ updatedBy: _redacted, ...rest }) => rest);
 
     return NextResponse.json(
       {
         plans: publicPlans,
         trial: {
-          planCode: platform.defaultTrialPlanCode,
-          days: platform.defaultTrialDays,
+          planCode: offer.planCode,
+          planNameEn: offer.planNameEn,
+          planNameMm: offer.planNameMm,
+          days: offer.days,
         },
+        canSelfRegister: offer.canSelfRegister,
+        maintenanceMode: offer.maintenanceMode,
         support: {
           phone: platform.supportPhone,
           viber: platform.supportViber,

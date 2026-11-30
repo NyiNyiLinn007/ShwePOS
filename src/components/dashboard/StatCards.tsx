@@ -15,6 +15,7 @@ interface StatCardsProps {
   totalSales: number;
   totalProducts: number;
   lowStockCount: number;
+  canViewSales?: boolean;
 }
 
 export default function StatCards({
@@ -22,25 +23,30 @@ export default function StatCards({
   totalSales,
   totalProducts,
   lowStockCount,
+  canViewSales = true,
 }: StatCardsProps) {
   const { t } = useI18n();
   const avgSale = totalSales > 0 ? Math.round(todayRevenue / totalSales) : 0;
 
   const stats = [
-    {
-      icon: <Banknote size={18} strokeWidth={1.75} />,
-      label: t("Today's Revenue", 'ယနေ့ဝင်ငွေ'),
-      value: formatCurrency(todayRevenue),
-      meta: `${t('Avg Order', 'ပျမ်းမျှ')}: ${formatCurrency(avgSale)}`,
-      color: 'gold',
-    },
-    {
-      icon: <ShoppingCart size={18} strokeWidth={1.75} />,
-      label: t('totalSales'),
-      value: String(totalSales),
-      meta: t("Today's completed transactions", 'ယနေ့ ပြီးမြောက်သည့်အရောင်း'),
-      color: 'green',
-    },
+    ...(canViewSales
+      ? [
+          {
+            icon: <Banknote size={18} strokeWidth={1.75} />,
+            label: t("Today's Revenue", 'ယနေ့ဝင်ငွေ'),
+            value: formatCurrency(todayRevenue),
+            meta: `${t('Avg Order', 'ပျမ်းမျှ')}: ${formatCurrency(avgSale)}`,
+            color: 'gold',
+          },
+          {
+            icon: <ShoppingCart size={18} strokeWidth={1.75} />,
+            label: t('totalSales'),
+            value: String(totalSales),
+            meta: t("Today's completed transactions", 'ယနေ့ ပြီးမြောက်သည့်အရောင်း'),
+            color: 'green',
+          },
+        ]
+      : []),
     {
       icon: <Package size={18} strokeWidth={1.75} />,
       label: t('Total Products', 'စုစုပေါင်းပစ္စည်း'),

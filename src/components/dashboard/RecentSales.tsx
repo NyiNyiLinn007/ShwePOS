@@ -18,6 +18,7 @@ interface RecentSaleItem {
 interface RecentSalesProps {
   sales: RecentSaleItem[];
   role?: string;
+  canViewSalesHistory?: boolean;
 }
 
 const paymentMethodBadge: Record<string, string> = {
@@ -36,8 +37,13 @@ const paymentMethodTranslationKeys: Record<string, string> = {
   SPLIT: 'splitPayment',
 };
 
-export default function RecentSales({ sales, role }: RecentSalesProps) {
+export default function RecentSales({
+  sales,
+  role,
+  canViewSalesHistory,
+}: RecentSalesProps) {
   const { t } = useI18n();
+  const allowSalesLinks = canViewSalesHistory ?? role !== 'CASHIER';
 
   return (
     <div className="glass-card" style={{ padding: 0, overflow: 'hidden' }}>
@@ -53,7 +59,7 @@ export default function RecentSales({ sales, role }: RecentSalesProps) {
         <h3 style={{ fontSize: 'var(--text-base)', fontWeight: 600 }}>
           {t('Recent Sales', 'မကြာမီက ရောင်းချမှုများ')}
         </h3>
-        {role !== 'CASHIER' && (
+        {allowSalesLinks && (
           <Link href="/sales" style={{ fontSize: 'var(--text-xs)', fontWeight: 500 }}>
             {t('View all', 'အားလုံးကြည့်ရန်')} →
           </Link>
@@ -96,16 +102,28 @@ export default function RecentSales({ sales, role }: RecentSalesProps) {
                 return (
                   <tr key={sale.id}>
                     <td>
-                      <Link
-                        href={`/sales/${sale.id}`}
-                        style={{
-                          fontWeight: 600,
-                          fontSize: 'var(--text-xs)',
-                          fontFamily: 'var(--font-mono)',
-                        }}
-                      >
-                        {sale.invoiceNumber}
-                      </Link>
+                      {allowSalesLinks ? (
+                        <Link
+                          href={`/sales/${sale.id}`}
+                          style={{
+                            fontWeight: 600,
+                            fontSize: 'var(--text-xs)',
+                            fontFamily: 'var(--font-mono)',
+                          }}
+                        >
+                          {sale.invoiceNumber}
+                        </Link>
+                      ) : (
+                        <span
+                          style={{
+                            fontWeight: 600,
+                            fontSize: 'var(--text-xs)',
+                            fontFamily: 'var(--font-mono)',
+                          }}
+                        >
+                          {sale.invoiceNumber}
+                        </span>
+                      )}
                     </td>
                     <td style={{ color: 'var(--text-secondary)' }}>
                       {sale.customerName ?? t('walkIn')}

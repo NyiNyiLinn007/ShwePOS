@@ -34,6 +34,11 @@ export async function PUT(
   try {
     await validateCsrf(request);
     const user = await requirePermission('stocktake', 'edit');
+    const canViewCost = hasCapability(
+      user.store.permissions,
+      'viewCostAndProfit',
+      user.store.isOwner
+    );
     const { id } = await params;
     const parsed = updateStocktakeItemsSchema.safeParse(await request.json());
     if (!parsed.success) {
@@ -42,7 +47,7 @@ export async function PUT(
         { status: 400 }
       );
     }
-    const updated = await updateStocktakeItems(id, user.storeId, parsed.data);
+    const updated = await updateStocktakeItems(id, user.storeId, parsed.data, canViewCost);
     return NextResponse.json(updated);
   } catch (error) {
     return handleApiError(error, 'Failed to save stocktake counts');
@@ -56,8 +61,13 @@ export async function DELETE(
   try {
     await validateCsrf(request);
     const user = await requirePermission('stocktake', 'delete');
+    const canViewCost = hasCapability(
+      user.store.permissions,
+      'viewCostAndProfit',
+      user.store.isOwner
+    );
     const { id } = await params;
-    const cancelled = await cancelStocktakeSession(id, user.storeId);
+    const cancelled = await cancelStocktakeSession(id, user.storeId, canViewCost);
     return NextResponse.json(cancelled);
   } catch (error) {
     return handleApiError(error, 'Failed to cancel stocktake session');

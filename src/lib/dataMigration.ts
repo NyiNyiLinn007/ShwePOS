@@ -33,6 +33,8 @@ import {
   type MigrationWorkbook,
 } from '@/lib/dataMigrationWorkbook';
 import { calculateLineAmounts } from '@/lib/saleCalculator';
+import { getMyanmarCurrentMonthRange } from '@/lib/planHelpers';
+import { isFractionalUnit } from '@/lib/utils';
 import { isSafeImageUrl } from '@/lib/validations';
 
 export {
@@ -1032,6 +1034,24 @@ async function importProducts(
       ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
       updatedAt: dateValue(row, 'updatedAt', 'Products', rowNumber) ?? new Date(),
     };
+    if (!isFractionalUnit(data.unit)) {
+      if (!Number.isInteger(data.stockQuantity)) {
+        migrationError(
+          'stockQuantity',
+          `Fractional stockQuantity (${data.stockQuantity}) is not allowed for unit '${data.unit}'`,
+          'Products',
+          rowNumber
+        );
+      }
+      if (!Number.isInteger(data.lowStockThreshold)) {
+        migrationError(
+          'lowStockThreshold',
+          `Fractional lowStockThreshold (${data.lowStockThreshold}) is not allowed for unit '${data.unit}'`,
+          'Products',
+          rowNumber
+        );
+      }
+    }
     const product = existing
       ? await tx.product.update({ where: { id: existing.id }, data })
       : await tx.product.create({
@@ -1054,6 +1074,10 @@ async function importProductUnits(
     const rowNumber = index + 2;
     const id = inputId(row);
     const productId = await resolveProduct(tx, row.productId, maps, storeId, 'ProductUnits', rowNumber);
+    const parentProduct = await tx.product.findFirst({
+      where: { id: productId, storeId },
+      select: { unit: true },
+    });
     const unitName = boundedString(row, 'unitName', 'ProductUnits', rowNumber, 50, true) as string;
     const existing =
       (id ? await tx.productUnit.findFirst({ where: { id, storeId }, select: { id: true } }) : null) ??
@@ -1084,6 +1108,18 @@ async function importProductUnits(
       ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
       updatedAt: dateValue(row, 'updatedAt', 'ProductUnits', rowNumber) ?? new Date(),
     };
+    if (
+      parentProduct &&
+      !isFractionalUnit(parentProduct.unit) &&
+      !Number.isInteger(data.conversionFactor)
+    ) {
+      migrationError(
+        'conversionFactor',
+        `Fractional conversionFactor (${data.conversionFactor}) is not allowed for non-fractional base unit '${parentProduct.unit}'`,
+        'ProductUnits',
+        rowNumber
+      );
+    }
     if (existing) {
       await tx.productUnit.update({ where: { id: existing.id }, data });
     } else {
@@ -2249,6 +2285,10 @@ async function importStocktakeItems(
       sessionId = s.id;
     }
     const productId = await resolveProduct(tx, row.productId, maps, storeId, 'StocktakeItems', rowNumber);
+    const stockProduct = await tx.product.findFirst({
+      where: { id: productId, storeId },
+      select: { unit: true },
+    });
     const existing =
       (id
         ? await tx.stocktakeItem.findFirst({
@@ -2270,6 +2310,24 @@ async function importStocktakeItems(
       varianceValue: numberValue(row, 'varianceValue', 'StocktakeItems', rowNumber) ?? 0,
       notes: boundedString(row, 'notes', 'StocktakeItems', rowNumber, 300),
     };
+    if (stockProduct && !isFractionalUnit(stockProduct.unit)) {
+      if (!Number.isInteger(data.systemQty)) {
+        migrationError(
+          'systemQty',
+          `Fractional systemQty (${data.systemQty}) is not allowed for unit '${stockProduct.unit}'`,
+          'StocktakeItems',
+          rowNumber
+        );
+      }
+      if (data.countedQty !== null && !Number.isInteger(data.countedQty)) {
+        migrationError(
+          'countedQty',
+          `Fractional countedQty (${data.countedQty}) is not allowed for unit '${stockProduct.unit}'`,
+          'StocktakeItems',
+          rowNumber
+        );
+      }
+    }
     if (existing) {
       await tx.stocktakeItem.update({ where: { id: existing.id }, data });
     } else {
@@ -2287,6 +2345,9 @@ export interface ImportDataMigrationOptions {
     maxUsers: number;
     maxMonthlySales?: number;
   };
+  planFeatures?: {
+    multiUnitPackaging?: boolean;
+  };
 }
 
 export async function importDataMigration(
@@ -2299,16 +2360,37 @@ export async function importDataMigration(
     const maps = createImportMaps();
     const summary: Record<string, number> = {};
 
+    if (
+      rows.ProductUnits &&
+      rows.ProductUnits.length > 0 &&
+      options?.planFeatures &&
+      options.planFeatures.multiUnitPackaging === false
+    ) {
+      throw new DataMigrationError(
+        'Import aborted: your current plan does not include Multi-Unit Packaging (ProductUnits sheet). Upgrade your plan or remove rows from ProductUnits.',
+        [],
+        403
+      );
+    }
+
     // Strict topological dependency order across all 24 sheets (strictly scoped to storeId)
     if (rows.Users) summary.Users = await importUsers(tx, rows.Users, maps, storeId);
     if (rows.Categories) summary.Categories = await importCategories(tx, rows.Categories, maps, storeId);
     if (rows.Products) summary.Products = await importProducts(tx, rows.Products, maps, storeId);
 
     // Enforce Store Plan Quotas atomically inside transaction so Excel import cannot bypass maxUsers / maxProducts (H-14)
+    let lockedStore = false;
+    const ensureStoreLocked = async () => {
+      if (!lockedStore) {
+        await tx.$executeRaw`SELECT 1 FROM "Store" WHERE "id" = ${storeId} FOR UPDATE`;
+        lockedStore = true;
+      }
+    };
+
     if (options?.planQuotas) {
       const { maxUsers, maxProducts } = options.planQuotas;
       if ((rows.Users && maxUsers > 0) || (rows.Products && maxProducts > 0)) {
-        await tx.$executeRaw`SELECT 1 FROM "Store" WHERE "id" = ${storeId} FOR UPDATE`;
+        await ensureStoreLocked();
       }
       if (rows.Users && maxUsers > 0) {
         const activeUsers = await tx.storeMember.count({
@@ -2338,6 +2420,43 @@ export async function importDataMigration(
     if (rows.ProductUnits) {
       summary.ProductUnits = await importProductUnits(tx, rows.ProductUnits, maps, storeId);
     }
+    if (rows.Products || rows.ProductUnits) {
+      const [prodBarcodes, unitBarcodes] = await Promise.all([
+        tx.product.findMany({
+          where: { storeId, barcode: { not: null } },
+          select: { barcode: true, sku: true },
+        }),
+        tx.productUnit.findMany({
+          where: { storeId, barcode: { not: null } },
+          select: { barcode: true, unitName: true },
+        }),
+      ]);
+      const seenBarcodes = new Map<string, string>();
+      for (const p of prodBarcodes) {
+        if (!p.barcode) continue;
+        const owner = seenBarcodes.get(p.barcode);
+        if (owner) {
+          throw new DataMigrationError(
+            `Duplicate barcode '${p.barcode}' found across ${owner} and Product SKU '${p.sku}'`,
+            [{ sheet: 'Products', row: 2, message: `Duplicate barcode '${p.barcode}'` }],
+            409
+          );
+        }
+        seenBarcodes.set(p.barcode, `Product SKU '${p.sku}'`);
+      }
+      for (const u of unitBarcodes) {
+        if (!u.barcode) continue;
+        const owner = seenBarcodes.get(u.barcode);
+        if (owner) {
+          throw new DataMigrationError(
+            `Duplicate barcode '${u.barcode}' found across ${owner} and ProductUnit '${u.unitName}'`,
+            [{ sheet: 'ProductUnits', row: 2, message: `Duplicate barcode '${u.barcode}'` }],
+            409
+          );
+        }
+        seenBarcodes.set(u.barcode, `ProductUnit '${u.unitName}'`);
+      }
+    }
     if (rows.Customers) summary.Customers = await importCustomers(tx, rows.Customers, maps, storeId);
     if (rows.Suppliers) summary.Suppliers = await importSuppliers(tx, rows.Suppliers, maps, storeId);
     if (rows.PurchaseOrders) {
@@ -2351,7 +2470,28 @@ export async function importDataMigration(
     }
     if (rows.Shifts) summary.Shifts = await importShifts(tx, rows.Shifts, maps, storeId);
     if (rows.Promotions) summary.Promotions = await importPromotions(tx, rows.Promotions, maps, storeId);
-    if (rows.Sales) summary.Sales = await importSales(tx, rows.Sales, maps, storeId);
+    if (rows.Sales) {
+      summary.Sales = await importSales(tx, rows.Sales, maps, storeId);
+      const maxMonthlySales = options?.planQuotas?.maxMonthlySales;
+      if (maxMonthlySales && maxMonthlySales > 0) {
+        await ensureStoreLocked();
+        const { start, end } = getMyanmarCurrentMonthRange();
+        const monthlySales = await tx.sale.count({
+          where: {
+            storeId,
+            status: { not: 'VOIDED' },
+            createdAt: { gte: start, lte: end },
+          },
+        });
+        if (monthlySales > maxMonthlySales) {
+          throw new DataMigrationError(
+            `Import exceeds your plan limit of ${maxMonthlySales} monthly sales bill(s) for the current month (would result in ${monthlySales}). Upgrade your plan or reduce current-month rows in Sales sheet.`,
+            [],
+            403
+          );
+        }
+      }
+    }
     if (rows.SaleItems) summary.SaleItems = await importSaleItems(tx, rows.SaleItems, maps, storeId);
     if (rows.SalePayments) {
       summary.SalePayments = await importSalePayments(tx, rows.SalePayments, maps, storeId);

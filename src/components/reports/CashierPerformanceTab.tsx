@@ -120,7 +120,7 @@ export function CashierPerformanceTab({
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-lg)' }}>
       <div className="flex justify-between items-center" style={{ flexWrap: 'wrap', gap: 10 }}>
         <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
-          {t('Period', 'ကာလ')}: <strong>{startDate}</strong> – <strong>{endDate}</strong>
+          {t('Period', 'ကာလ')}: <strong>{data.startDate}</strong> – <strong>{data.endDate}</strong>
         </div>
         <div className="flex gap-xs">
           {canExportData && (
@@ -139,7 +139,7 @@ export function CashierPerformanceTab({
             className="btn btn-secondary btn-sm"
             onClick={() =>
               printElementById('cashier-perf-print', {
-                title: `Cashier Performance (${startDate} - ${endDate})`,
+                title: `Cashier Performance (${data.startDate} - ${data.endDate})`,
                 paperSize: 'A4',
               })
             }

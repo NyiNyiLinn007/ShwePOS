@@ -219,13 +219,16 @@ export function CustomersClient({
 
     try {
       const parsedLimit = parseFloat(formData.creditLimit);
-      const payload = {
+      const payload: Record<string, unknown> = {
         name: formData.name.trim(),
         phone: formData.phone.trim() || null,
         email: formData.email.trim() || null,
         address: formData.address.trim() || null,
-        creditLimit: Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : null,
       };
+      if (allowCreditManage) {
+        payload.creditLimit =
+          Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : null;
+      }
 
       const url = editingCustomer
         ? `/api/customers/${editingCustomer.id}`
@@ -556,7 +559,7 @@ export function CustomersClient({
                 ? t('Try adjusting your search criteria', 'ရှာဖွေမှုကို ပြန်ပြင်ကြည့်ပါ')
                 : t('Add your first customer to get started', 'စတင်ရန် ပထမဖောက်သည်ကိုထည့်ပါ')}
             </div>
-            {!search && (
+            {!search && canEdit && (
               <button
                 className="btn btn-primary"
                 onClick={openAddModal}
@@ -674,14 +677,16 @@ export function CustomersClient({
                         <div className="table-actions">
                           {(customer.creditBalance ?? 0) > 0 && (
                             <>
-                              <button
-                                className="btn btn-ghost btn-sm"
-                                onClick={() => openRepayModal(customer)}
-                                title={t('Repay Debt', 'အကြွေးဆပ်ရန်')}
-                                style={{ color: 'var(--warning)' }}
-                              >
-                                <CreditCard size={15} strokeWidth={1.75} />
-                              </button>
+                              {canEdit && (
+                                <button
+                                  className="btn btn-ghost btn-sm"
+                                  onClick={() => openRepayModal(customer)}
+                                  title={t('Repay Debt', 'အကြွေးဆပ်ရန်')}
+                                  style={{ color: 'var(--warning)' }}
+                                >
+                                  <CreditCard size={15} strokeWidth={1.75} />
+                                </button>
+                              )}
                               <button
                                 className="btn btn-ghost btn-sm"
                                 onClick={() => setStatementCustomer(customer)}
@@ -776,6 +781,7 @@ export function CustomersClient({
         formData={formData}
         formErrors={formErrors}
         saving={saving}
+        canManageCredit={allowCreditManage}
         onChange={handleFormChange}
         onSave={handleSave}
         onClose={closeModal}
@@ -783,6 +789,7 @@ export function CustomersClient({
 
       <CustomerDetailModal
         customer={selectedCustomer}
+        canEdit={canEdit}
         onClose={() => setSelectedCustomer(null)}
         onEdit={openEditModal}
         onRepayDebt={openRepayModal}

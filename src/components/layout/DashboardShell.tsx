@@ -41,6 +41,8 @@ function DashboardShellInner({
       const res = await fetch('/api/auth/validate-session');
       if (res.status === 401) {
         await signOut({ redirectTo: '/login?reason=session_expired' });
+      } else if (res.status === 403) {
+        await signOut({ redirectTo: '/login?reason=store_suspended' });
       }
     } catch {
       // Network error — ignore, will retry on next focus
@@ -82,7 +84,7 @@ function DashboardShellInner({
           maintenanceMode={maintenanceMode}
           isPlatformAdmin={session.user.isPlatformAdmin}
         />
-        <OnboardingModal activeStore={session.user.store} />
+        {Boolean(session.user.storeId) && <OnboardingModal activeStore={session.user.store} />}
         {children}
       </main>
     </div>

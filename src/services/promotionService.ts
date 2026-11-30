@@ -55,12 +55,45 @@ export async function listActivePromotions(
   }));
 }
 
+function assertValidPromotionRule(params: {
+  type: PromotionType;
+  discountValue: number;
+  minSpend?: number | null;
+  buyQty?: number | null;
+  getQty?: number | null;
+}) {
+  const { type, discountValue, minSpend, buyQty, getQty } = params;
+  if (type === 'PERCENT_OFF' || type === 'MIN_SPEND_PERCENT') {
+    if (discountValue <= 0 || discountValue > 100) {
+      throw new ApiError('Percentage discount must be greater than 0% and at most 100%', 400);
+    }
+  } else if (type === 'FIXED_OFF' || type === 'MIN_SPEND_FIXED') {
+    if (discountValue <= 0) {
+      throw new ApiError('Fixed discount amount must be greater than 0 MMK', 400);
+    }
+  } else if (type === 'BUY_X_GET_Y') {
+    if (!buyQty || buyQty < 1 || !getQty || getQty < 1) {
+      throw new ApiError('Buy X Get Y promotion requires both buyQty and getQty >= 1', 400);
+    }
+  }
+  if ((type === 'MIN_SPEND_PERCENT' || type === 'MIN_SPEND_FIXED') && (minSpend ?? 0) < 0) {
+    throw new ApiError('Minimum spend cannot be negative', 400);
+  }
+}
+
 export async function createPromotion(input: CreatePromotionInput, user: AuthUser) {
   const startDate = parsePromoBoundary(input.startDate, false);
   const endDate = parsePromoBoundary(input.endDate, true);
   if (endDate < startDate) {
     throw new ApiError('End date must be on or after start date', 400);
   }
+  assertValidPromotionRule({
+    type: input.type as PromotionType,
+    discountValue: input.discountValue ?? 0,
+    minSpend: input.minSpend ?? null,
+    buyQty: input.buyQty ?? null,
+    getQty: input.getQty ?? null,
+  });
 
   const normalizedCode = input.code?.trim().toUpperCase() || null;
   if (normalizedCode) {
@@ -131,6 +164,24 @@ export async function updatePromotion(id: string, input: UpdatePromotionInput, u
   if (endDate < startDate) {
     throw new ApiError('End date must be on or after start date', 400);
   }
+  const effectiveType = (input.type ?? existing.type) as PromotionType;
+  const effectiveDiscountValue =
+    input.discountValue !== undefined ? input.discountValue : Number(existing.discountValue);
+  const effectiveMinSpend =
+    input.minSpend !== undefined
+      ? input.minSpend
+      : existing.minSpend !== null
+        ? Number(existing.minSpend)
+        : null;
+  const effectiveBuyQty = input.buyQty !== undefined ? input.buyQty : existing.buyQty;
+  const effectiveGetQty = input.getQty !== undefined ? input.getQty : existing.getQty;
+  assertValidPromotionRule({
+    type: effectiveType,
+    discountValue: effectiveDiscountValue,
+    minSpend: effectiveMinSpend,
+    buyQty: effectiveBuyQty,
+    getQty: effectiveGetQty,
+  });
 
   const normalizedCode =
     input.code !== undefined ? input.code?.trim().toUpperCase() || null : existing.code;

@@ -13,6 +13,7 @@ interface PlanUpgradeGateProps {
   existingRecordCount?: number;
   existingRecordLabelEn?: string;
   existingRecordLabelMm?: string;
+  canManageBilling?: boolean;
   compact?: boolean;
 }
 
@@ -22,6 +23,7 @@ export function PlanUpgradeGate({
   existingRecordCount,
   existingRecordLabelEn,
   existingRecordLabelMm,
+  canManageBilling = true,
   compact = false,
 }: PlanUpgradeGateProps) {
   const { language, t } = useI18n();
@@ -133,6 +135,7 @@ export function PlanUpgradeGate({
         onClose={() => setShowPlans(false)}
         currentPlanCode={currentPlanCode}
         highlightPlanCode={def.recommendedPlan}
+        canManageBilling={canManageBilling}
       />
     </>
   );

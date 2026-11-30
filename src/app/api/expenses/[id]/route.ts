@@ -53,6 +53,8 @@ export async function PUT(
     const cleanAmount = amount !== undefined ? roundMoney(amount) : undefined;
 
     const expense = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT 1 FROM "Expense" WHERE "id" = ${id} AND "storeId" = ${user.storeId} FOR UPDATE`;
+
       const existing = await tx.expense.findFirst({
         where: { id, storeId: user.storeId },
         include: {
@@ -182,6 +184,8 @@ export async function DELETE(
     const { id } = await params;
 
     await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT 1 FROM "Expense" WHERE "id" = ${id} AND "storeId" = ${user.storeId} FOR UPDATE`;
+
       const existing = await tx.expense.findFirst({
         where: { id, storeId: user.storeId },
         include: {
@@ -205,14 +209,22 @@ export async function DELETE(
         await tx.$executeRaw`SELECT 1 FROM "Shift" WHERE "id" = ${shiftId} AND "storeId" = ${user.storeId} FOR UPDATE`;
       }
 
-      const openShifts =
+      const linkedShifts =
         shiftIds.length > 0
           ? await tx.shift.findMany({
-              where: { storeId: user.storeId, id: { in: shiftIds }, status: 'OPEN' },
-              select: { id: true },
+              where: { storeId: user.storeId, id: { in: shiftIds } },
+              select: { id: true, status: true },
             })
           : [];
-      const openShiftIdSet = new Set(openShifts.map((s) => s.id));
+      if (linkedShifts.some((s) => s.status !== 'OPEN')) {
+        throw new ApiError(
+          'Cannot delete an expense linked to a closed shift',
+          409
+        );
+      }
+      const openShiftIdSet = new Set(
+        linkedShifts.filter((s) => s.status === 'OPEN').map((s) => s.id)
+      );
 
       const openMovementIds = existing.cashDrawerMovements
         .filter((m) => m.shiftId !== null && openShiftIdSet.has(m.shiftId))

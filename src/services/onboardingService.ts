@@ -1,5 +1,6 @@
 import prisma from '@/lib/prisma';
 import { ApiError, type AuthUser } from '@/lib/apiAuth';
+import { toNumber } from '@/lib/number';
 import { assertStoreQuota } from '@/lib/plans';
 import { logAudit } from '@/services/auditService';
 
@@ -33,22 +34,25 @@ export async function loadSampleDemoData(user: AuthUser) {
   }
 
   return prisma.$transaction(async (tx) => {
-    // Enforce active product quota atomically before seeding demo products (H-14)
+    // Enforce active product quota atomically before seeding or reactivating demo products (H-14, C-7)
     const demoSkus = DEMO_PRODUCTS.map((p) => p.sku);
     const existingDemoProducts = await tx.product.findMany({
       where: { storeId: user.storeId, sku: { in: demoSkus } },
-      select: { sku: true },
+      select: { id: true, sku: true, isActive: true },
     });
-    const existingSkuSet = new Set(existingDemoProducts.map((p) => p.sku));
-    const missingDemoCount = DEMO_PRODUCTS.filter((p) => !existingSkuSet.has(p.sku)).length;
-    if (missingDemoCount > 0) {
+    const existingBySku = new Map(existingDemoProducts.map((p) => [p.sku, p]));
+    const neededActiveSlots = DEMO_PRODUCTS.filter((p) => {
+      const existing = existingBySku.get(p.sku);
+      return !existing || !existing.isActive;
+    }).length;
+    if (neededActiveSlots > 0) {
       await assertStoreQuota({
         storeId: user.storeId,
         planQuotas: user.store.planQuotas,
         quota: 'products',
         tx,
         lockStore: true,
-        additionalCount: missingDemoCount,
+        additionalCount: neededActiveSlots,
       });
     }
 
@@ -58,9 +62,15 @@ export async function loadSampleDemoData(user: AuthUser) {
     for (const cat of DEMO_CATEGORIES) {
       const existing = await tx.category.findUnique({
         where: { storeId_slug: { storeId: user.storeId, slug: cat.slug } },
-        select: { id: true },
+        select: { id: true, isActive: true },
       });
       if (existing) {
+        if (!existing.isActive) {
+          await tx.category.update({
+            where: { id: existing.id },
+            data: { isActive: true },
+          });
+        }
         categoryIdBySlug.set(cat.slug, existing.id);
       } else {
         const created = await tx.category.create({
@@ -79,10 +89,7 @@ export async function loadSampleDemoData(user: AuthUser) {
 
     let productsCreated = 0;
     for (const prod of DEMO_PRODUCTS) {
-      const existing = await tx.product.findUnique({
-        where: { storeId_sku: { storeId: user.storeId, sku: prod.sku } },
-        select: { id: true },
-      });
+      const existing = existingBySku.get(prod.sku);
       if (!existing) {
         const created = await tx.product.create({
           data: {
@@ -110,6 +117,12 @@ export async function loadSampleDemoData(user: AuthUser) {
             previousStock: 0,
             newStock: prod.stockQuantity,
           },
+        });
+        productsCreated += 1;
+      } else if (!existing.isActive) {
+        await tx.product.update({
+          where: { id: existing.id },
+          data: { isActive: true },
         });
         productsCreated += 1;
       }
@@ -162,20 +175,46 @@ export async function clearSampleDemoData(user: AuthUser) {
 
   return prisma.$transaction(async (tx) => {
     const demoSkus = DEMO_PRODUCTS.map((p) => p.sku);
-    const demoProducts = await tx.product.findMany({
-      where: { storeId: user.storeId, sku: { in: demoSkus } },
-      select: {
-        id: true,
-        _count: {
-          select: {
-            saleItems: true,
-            purchaseItems: true,
-            quotationItems: true,
-            stocktakeItems: true,
+    const demoSlugs = DEMO_CATEGORIES.map((c) => c.slug);
+
+    const [demoProducts, existingDemoCats] = await Promise.all([
+      tx.product.findMany({
+        where: { storeId: user.storeId, sku: { in: demoSkus } },
+        select: {
+          id: true,
+          _count: {
+            select: {
+              saleItems: true,
+              purchaseItems: true,
+              quotationItems: true,
+              stocktakeItems: true,
+            },
           },
         },
-      },
-    });
+      }),
+      tx.category.findMany({
+        where: { storeId: user.storeId, slug: { in: demoSlugs } },
+        select: { id: true },
+      }),
+    ]);
+
+    // CRITICAL (C-7): Deactivate any Promotion referencing demo products or demo categories BEFORE
+    // deleting them, preventing PostgreSQL ON DELETE SET NULL from turning them into store-wide promos!
+    const demoProductIds = demoProducts.map((p) => p.id);
+    const demoCategoryIds = existingDemoCats.map((c) => c.id);
+    const promoOrClauses: Array<{ productId?: { in: string[] }; categoryId?: { in: string[] } }> = [];
+    if (demoProductIds.length > 0) promoOrClauses.push({ productId: { in: demoProductIds } });
+    if (demoCategoryIds.length > 0) promoOrClauses.push({ categoryId: { in: demoCategoryIds } });
+    if (promoOrClauses.length > 0) {
+      await tx.promotion.updateMany({
+        where: {
+          storeId: user.storeId,
+          isActive: true,
+          OR: promoOrClauses,
+        },
+        data: { isActive: false },
+      });
+    }
 
     let deletedProducts = 0;
     let deactivatedProducts = 0;
@@ -198,7 +237,6 @@ export async function clearSampleDemoData(user: AuthUser) {
     }
 
     // Remove empty demo categories
-    const demoSlugs = DEMO_CATEGORIES.map((c) => c.slug);
     const demoCats = await tx.category.findMany({
       where: { storeId: user.storeId, slug: { in: demoSlugs } },
       select: { id: true, _count: { select: { products: true } } },
@@ -211,15 +249,26 @@ export async function clearSampleDemoData(user: AuthUser) {
       }
     }
 
-    // Remove untouched demo customers
+    // Remove untouched demo customers (preserving any customer with sales, payments, quotes, credit, or loyalty)
     const demoPhones = DEMO_CUSTOMERS.map((c) => c.phone);
     const demoCusts = await tx.customer.findMany({
       where: { storeId: user.storeId, phone: { in: demoPhones } },
-      select: { id: true, _count: { select: { sales: true, salePayments: true } } },
+      select: {
+        id: true,
+        creditBalance: true,
+        loyaltyPoints: true,
+        _count: { select: { sales: true, salePayments: true, quotations: true } },
+      },
     });
     let deletedCustomers = 0;
     for (const c of demoCusts) {
-      if (c._count.sales === 0 && c._count.salePayments === 0) {
+      if (
+        c._count.sales === 0 &&
+        c._count.salePayments === 0 &&
+        c._count.quotations === 0 &&
+        toNumber(c.creditBalance) === 0 &&
+        c.loyaltyPoints === 0
+      ) {
         await tx.customer.delete({ where: { id: c.id } });
         deletedCustomers += 1;
       }

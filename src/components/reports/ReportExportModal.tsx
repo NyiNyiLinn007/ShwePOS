@@ -49,14 +49,21 @@ export interface PrintableReportData {
 export function downloadReportCsv(
   data: PrintableReportData,
   startDate: string,
-  endDate: string
+  endDate: string,
+  canViewCostAndProfit = true
 ): void {
   const lines: string[] = [];
   const totalTax = data.summary.totalTax ?? 0;
   const totalExpenses = data.summary.totalExpenses ?? 0;
   const netProfit = data.summary.netProfit ?? data.summary.totalProfit - totalExpenses;
 
-  lines.push(escapeCsvCell(`ShwePOS Profit & Loss Report (${startDate} to ${endDate})`));
+  lines.push(
+    escapeCsvCell(
+      canViewCostAndProfit
+        ? `ShwePOS Profit & Loss Report (${startDate} to ${endDate})`
+        : `ShwePOS Sales Summary Report (${startDate} to ${endDate})`
+    )
+  );
   lines.push('');
   lines.push(['Metric', 'Value'].map(escapeCsvCell).join(','));
   lines.push(['Total Sales Count', data.summary.totalSalesCount].map(escapeCsvCell).join(','));
@@ -65,10 +72,14 @@ export function downloadReportCsv(
     lines.push(['Sales Tax (MMK)', totalTax].map(escapeCsvCell).join(','));
     lines.push(['Net Sales Ex-Tax (MMK)', data.summary.totalRevenue - totalTax].map(escapeCsvCell).join(','));
   }
-  lines.push(['Cost of Goods Sold (MMK)', data.summary.totalCost].map(escapeCsvCell).join(','));
-  lines.push(['Gross Profit (MMK)', data.summary.totalProfit].map(escapeCsvCell).join(','));
+  if (canViewCostAndProfit) {
+    lines.push(['Cost of Goods Sold (MMK)', data.summary.totalCost].map(escapeCsvCell).join(','));
+    lines.push(['Gross Profit (MMK)', data.summary.totalProfit].map(escapeCsvCell).join(','));
+  }
   lines.push(['Total Expenses (MMK)', totalExpenses].map(escapeCsvCell).join(','));
-  lines.push(['Net Profit (MMK)', netProfit].map(escapeCsvCell).join(','));
+  if (canViewCostAndProfit) {
+    lines.push(['Net Profit (MMK)', netProfit].map(escapeCsvCell).join(','));
+  }
   lines.push(['Average Sale Value (MMK)', data.summary.averageSaleValue].map(escapeCsvCell).join(','));
   lines.push('');
 
@@ -79,20 +90,26 @@ export function downloadReportCsv(
   lines.push('');
 
   lines.push(
-    ['Date', 'Orders', 'Revenue (MMK)', 'Gross Profit (MMK)', 'Expenses (MMK)', 'Net Profit (MMK)']
+    (canViewCostAndProfit
+      ? ['Date', 'Orders', 'Revenue (MMK)', 'Gross Profit (MMK)', 'Expenses (MMK)', 'Net Profit (MMK)']
+      : ['Date', 'Orders', 'Revenue (MMK)', 'Expenses (MMK)']
+    )
       .map(escapeCsvCell)
       .join(',')
   );
   for (const d of data.dailySales) {
     lines.push(
-      [
-        d.date,
-        d.count,
-        d.revenue,
-        d.profit,
-        d.expenses ?? 0,
-        d.netProfit ?? d.profit - (d.expenses ?? 0),
-      ]
+      (canViewCostAndProfit
+        ? [
+            d.date,
+            d.count,
+            d.revenue,
+            d.profit,
+            d.expenses ?? 0,
+            d.netProfit ?? d.profit - (d.expenses ?? 0),
+          ]
+        : [d.date, d.count, d.revenue, d.expenses ?? 0]
+      )
         .map(escapeCsvCell)
         .join(',')
     );
@@ -100,13 +117,19 @@ export function downloadReportCsv(
   lines.push('');
 
   lines.push(
-    ['Rank', 'Product', 'SKU', 'Qty Sold', 'Revenue (MMK)', 'Cost (MMK)', 'Profit (MMK)', 'Margin (%)']
+    (canViewCostAndProfit
+      ? ['Rank', 'Product', 'SKU', 'Qty Sold', 'Revenue (MMK)', 'Cost (MMK)', 'Profit (MMK)', 'Margin (%)']
+      : ['Rank', 'Product', 'SKU', 'Qty Sold', 'Revenue (MMK)']
+    )
       .map(escapeCsvCell)
       .join(',')
   );
   data.topProducts.forEach((p, idx) => {
     lines.push(
-      [idx + 1, p.name, p.sku, p.qtySold, p.revenue, p.cost, p.profit, `${p.profitMargin}%`]
+      (canViewCostAndProfit
+        ? [idx + 1, p.name, p.sku, p.qtySold, p.revenue, p.cost, p.profit, `${p.profitMargin}%`]
+        : [idx + 1, p.name, p.sku, p.qtySold, p.revenue]
+      )
         .map(escapeCsvCell)
         .join(',')
     );
@@ -130,6 +153,7 @@ interface ReportSummaryPrintModalProps {
   data: PrintableReportData | null;
   startDate: string;
   endDate: string;
+  canViewCostAndProfit?: boolean;
   onClose: () => void;
 }
 
@@ -138,6 +162,7 @@ export function ReportSummaryPrintModal({
   data,
   startDate,
   endDate,
+  canViewCostAndProfit = true,
   onClose,
 }: ReportSummaryPrintModalProps) {
   const { t } = useI18n();
@@ -233,7 +258,9 @@ export function ReportSummaryPrintModal({
                   fontWeight: 700,
                 }}
               >
-                PROFIT & LOSS SUMMARY (အရှုံးအမြတ် အနှစ်ချုပ်)
+                {canViewCostAndProfit
+                  ? 'PROFIT & LOSS SUMMARY (အရှုံးအမြတ် အနှစ်ချုပ်)'
+                  : 'SALES SUMMARY (အရောင်း အနှစ်ချုပ်)'}
                 <div style={{ fontSize: 11, fontWeight: 400 }}>
                   {startDate} — {endDate}
                 </div>
@@ -255,41 +282,47 @@ export function ReportSummaryPrintModal({
                   <span>-{formatCurrency(data.summary.totalTax ?? 0)}</span>
                 </div>
               )}
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-                <span>Cost of Goods Sold (COGS):</span>
-                <span>-{formatCurrency(data.summary.totalCost)}</span>
-              </div>
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  borderTop: '1px dashed #000',
-                  paddingTop: 4,
-                  marginTop: 4,
-                  fontWeight: 700,
-                }}
-              >
-                <span>Gross Profit (အကြမ်းအမြတ်):</span>
-                <span>{formatCurrency(data.summary.totalProfit)}</span>
-              </div>
+              {canViewCostAndProfit && (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                    <span>Cost of Goods Sold (COGS):</span>
+                    <span>-{formatCurrency(data.summary.totalCost)}</span>
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      borderTop: '1px dashed #000',
+                      paddingTop: 4,
+                      marginTop: 4,
+                      fontWeight: 700,
+                    }}
+                  >
+                    <span>Gross Profit (အကြမ်းအမြတ်):</span>
+                    <span>{formatCurrency(data.summary.totalProfit)}</span>
+                  </div>
+                </>
+              )}
               <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4 }}>
                 <span>Operating Expenses (အသုံးစရိတ်):</span>
                 <span>-{formatCurrency(totalExpenses)}</span>
               </div>
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  borderTop: '2px solid #000',
-                  paddingTop: 6,
-                  marginTop: 6,
-                  fontWeight: 700,
-                  fontSize: paperSize === '80mm' ? 13 : 15,
-                }}
-              >
-                <span>NET PROFIT (အသားတင်အမြတ်):</span>
-                <span>{formatCurrency(netProfit)}</span>
-              </div>
+              {canViewCostAndProfit && (
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    borderTop: '2px solid #000',
+                    paddingTop: 6,
+                    marginTop: 6,
+                    fontWeight: 700,
+                    fontSize: paperSize === '80mm' ? 13 : 15,
+                  }}
+                >
+                  <span>NET PROFIT (အသားတင်အမြတ်):</span>
+                  <span>{formatCurrency(netProfit)}</span>
+                </div>
+              )}
             </div>
 
             {data.paymentBreakdown.length > 0 && (

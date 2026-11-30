@@ -104,6 +104,7 @@ export default async function SettingsPage() {
       canExportData={canExportData && canViewCost}
       canUseLoyalty={session.user.store.planFeatures.loyaltyPoints}
       canUseDataMigration={session.user.store.planFeatures.dataMigration}
+      canManageBilling={session.user.store.isOwner}
       currentPlanCode={session.user.store.effectivePlanCode}
     />
   );

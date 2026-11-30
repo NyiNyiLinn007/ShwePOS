@@ -196,28 +196,48 @@ export const useCartStore = create<CartState>()(
       },
 
       clearOnLogout: () => {
+        const state = get();
+        const prevScopeKey = state.scopeKey ?? state.storeId;
+        if (typeof window !== 'undefined') {
+          try {
+            if (prevScopeKey) {
+              if (state.heldBills.length > 0) {
+                // Preserve held bills per store:user bucket while clearing active cart (M-6)
+                writeCartBucket(prevScopeKey, {
+                  ...emptyCartSnapshot(),
+                  heldBills: state.heldBills,
+                });
+              } else {
+                window.localStorage.removeItem(`${STORE_CART_BUCKET_PREFIX}${prevScopeKey}`);
+              }
+            }
+            window.localStorage.removeItem('shwepos-cart-store');
+          } catch {
+            // ignore storage errors
+          }
+        }
         set({
           storeId: null,
           scopeKey: null,
           ...emptyCartSnapshot(),
         });
-        if (typeof window !== 'undefined') {
-          try {
-            window.localStorage.removeItem('shwepos-cart-store');
-            const toRemove: string[] = [];
-            for (let i = 0; i < window.localStorage.length; i++) {
-              const k = window.localStorage.key(i);
-              if (k && k.startsWith(STORE_CART_BUCKET_PREFIX)) toRemove.push(k);
-            }
-            for (const k of toRemove) window.localStorage.removeItem(k);
-          } catch {
-            // ignore storage errors
-          }
-        }
       },
 
       clearActiveQuotation: () => {
-        set({ activeQuotationId: null });
+        set((state) => ({
+          activeQuotationId: null,
+          discount: 0,
+          discountType: 'PERCENT',
+          items: state.items.map((item) => {
+            const catalogPrice = roundMmk(item.originalUnitPrice ?? item.unitPrice);
+            return {
+              ...item,
+              unitPrice: catalogPrice,
+              originalUnitPrice: catalogPrice,
+              discount: 0,
+            };
+          }),
+        }));
       },
 
       addItem: (product: Product, qty: number = 1, unitOverride?: ProductUnit | null) => {

@@ -481,8 +481,9 @@ export default function Cart({
                 }}
               >
                 <span
-                  style={{ cursor: 'pointer' }}
+                  style={{ cursor: canOverridePrice ? 'pointer' : 'default' }}
                   onClick={() => {
+                    if (!canOverridePrice) return;
                     setDiscountInput(discount.toString());
                     setIsEditingDiscount(true);
                   }}
