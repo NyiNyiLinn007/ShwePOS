@@ -5,6 +5,7 @@
 
 /* ---- CSS Custom Properties (Design Tokens) ---- */
 :root {
+  color-scheme: dark;
   /* Primary - Refined Enterprise Amber/Gold */
   --primary: #F59E0B;
   --accent-primary: var(--primary);
@@ -115,6 +116,7 @@
 
 /* ---- Light Theme Override (Clean Enterprise Slate) ---- */
 [data-theme="light"] {
+  color-scheme: light;
   /* Primary - Deep Authoritative Amber */
   --primary: #D97706;
   --accent-primary: var(--primary);
