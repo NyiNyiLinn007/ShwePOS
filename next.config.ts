@@ -1,18 +1,6 @@
 import type { NextConfig } from "next";
 
 const isDevelopment = process.env.NODE_ENV !== "production";
-const contentSecurityPolicy = [
-  "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDevelopment ? " 'unsafe-eval'" : ""}`,
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https:",
-  "font-src 'self' data:",
-  "connect-src 'self'",
-  "base-uri 'self'",
-  "object-src 'none'",
-  "form-action 'self'",
-  "frame-ancestors 'none'",
-].join('; ');
 
 const nextConfig: NextConfig = {
   experimental: {
@@ -47,10 +35,6 @@ const nextConfig: NextConfig = {
           key: "X-DNS-Prefetch-Control",
           value: "on",
         },
-        {
-          key: "Content-Security-Policy",
-          value: contentSecurityPolicy,
-        },
         ...(isDevelopment
           ? []
           : [
@@ -59,6 +43,16 @@ const nextConfig: NextConfig = {
                 value: "max-age=63072000; includeSubDomains; preload",
               },
             ]),
+      ],
+    },
+    {
+      // /api/auth/* is excluded from src/proxy.ts matcher, so attach a strict API CSP directly.
+      source: "/api/auth/:path*",
+      headers: [
+        {
+          key: "Content-Security-Policy",
+          value: "default-src 'none'; frame-ancestors 'none'",
+        },
       ],
     },
   ],

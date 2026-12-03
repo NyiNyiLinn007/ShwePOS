@@ -39,6 +39,7 @@ import {
   roundMmk,
 } from '@/lib/saleCalculator';
 import { scopeStoreSettings } from '@/lib/storeSettings';
+import { buildContentSecurityPolicy, generateCspNonce } from '@/lib/csp';
 import {
   ALL_TRUE_PLAN_FEATURES,
   CASHIER_PERMISSIONS,
@@ -1244,5 +1245,25 @@ describe('Audit v2 Critical & High Regressions', () => {
     assert.equal(warehouseView.taxRate, 0);
     assert.equal(warehouseView.mobileBankingQrUrl, null);
     assert.equal(warehouseView.loyaltyEnabled, false);
+  });
+
+  it('builds production nonce-based CSP without unsafe-inline or unsafe-eval in script-src', () => {
+    const n1 = generateCspNonce();
+    const n2 = generateCspNonce();
+    assert.ok(n1.length >= 20);
+    assert.notEqual(n1, n2);
+
+    const prodCsp = buildContentSecurityPolicy(n1, false);
+    const prodScriptSrc = prodCsp.split('; ').find((d) => d.startsWith('script-src ')) ?? '';
+    assert.ok(prodScriptSrc.includes(`'nonce-${n1}'`));
+    assert.ok(prodScriptSrc.includes("'strict-dynamic'"));
+    assert.equal(prodScriptSrc.includes("'unsafe-inline'"), false);
+    assert.equal(prodScriptSrc.includes("'unsafe-eval'"), false);
+
+    const devCsp = buildContentSecurityPolicy(n1, true);
+    const devScriptSrc = devCsp.split('; ').find((d) => d.startsWith('script-src ')) ?? '';
+    assert.ok(devScriptSrc.includes(`'nonce-${n1}'`));
+    assert.ok(devScriptSrc.includes("'unsafe-eval'"));
+    assert.equal(devScriptSrc.includes("'unsafe-inline'"), false);
   });
 });
