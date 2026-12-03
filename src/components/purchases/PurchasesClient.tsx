@@ -5,39 +5,18 @@ import { useRouter } from 'next/navigation';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/contexts/ToastContext';
 import { useAppStore } from '@/lib/store';
-import { formatCurrency, formatDateTime, formatQuantity } from '@/lib/utils';
-import { getPaymentMethodLabel } from '@/lib/saleHelpers';
-import { ShoppingBag, Plus, Eye, Ban, X } from '@/components/ui/Icons';
+import { formatCurrency, formatDateTime } from '@/lib/utils';
+import { ShoppingBag, Plus, Eye, Ban } from '@/components/ui/Icons';
 import {
   PurchaseFormModal,
   PurchaseSupplierOption,
   PurchaseProductOption,
   type PurchasePrefillItem,
 } from '@/components/purchases/PurchaseFormModal';
-
-interface PurchaseOrderRecord {
-  id: string;
-  poNumber: string;
-  subtotal: number;
-  discountAmount: number;
-  totalAmount: number;
-  paidAmount: number;
-  dueAmount: number;
-  paymentMethod: string;
-  status: string;
-  notes: string | null;
-  createdAt: string | Date;
-  supplier: { id: string; name: string; phone: string | null };
-  user: { id: string; name: string };
-  items: Array<{
-    id: string;
-    quantity: number;
-    unitCost: number;
-    total: number;
-    batchNumber: string | null;
-    product: { id: string; name: string; nameMm: string | null; sku: string; unit: string };
-  }>;
-}
+import {
+  PurchaseDetailModal,
+  type PurchaseOrderRecord,
+} from '@/components/purchases/PurchaseDetailModal';
 
 interface PurchasesClientProps {
   storeId?: string;
@@ -352,77 +331,11 @@ export function PurchasesClient({
         onClose={() => setShowCreateModal(false)}
       />
 
-      {selectedOrder && (
-        <div className="modal-backdrop" onClick={() => setSelectedOrder(null)}>
-          <div className="modal modal-lg" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 640 }}>
-            <div className="modal-header">
-              <h2 className="modal-title">{selectedOrder.poNumber}</h2>
-              <button type="button" className="btn btn-ghost btn-icon" onClick={() => setSelectedOrder(null)}>
-                <X size={16} strokeWidth={1.75} />
-              </button>
-            </div>
-            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, fontSize: 'var(--text-sm)' }}>
-                <div><strong>{t('Supplier', 'ပေးသွင်းသူ')}:</strong> {selectedOrder.supplier.name}</div>
-                <div><strong>{t('Received By', 'လက်ခံသူ')}:</strong> {selectedOrder.user.name}</div>
-                <div><strong>{t('Date', 'ရက်စွဲ')}:</strong> {formatDateTime(selectedOrder.createdAt)}</div>
-                <div><strong>{t('Payment', 'ငွေပေးချေမှု')}:</strong> {getPaymentMethodLabel(selectedOrder.paymentMethod, t)}</div>
-              </div>
-              <div className="table-container">
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>{t('Product', 'ကုန်ပစ္စည်း')}</th>
-                      <th style={{ textAlign: 'right' }}>{t('Qty', 'အရေအတွက်')}</th>
-                      {canViewCost && (
-                        <>
-                          <th style={{ textAlign: 'right' }}>{t('Unit Cost', 'အရင်းဈေး')}</th>
-                          <th style={{ textAlign: 'right' }}>{t('Total', 'စုစုပေါင်း')}</th>
-                        </>
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {selectedOrder.items.map((item) => (
-                      <tr key={item.id}>
-                        <td>
-                          <div style={{ fontWeight: 600 }}>{item.product.name}</div>
-                          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
-                            {item.product.sku} {item.batchNumber ? `· Batch: ${item.batchNumber}` : ''}
-                          </div>
-                        </td>
-                        <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
-                          {formatQuantity(item.quantity, item.product.unit)} {item.product.unit}
-                        </td>
-                        {canViewCost && (
-                          <>
-                            <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
-                              {formatCurrency(item.unitCost)}
-                            </td>
-                            <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', fontWeight: 600 }}>
-                              {formatCurrency(item.total)}
-                            </td>
-                          </>
-                        )}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              {selectedOrder.notes && (
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
-                  <strong>{t('notes')}:</strong> {selectedOrder.notes}
-                </div>
-              )}
-            </div>
-            <div className="modal-footer">
-              <button type="button" className="btn btn-secondary" onClick={() => setSelectedOrder(null)}>
-                {t('close')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <PurchaseDetailModal
+        order={selectedOrder}
+        canViewCost={canViewCost}
+        onClose={() => setSelectedOrder(null)}
+      />
     </>
   );
 }
