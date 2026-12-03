@@ -9,7 +9,7 @@ import { SettingsInitializer } from '@/components/SettingsInitializer';
 import { useRefreshOnFocus } from '@/hooks/useRefreshOnFocus';
 import { useCartStore } from '@/store/cartStore';
 import { useOfflineQueueStore } from '@/store/offlineQueueStore';
-import { useSettingsStore } from '@/store/settingsStore';
+import { useSettingsStore, type BusinessSettings } from '@/store/settingsStore';
 import { clearCustomerDisplayStorage } from '@/lib/customerDisplayChannel';
 import type { VerifiedPageSession } from '@/lib/pageAuth';
 
@@ -35,6 +35,7 @@ async function cleanupClientStateBeforeForcedSignOut() {
 
 interface DashboardShellProps {
   session: VerifiedPageSession;
+  initialSettings?: BusinessSettings | null;
   announcement?: {
     en: string | null;
     mm: string | null;
@@ -45,6 +46,7 @@ interface DashboardShellProps {
 
 function DashboardShellInner({
   session,
+  initialSettings,
   announcement,
   maintenanceMode = false,
   children,
@@ -92,7 +94,11 @@ function DashboardShellInner({
 
   return (
     <div className="app-layout">
-      <SettingsInitializer activeStoreId={session.user.storeId} activeUserId={session.user.id} />
+      <SettingsInitializer
+        activeStoreId={session.user.storeId}
+        activeUserId={session.user.id}
+        initialSettings={initialSettings}
+      />
       <Sidebar
         userName={session.user.name}
         userRole={session.user.role}
@@ -117,6 +123,7 @@ function DashboardShellInner({
 
 export function DashboardShell({
   session,
+  initialSettings,
   announcement,
   maintenanceMode = false,
   children,
@@ -125,6 +132,7 @@ export function DashboardShell({
     <SessionProvider session={session} refetchOnWindowFocus={false}>
       <DashboardShellInner
         session={session}
+        initialSettings={initialSettings}
         announcement={announcement}
         maintenanceMode={maintenanceMode}
       >

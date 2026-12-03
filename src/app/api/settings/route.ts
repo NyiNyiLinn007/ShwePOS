@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { requireAuth, requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
+import { requirePermission, handleApiError, validateCsrf } from '@/lib/apiAuth';
 import { assertPlanFeature } from '@/lib/plans';
 import { updateSettingsSchema } from '@/lib/validations';
 import { serializePrismaData } from '@/lib/number';
@@ -8,19 +8,25 @@ import { logAudit } from '@/services/auditService';
 
 export async function GET() {
   try {
-    const user = await requireAuth();
+    const user = await requirePermission('settings', 'view');
 
-    const settings = await prisma.settings.upsert({
+    const existing = await prisma.settings.findUnique({
       where: { storeId: user.storeId },
-      update: {},
-      create: {
-        storeId: user.storeId,
-        businessName: user.store.name || 'ShwePOS',
-        businessNameMm: user.store.name || 'ရွှေPOS',
-        taxRate: 0,
-        currencySymbol: 'K',
-      },
     });
+
+    const settings =
+      existing ??
+      (await prisma.settings.upsert({
+        where: { storeId: user.storeId },
+        update: {},
+        create: {
+          storeId: user.storeId,
+          businessName: user.store.name || 'ShwePOS',
+          businessNameMm: user.store.name || 'ရွှေPOS',
+          taxRate: 0,
+          currencySymbol: 'K',
+        },
+      }));
 
     return NextResponse.json(serializePrismaData(settings));
   } catch (error) {

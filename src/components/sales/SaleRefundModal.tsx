@@ -25,7 +25,7 @@ export function SaleRefundModal({
   const { language, t } = useI18n();
   const { addToast } = useToast();
 
-  const [refundMethod, setRefundMethod] = useState<'ORIGINAL' | 'CASH'>('ORIGINAL');
+  const [refundMethod, setRefundMethod] = useState<'ORIGINAL' | 'CASH' | 'MOBILE_BANKING' | 'CARD'>('ORIGINAL');
   const [reason, setReason] = useState('');
   const [refundQuantities, setRefundQuantities] = useState<Record<string, string>>({});
   const [processing, setProcessing] = useState(false);
@@ -45,8 +45,14 @@ export function SaleRefundModal({
   if (!sale) return null;
 
   const currentDue = Math.max(0, Number(sale.dueAmount ?? 0));
-  const checkoutCashPaid = (sale.payments ?? [])
-    .filter((p) => p.method === 'CASH')
+  const trackedNonCreditPaid = (sale.payments ?? [])
+    .filter((p) => p.method === 'CASH' || p.method === 'MOBILE_BANKING' || p.method === 'CARD')
+    .reduce((sum, p) => sum + Math.max(0, Number(p.amount || 0)), 0);
+  const linkedCashRepaid = (sale.payments ?? [])
+    .filter((p) => p.type === 'DEBT_REPAYMENT' && p.method === 'CASH')
+    .reduce((sum, p) => sum + Math.max(0, Number(p.amount || 0)), 0);
+  const linkedTotalRepaid = (sale.payments ?? [])
+    .filter((p) => p.type === 'DEBT_REPAYMENT')
     .reduce((sum, p) => sum + Math.max(0, Number(p.amount || 0)), 0);
   const estimatedRefundAmount =
     actionType === 'PARTIALLY_REFUNDED'
@@ -60,7 +66,11 @@ export function SaleRefundModal({
   const hasUnaccountedRepaidCredit =
     (sale.paymentMethod === 'CREDIT' || sale.paymentMethod === 'SPLIT') &&
     refundMethod === 'ORIGINAL' &&
-    estimatedRefundAmount > currentDue + checkoutCashPaid + 0.5;
+    estimatedRefundAmount > currentDue + trackedNonCreditPaid + 0.5;
+  const hasLinkedRepaidCredit =
+    (sale.paymentMethod === 'CREDIT' || sale.paymentMethod === 'SPLIT') &&
+    linkedTotalRepaid > 0 &&
+    !hasUnaccountedRepaidCredit;
 
   async function handleSubmit() {
     if (!sale) return;
@@ -285,9 +295,33 @@ export function SaleRefundModal({
               }}
             >
               {t(
-                'Note: Part or all of this credit invoice has already been repaid. Selecting "Original Payment Method" only reduces remaining unpaid credit and upfront checkout cash — choose "Refund as Cash" if returning repaid cash from the drawer.',
-                'သတိပြုရန် - ဤအကြွေးဘောင်ချာသည် တစ်စိတ်တစ်ပိုင်း သို့မဟုတ် အပြည့်ဆပ်ပြီးဖြစ်ပါသည်။ မူလငွေပေးချေမှုနည်းလမ်း ရွေးချယ်ပါက ကျန်ရှိအကြွေးနှင့် လက်ငင်းပေးငွေသာ နှုတ်မည်ဖြစ်၍ ဖောက်သည်အား အံဆွဲမှ ငွေသားပြန်အမ်းလိုပါက "ငွေသားဖြင့် ပြန်အမ်းမည်" ကို ရွေးပါ။'
+                'This credit invoice has prior repayments without a linked payment channel. Please select Cash, Mobile Banking, or Card below so the customer refund is recorded accurately.',
+                'ဤအကြွေးဘောင်ချာတွင် ချိတ်ဆက်ထားခြင်းမရှိသော အကြွေးဆပ်မှတ်တမ်း ရှိနေပါသည်။ ဖောက်သည်ထံ ပြန်အမ်းငွေ တိကျစွာမှတ်တမ်းတင်နိုင်ရန် အောက်ပါ ငွေသား၊ မိုဘိုင်းဘဏ် သို့မဟုတ် ကတ် နည်းလမ်းတစ်ခုကို ရွေးချယ်ပေးပါ။'
               )}
+            </div>
+          )}
+
+          {hasLinkedRepaidCredit && refundMethod === 'ORIGINAL' && (
+            <div
+              style={{
+                marginTop: 'var(--space-md)',
+                padding: 'var(--space-sm) var(--space-md)',
+                borderRadius: 'var(--radius-md)',
+                background: 'var(--info-light)',
+                color: 'var(--info)',
+                fontSize: 'var(--text-xs)',
+                lineHeight: 1.5,
+              }}
+            >
+              {linkedCashRepaid > 0
+                ? t(
+                    `Linked debt repayments (${formatCurrency(linkedTotalRepaid)}, including ${formatCurrency(linkedCashRepaid)} cash) will be refunded through their original payment channels automatically.`,
+                    `ချိတ်ဆက်ထားသော အကြွေးဆပ်ငွေ (${formatCurrency(linkedTotalRepaid)} — ငွေသား ${formatCurrency(linkedCashRepaid)} အပါအဝင်) ကို မူလငွေပေးချေမှုနည်းလမ်းအတိုင်း အလိုအလျောက် ပြန်အမ်းပေးမည်ဖြစ်ပါသည်။`
+                  )
+                : t(
+                    `Linked non-cash debt repayments (${formatCurrency(linkedTotalRepaid)}) will be recorded against their original channel. Select Cash if returning physical cash from the drawer.`,
+                    `ချိတ်ဆက်ထားသော ငွေသားမဟုတ်သည့် အကြွေးဆပ်ငွေ (${formatCurrency(linkedTotalRepaid)}) ကို မူလနည်းလမ်းအတိုင်း မှတ်တမ်းတင်ပါမည်။ အံဆွဲမှ ငွေသားပြန်အမ်းလိုပါက ငွေသားကို ရွေးပါ။`
+                  )}
             </div>
           )}
 
@@ -298,7 +332,9 @@ export function SaleRefundModal({
             <select
               className="input"
               value={refundMethod}
-              onChange={(e) => setRefundMethod(e.target.value as 'ORIGINAL' | 'CASH')}
+              onChange={(e) =>
+                setRefundMethod(e.target.value as 'ORIGINAL' | 'CASH' | 'MOBILE_BANKING' | 'CARD')
+              }
             >
               <option value="ORIGINAL">
                 {t('Original Payment Method', 'မူလငွေပေးချေမှုနည်းလမ်းအတိုင်း')} ({getPaymentMethodLabel(sale.paymentMethod, t)})
@@ -308,6 +344,15 @@ export function SaleRefundModal({
                   'Refund as Cash (Deduct from Cash Drawer)',
                   'ငွေသားဖြင့် ပြန်အမ်းမည် (အံဆွဲမှနှုတ်မည်)'
                 )}
+              </option>
+              <option value="MOBILE_BANKING">
+                {t(
+                  'Refund via Mobile Banking (KBZPay / WavePay)',
+                  'မိုဘိုင်းဘဏ်ဖြင့် ပြန်အမ်းမည် (KBZPay / WavePay)'
+                )}
+              </option>
+              <option value="CARD">
+                {t('Refund via Card / Bank', 'ကတ် / ဘဏ်ဖြင့် ပြန်အမ်းမည်')}
               </option>
             </select>
           </div>
@@ -331,7 +376,7 @@ export function SaleRefundModal({
           <button
             className="btn btn-danger"
             onClick={handleSubmit}
-            disabled={processing || !reason.trim()}
+            disabled={processing || !reason.trim() || hasUnaccountedRepaidCredit}
           >
             {processing
               ? t('Processing...', 'ဆောင်ရွက်နေသည်...')

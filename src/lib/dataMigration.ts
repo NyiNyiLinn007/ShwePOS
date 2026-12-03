@@ -1,5 +1,5 @@
 import { inflateRawSync } from 'node:zlib';
-import readXlsxFile from 'read-excel-file/node';
+import readXlsxFile, { type Sheet } from 'read-excel-file/node';
 import bcrypt from 'bcryptjs';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import {
@@ -426,9 +426,7 @@ function isEmptyRow(row: Record<string, unknown>): boolean {
 
 /* ---------- Workbook Parser (Backward Compatible with Legacy Exports) ---------- */
 
-function workbookRows(
-  workbook: Array<{ sheet: string; data: Array<Array<unknown>> }>
-): MigrationRows {
+function workbookRows(workbook: readonly Sheet<number>[]): MigrationRows {
   const knownNames = new Set<string>(Object.keys(DATA_MIGRATION_SHEETS));
   const unknownSheets = workbook
     .map(({ sheet }) => sheet)
@@ -504,9 +502,7 @@ function workbookRows(
 export async function parseDataMigrationWorkbook(buffer: Buffer): Promise<MigrationRows> {
   try {
     const workbook = await readXlsxFile(buffer);
-    return workbookRows(
-      workbook as unknown as Array<{ sheet: string; data: Array<Array<unknown>> }>
-    );
+    return workbookRows(workbook);
   } catch (error) {
     if (error instanceof DataMigrationError) throw error;
     throw new DataMigrationError('The uploaded file is not a readable Excel workbook');

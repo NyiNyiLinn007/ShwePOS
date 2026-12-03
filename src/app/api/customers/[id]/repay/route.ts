@@ -109,24 +109,6 @@ export async function POST(
         }
       }
 
-      const payment = await tx.salePayment.create({
-        data: {
-          storeId: user.storeId,
-          customerId: customer.id,
-          userId: user.id,
-          shiftId: activeShiftId,
-          method,
-          amount,
-          reference: cleanRef,
-          type: 'DEBT_REPAYMENT',
-          notes: notes?.trim() || null,
-        },
-      });
-
-      const updatedCustomer = await tx.customer.findUniqueOrThrow({
-        where: { id: customer.id },
-      });
-
       const unpaidSales = await tx.sale.findMany({
         where: {
           storeId: user.storeId,
@@ -134,16 +116,27 @@ export async function POST(
           status: { in: ['COMPLETED', 'PARTIALLY_REFUNDED'] },
           dueAmount: { gt: 0 },
         },
-        select: { id: true, dueAmount: true },
+        select: { id: true, invoiceNumber: true, dueAmount: true },
         orderBy: { createdAt: 'asc' },
       });
+
+      const trimmedNotes = notes?.trim() || null;
+      const createdPayments: Array<Awaited<ReturnType<typeof tx.salePayment.create>>> = [];
+      const allocatedSales: Array<{
+        saleId: string;
+        invoiceNumber: string;
+        appliedAmount: number;
+        nextDue: number;
+      }> = [];
 
       let remainingToAllocate = amount;
       for (const unpaidSale of unpaidSales) {
         if (remainingToAllocate <= 0) break;
         const saleDue = roundMoney(toNumber(unpaidSale.dueAmount));
         const applied = roundMoney(Math.min(saleDue, remainingToAllocate));
+        if (applied <= 0) continue;
         const nextDue = roundMoney(Math.max(0, saleDue - applied));
+
         await tx.sale.update({
           where: { id: unpaidSale.id },
           data: {
@@ -151,8 +144,65 @@ export async function POST(
             paymentStatus: nextDue <= 0 ? 'PAID' : 'PARTIAL',
           },
         });
+
+        const saleNote = trimmedNotes
+          ? `[${unpaidSale.invoiceNumber}] ${trimmedNotes}`.slice(0, 500)
+          : `[${unpaidSale.invoiceNumber}]`;
+
+        const linkedPayment = await tx.salePayment.create({
+          data: {
+            storeId: user.storeId,
+            saleId: unpaidSale.id,
+            customerId: customer.id,
+            userId: user.id,
+            shiftId: activeShiftId,
+            method,
+            amount: applied,
+            reference: cleanRef,
+            type: 'DEBT_REPAYMENT',
+            notes: saleNote,
+          },
+        });
+
+        createdPayments.push(linkedPayment);
+        allocatedSales.push({
+          saleId: unpaidSale.id,
+          invoiceNumber: unpaidSale.invoiceNumber,
+          appliedAmount: applied,
+          nextDue,
+        });
         remainingToAllocate = roundMoney(remainingToAllocate - applied);
       }
+
+      // Any residual repayment beyond tracked unpaid sales (e.g. legacy imported customer balance)
+      if (remainingToAllocate > 0 || createdPayments.length === 0) {
+        const unlinkedAmount = createdPayments.length === 0 ? amount : remainingToAllocate;
+        const unlinkedPayment = await tx.salePayment.create({
+          data: {
+            storeId: user.storeId,
+            customerId: customer.id,
+            userId: user.id,
+            shiftId: activeShiftId,
+            method,
+            amount: unlinkedAmount,
+            reference: cleanRef,
+            type: 'DEBT_REPAYMENT',
+            notes: trimmedNotes,
+          },
+        });
+        createdPayments.push(unlinkedPayment);
+      }
+
+      // Preserve top-level `payment` summary with full repayment amount for receipt modal compatibility
+      const primaryPayment = {
+        ...createdPayments[0],
+        amount,
+        notes: trimmedNotes,
+      };
+
+      const updatedCustomer = await tx.customer.findUniqueOrThrow({
+        where: { id: customer.id },
+      });
 
       const newCreditBalance = roundMoney(toNumber(updatedCustomer.creditBalance));
 
@@ -171,6 +221,7 @@ export async function POST(
             newCreditBalance,
             method,
             reference: cleanRef,
+            allocatedSales,
           },
         },
         tx
@@ -178,7 +229,9 @@ export async function POST(
 
       return {
         customer: updatedCustomer,
-        payment,
+        payment: primaryPayment,
+        payments: createdPayments,
+        allocatedSales,
         previousBalance: currentDebt,
         paidAmount: amount,
         newCreditBalance,

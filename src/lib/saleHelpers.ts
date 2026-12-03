@@ -31,7 +31,10 @@ export interface SalePaymentRecord {
   id: string;
   method: string;
   amount: number;
+  type?: string | null;
   reference?: string | null;
+  notes?: string | null;
+  createdAt?: string | Date;
 }
 
 export interface SaleCustomerRef {
@@ -156,11 +159,13 @@ export function buildReceiptDataFromSale(
     changeAmount: Number(sale.changeAmount),
     pointsEarned: Number(sale.pointsEarned || 0),
     pointsRedeemed: Number(sale.pointsRedeemed || 0),
-    payments: (sale.payments || []).map((p) => ({
-      method: p.method,
-      amount: Number(p.amount),
-      reference: p.reference,
-    })),
+    payments: (sale.payments || [])
+      .filter((p) => p.type !== 'DEBT_REPAYMENT')
+      .map((p) => ({
+        method: p.method,
+        amount: Number(p.amount),
+        reference: p.reference,
+      })),
   };
 }
 

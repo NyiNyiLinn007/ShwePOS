@@ -70,7 +70,7 @@ export async function POST(request: NextRequest) {
             },
             salePayments: {
               where: { storeId: user.storeId, type: 'DEBT_REPAYMENT' },
-              select: { id: true, amount: true, createdAt: true },
+              select: { id: true, saleId: true, amount: true, createdAt: true },
               orderBy: { createdAt: 'asc' },
             },
           },
@@ -83,7 +83,7 @@ export async function POST(request: NextRequest) {
         for (const customer of customers) {
           type ArEvent =
             | { at: number; order: 0; kind: 'SALE'; saleId: string; origCredit: number }
-            | { at: number; order: 1; kind: 'REPAY'; amount: number }
+            | { at: number; order: 1; kind: 'REPAY'; saleId: string | null; amount: number }
             | { at: number; order: 2; kind: 'ADJUST'; saleId: string; amount: number };
 
           const events: ArEvent[] = [];
@@ -146,6 +146,7 @@ export async function POST(request: NextRequest) {
                 at: rep.createdAt.getTime(),
                 order: 1,
                 kind: 'REPAY',
+                saleId: rep.saleId ?? null,
                 amount: amt,
               });
             }
@@ -163,6 +164,19 @@ export async function POST(request: NextRequest) {
               saleDueMap.set(ev.saleId, ev.origCredit);
             } else if (ev.kind === 'REPAY') {
               let rem = ev.amount;
+              // Apply to explicitly linked saleId first when present, then FIFO across open sales
+              if (ev.saleId) {
+                const linkedDue = saleDueMap.get(ev.saleId) ?? 0;
+                if (linkedDue > 0) {
+                  const applied = roundMoney(Math.min(linkedDue, rem));
+                  saleDueMap.set(ev.saleId, roundMoney(Math.max(0, linkedDue - applied)));
+                  saleRepaidMap.set(
+                    ev.saleId,
+                    roundMoney((saleRepaidMap.get(ev.saleId) ?? 0) + applied)
+                  );
+                  rem = roundMoney(rem - applied);
+                }
+              }
               for (const sid of openSaleIds) {
                 if (rem <= 0) break;
                 const due = saleDueMap.get(sid) ?? 0;

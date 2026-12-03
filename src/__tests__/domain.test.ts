@@ -32,7 +32,19 @@ import {
   type PromoCartLine,
 } from '@/lib/promotionEngine';
 import { calculateMyanmarAgeDays, getAgingBucketKey } from '@/services/agingService';
-import { calculateLineAmounts, calculateOrderTotals, roundMmk } from '@/lib/saleCalculator';
+import {
+  calculateLineAmounts,
+  calculateOrderTotals,
+  computeRefundSettlement,
+  roundMmk,
+} from '@/lib/saleCalculator';
+import { scopeStoreSettings } from '@/lib/storeSettings';
+import {
+  ALL_TRUE_PLAN_FEATURES,
+  CASHIER_PERMISSIONS,
+  EMPTY_PERMISSIONS,
+  OWNER_PERMISSIONS,
+} from '@/lib/permissions';
 import { escapePrintHtml } from '@/lib/print';
 import { escapeCsvCell } from '@/lib/csv';
 import {
@@ -1089,5 +1101,148 @@ describe('Audit v2 Critical & High Regressions', () => {
     assert.equal(getInitials('Min  Naing  Win'), 'MN');
     assert.equal(getInitials('(Admin) Mg'), 'AM');
     assert.equal(getInitials('ရွှေ မီနီ'), 'ရွှေမီ');
+  });
+
+  it('settles refunds on repaid CREDIT sales accurately across linked cash, non-cash, partial, and legacy unlinked repayments', () => {
+    // 1. Fully repaid CREDIT sale via linked CASH DEBT_REPAYMENT => returns full cash from drawer on ORIGINAL
+    const repaidCash = computeRefundSettlement({
+      salePaymentMethod: 'CREDIT',
+      refundMethod: 'ORIGINAL',
+      refundAmount: 50000,
+      currentDue: 0,
+      payments: [
+        { method: 'CREDIT', amount: 50000, type: 'CHECKOUT' },
+        { method: 'CASH', amount: 50000, type: 'DEBT_REPAYMENT' },
+      ],
+      priorCashDrawerRefunds: 0,
+    });
+    assert.equal(repaidCash.requiresExplicitRefundMethod, false);
+    assert.equal(repaidCash.debtReduction, 0);
+    assert.equal(repaidCash.cashRefundOut, 50000);
+    assert.equal(repaidCash.adjustmentPaymentMethod, 'CASH');
+
+    // 2. Fully repaid CREDIT sale via linked MOBILE_BANKING => zero cash drawer outflow, adjustment records MOBILE_BANKING
+    const repaidMobile = computeRefundSettlement({
+      salePaymentMethod: 'CREDIT',
+      refundMethod: 'ORIGINAL',
+      refundAmount: 50000,
+      currentDue: 0,
+      payments: [
+        { method: 'CREDIT', amount: 50000, type: 'CHECKOUT' },
+        { method: 'MOBILE_BANKING', amount: 50000, type: 'DEBT_REPAYMENT' },
+      ],
+      priorCashDrawerRefunds: 0,
+    });
+    assert.equal(repaidMobile.requiresExplicitRefundMethod, false);
+    assert.equal(repaidMobile.cashRefundOut, 0);
+    assert.equal(repaidMobile.nonCashRefundOut, 50000);
+    assert.equal(repaidMobile.adjustmentPaymentMethod, 'MOBILE_BANKING');
+
+    // 3. Partially repaid CREDIT sale (20k CASH repaid, 30k still due) => 30k debt reduction + 20k cash out
+    const partialRepaid = computeRefundSettlement({
+      salePaymentMethod: 'CREDIT',
+      refundMethod: 'ORIGINAL',
+      refundAmount: 50000,
+      currentDue: 30000,
+      payments: [
+        { method: 'CREDIT', amount: 50000, type: 'CHECKOUT' },
+        { method: 'CASH', amount: 20000, type: 'DEBT_REPAYMENT' },
+      ],
+      priorCashDrawerRefunds: 0,
+    });
+    assert.equal(partialRepaid.requiresExplicitRefundMethod, false);
+    assert.equal(partialRepaid.debtReduction, 30000);
+    assert.equal(partialRepaid.cashRefundOut, 20000);
+    assert.equal(partialRepaid.adjustmentPaymentMethod, 'SPLIT');
+
+    // 4. Legacy unlinked repaid CREDIT sale (dueAmount=0, no linked DEBT_REPAYMENT row) => blocks silent 0 K ORIGINAL refund
+    const legacyUnlinked = computeRefundSettlement({
+      salePaymentMethod: 'CREDIT',
+      refundMethod: 'ORIGINAL',
+      refundAmount: 50000,
+      currentDue: 0,
+      payments: [{ method: 'CREDIT', amount: 50000, type: 'CHECKOUT' }],
+      priorCashDrawerRefunds: 0,
+    });
+    assert.equal(legacyUnlinked.requiresExplicitRefundMethod, true);
+    assert.equal(legacyUnlinked.untrackedRepaidAmount, 50000);
+
+    // 5. Same legacy unlinked repaid CREDIT sale with explicit MOBILE_BANKING refund succeeds
+    const legacyExplicitMobile = computeRefundSettlement({
+      salePaymentMethod: 'CREDIT',
+      refundMethod: 'MOBILE_BANKING',
+      refundAmount: 50000,
+      currentDue: 0,
+      payments: [{ method: 'CREDIT', amount: 50000, type: 'CHECKOUT' }],
+      priorCashDrawerRefunds: 0,
+    });
+    assert.equal(legacyExplicitMobile.requiresExplicitRefundMethod, false);
+    assert.equal(legacyExplicitMobile.cashRefundOut, 0);
+    assert.equal(legacyExplicitMobile.nonCashRefundOut, 50000);
+    assert.equal(legacyExplicitMobile.adjustmentPaymentMethod, 'MOBILE_BANKING');
+  });
+
+  it('validates purchase order useCashDrawer option and least-privilege store settings scoping', () => {
+    const poDefault = createPurchaseOrderSchema.parse({
+      supplierId: 'sup-1',
+      items: [{ productId: 'prod-1', quantity: 5, unitCost: 1000 }],
+    });
+    assert.equal(poDefault.paymentMethod, 'CASH');
+    assert.equal(poDefault.useCashDrawer, false);
+
+    const poDrawer = createPurchaseOrderSchema.parse({
+      supplierId: 'sup-1',
+      items: [{ productId: 'prod-1', quantity: 5, unitCost: 1000 }],
+      paymentMethod: 'CASH',
+      useCashDrawer: true,
+    });
+    assert.equal(poDrawer.useCashDrawer, true);
+
+    const rawSettings = {
+      businessName: 'Shwe Mini Mart',
+      businessNameMm: 'ရွှေမီနီမတ်',
+      address: 'Yangon',
+      phone: '09123456789',
+      email: 'owner@shwemart.mm',
+      taxRate: 5,
+      currencySymbol: 'K',
+      logo: 'https://cdn.example.com/logo.png',
+      receiptFooter: 'Thank you',
+      loyaltyEnabled: true,
+      loyaltyEarnRate: 1000,
+      loyaltyRedeemRate: 10,
+      mobileBankingQrUrl: 'https://cdn.example.com/qr.png',
+      mobileBankingName: 'KBZPay',
+    };
+
+    // Owner / settings:view sees all settings including admin email
+    const ownerView = scopeStoreSettings(rawSettings, 'Shwe Mini Mart', OWNER_PERMISSIONS, true, ALL_TRUE_PLAN_FEATURES);
+    assert.equal(ownerView.email, 'owner@shwemart.mm');
+    assert.equal(ownerView.taxRate, 5);
+    assert.equal(ownerView.mobileBankingQrUrl, 'https://cdn.example.com/qr.png');
+
+    // Cashier (POS access, no settings:view) gets operational POS/receipt fields with admin email redacted
+    const cashierView = scopeStoreSettings(rawSettings, 'Shwe Mini Mart', CASHIER_PERMISSIONS, false, ALL_TRUE_PLAN_FEATURES);
+    assert.equal(cashierView.email, null);
+    assert.equal(cashierView.taxRate, 5);
+    assert.equal(cashierView.mobileBankingQrUrl, 'https://cdn.example.com/qr.png');
+
+    // Restricted non-POS, non-Settings role (e.g. warehouse clerk) gets shell branding only
+    const warehousePerms = {
+      ...EMPTY_PERMISSIONS,
+      modules: {
+        ...EMPTY_PERMISSIONS.modules,
+        inventory: { view: true, edit: true, delete: false },
+      },
+    };
+    const warehouseView = scopeStoreSettings(rawSettings, 'Shwe Mini Mart', warehousePerms, false, ALL_TRUE_PLAN_FEATURES);
+    assert.equal(warehouseView.businessName, 'Shwe Mini Mart');
+    assert.equal(warehouseView.currencySymbol, 'K');
+    assert.equal(warehouseView.email, null);
+    assert.equal(warehouseView.phone, null);
+    assert.equal(warehouseView.address, null);
+    assert.equal(warehouseView.taxRate, 0);
+    assert.equal(warehouseView.mobileBankingQrUrl, null);
+    assert.equal(warehouseView.loyaltyEnabled, false);
   });
 });

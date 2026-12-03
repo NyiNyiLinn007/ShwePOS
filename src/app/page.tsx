@@ -4,6 +4,7 @@ import { NAV_ITEMS } from '@/lib/constants';
 import { hasModulePermission, type ModuleKey } from '@/lib/permissions';
 import { getAllPlanConfigs, getPlatformConfig } from '@/lib/planCache';
 import { resolveEffectiveTrialOffer } from '@/lib/planHelpers';
+import { loadScopedStoreSettings } from '@/lib/storeSettings';
 import { DashboardShell } from '@/components/layout/DashboardShell';
 import { DashboardServerView } from '@/components/dashboard/DashboardServerView';
 import { LandingPage } from '@/components/marketing/LandingPage';
@@ -51,9 +52,19 @@ export default async function RootPage() {
       if (session.user.isPlatformAdmin) {
         redirect('/admin');
       }
+      const restrictedSettings = session.user.storeId
+        ? await loadScopedStoreSettings(
+            session.user.storeId,
+            session.user.store.name,
+            session.user.store.permissions,
+            session.user.store.isOwner,
+            session.user.store.planFeatures
+          )
+        : null;
       return (
         <DashboardShell
           session={session}
+          initialSettings={restrictedSettings}
           announcement={{
             en: platformConfig.announcementBannerEn,
             mm: platformConfig.announcementBannerMm,
@@ -72,9 +83,20 @@ export default async function RootPage() {
       );
     }
 
+    const initialSettings = session.user.storeId
+      ? await loadScopedStoreSettings(
+          session.user.storeId,
+          session.user.store.name,
+          session.user.store.permissions,
+          session.user.store.isOwner,
+          session.user.store.planFeatures
+        )
+      : null;
+
     return (
       <DashboardShell
         session={session}
+        initialSettings={initialSettings}
         announcement={{
           en: platformConfig.announcementBannerEn,
           mm: platformConfig.announcementBannerMm,

@@ -4,7 +4,12 @@ import { canOverrideOtherShifts, canViewAllStoreSales, hasCapability } from '@/l
 import { assertPlanFeature, assertStoreQuota } from '@/lib/plans';
 import { CreateSaleInput, UpdateSaleStatusInput } from '@/lib/validations';
 import { roundMoney, serializePrismaData, toNumber } from '@/lib/number';
-import { calculateLineAmounts, calculateOrderTotals, roundMmk } from '@/lib/saleCalculator';
+import {
+  calculateLineAmounts,
+  calculateOrderTotals,
+  computeRefundSettlement,
+  roundMmk,
+} from '@/lib/saleCalculator';
 import { summarizeShiftCash } from '@/lib/shiftUtils';
 import { logAudit } from '@/services/auditService';
 import { evaluateBestPromotion, type EvaluablePromotion } from '@/lib/promotionEngine';
@@ -1234,6 +1239,9 @@ export async function refundOrVoidSale(
             },
           },
           payments: true,
+          adjustments: {
+            select: { amount: true, paymentMethod: true },
+          },
           cashDrawerMovements: {
             select: { shiftId: true, type: true, amount: true },
           },
@@ -1351,35 +1359,40 @@ export async function refundOrVoidSale(
           : roundMmk(Math.min(saleTotalNumber, rawLinesRefund));
 
       const currentDue = roundMmk(toNumber(existingSale.dueAmount));
-      const debtReduction = roundMmk(Math.min(currentDue, refundAmount));
-      const nonDebtRefund = roundMmk(Math.max(0, refundAmount - debtReduction));
-
-      // Calculate exact cash drawer outflow:
-      // - refundMethod === 'CASH' => full non-debt refund leaves cash drawer
-      // - refundMethod === 'ORIGINAL' => CASH sales refund full non-debt; SPLIT / CREDIT (upfront cash)
-      //   refund only up to remaining net CASH leg collected on this sale
-      const totalCashPaidOnSale = roundMmk(
-        existingSale.payments
-          .filter((p) => p.method === 'CASH')
-          .reduce((sum, p) => sum + toNumber(p.amount), 0)
-      );
       const priorCashDrawerRefunds = roundMmk(
         existingSale.cashDrawerMovements
           .filter((m) => m.type === 'REFUND' || m.type === 'VOID')
           .reduce((sum, m) => sum + Math.abs(toNumber(m.amount)), 0)
       );
-      const remainingCashLeg = Math.max(0, roundMmk(totalCashPaidOnSale - priorCashDrawerRefunds));
 
-      const cashRefundOut =
-        nonDebtRefund <= 0
-          ? 0
-          : refundMethod === 'CASH'
-            ? nonDebtRefund
-            : existingSale.paymentMethod === 'CASH'
-              ? nonDebtRefund
-              : existingSale.paymentMethod === 'SPLIT' || existingSale.paymentMethod === 'CREDIT'
-                ? roundMmk(Math.min(nonDebtRefund, remainingCashLeg))
-                : 0;
+      // Compute exact debt reduction, cash drawer outflow, and adjustment channel across
+      // checkout tender legs AND sale-linked DEBT_REPAYMENT records.
+      const settlement = computeRefundSettlement({
+        salePaymentMethod: existingSale.paymentMethod,
+        refundMethod,
+        refundAmount,
+        currentDue,
+        payments: existingSale.payments.map((p) => ({
+          method: p.method,
+          amount: toNumber(p.amount),
+          type: p.type,
+        })),
+        priorCashDrawerRefunds,
+        priorAdjustments: existingSale.adjustments.map((a) => ({
+          amount: toNumber(a.amount),
+          paymentMethod: a.paymentMethod,
+        })),
+      });
+
+      if (settlement.requiresExplicitRefundMethod) {
+        throw new ApiError(
+          `This credit sale has ${settlement.untrackedRepaidAmount} K already repaid without a linked payment channel. Select an explicit refund method (Cash, Mobile Banking, or Card) so the customer refund is recorded accurately.`,
+          409,
+          'REPAID_CREDIT_REFUND_METHOD_REQUIRED'
+        );
+      }
+
+      const { debtReduction, cashRefundOut, adjustmentPaymentMethod } = settlement;
 
       let targetShiftId: string | null = null;
       if (cashRefundOut > 0) {
@@ -1520,16 +1533,7 @@ export async function refundOrVoidSale(
                 : 'REFUND',
           reason,
           amount: refundAmount,
-          paymentMethod:
-            debtReduction === refundAmount && refundAmount > 0
-              ? 'CREDIT'
-              : cashRefundOut === refundAmount && refundAmount > 0
-                ? 'CASH'
-                : cashRefundOut > 0 && debtReduction > 0
-                  ? 'SPLIT'
-                  : refundMethod === 'CASH' && cashRefundOut > 0
-                    ? 'CASH'
-                    : existingSale.paymentMethod,
+          paymentMethod: adjustmentPaymentMethod,
           paymentReversalStatus: 'COMPLETED',
         },
       });

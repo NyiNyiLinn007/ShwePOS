@@ -342,34 +342,69 @@ export function SaleDetailClient({
           </span>
         </div>
 
-        {/* Split Payments Breakdown */}
-        {sale.payments && sale.payments.length > 0 && (
-          <div
-            style={{
-              marginTop: 'var(--space-sm)',
-              paddingTop: 'var(--space-sm)',
-              borderTop: '1px dashed var(--border-color)',
-            }}
-          >
-            <div
-              style={{
-                fontSize: 'var(--text-xs)',
-                fontWeight: 600,
-                color: 'var(--text-muted)',
-                marginBottom: 4,
-              }}
-            >
-              {t('Payment Breakdown', 'ငွေပေးချေမှု အသေးစိတ်')}
-            </div>
-            {sale.payments.map((p) => (
-              <SummaryRow
-                key={p.id}
-                label={`${getPaymentMethodLabel(p.method, t)}${p.reference ? ` (${p.reference})` : ''}`}
-                value={formatCurrency(p.amount)}
-              />
-            ))}
-          </div>
-        )}
+        {/* Split Payments & Linked Debt Repayments Breakdown */}
+        {sale.payments && sale.payments.length > 0 && (() => {
+          const checkoutLegs = sale.payments.filter((p) => p.type !== 'DEBT_REPAYMENT');
+          const repaymentLegs = sale.payments.filter((p) => p.type === 'DEBT_REPAYMENT');
+          return (
+            <>
+              {checkoutLegs.length > 0 && (
+                <div
+                  style={{
+                    marginTop: 'var(--space-sm)',
+                    paddingTop: 'var(--space-sm)',
+                    borderTop: '1px dashed var(--border-color)',
+                  }}
+                >
+                  <div
+                    style={{
+                      fontSize: 'var(--text-xs)',
+                      fontWeight: 600,
+                      color: 'var(--text-muted)',
+                      marginBottom: 4,
+                    }}
+                  >
+                    {t('Payment Breakdown', 'ငွေပေးချေမှု အသေးစိတ်')}
+                  </div>
+                  {checkoutLegs.map((p) => (
+                    <SummaryRow
+                      key={p.id}
+                      label={`${getPaymentMethodLabel(p.method, t)}${p.reference ? ` (${p.reference})` : ''}`}
+                      value={formatCurrency(p.amount)}
+                    />
+                  ))}
+                </div>
+              )}
+              {repaymentLegs.length > 0 && (
+                <div
+                  style={{
+                    marginTop: 'var(--space-sm)',
+                    paddingTop: 'var(--space-sm)',
+                    borderTop: '1px dashed var(--border-color)',
+                  }}
+                >
+                  <div
+                    style={{
+                      fontSize: 'var(--text-xs)',
+                      fontWeight: 600,
+                      color: 'var(--success)',
+                      marginBottom: 4,
+                    }}
+                  >
+                    {t('Debt Repayments Applied', 'ဆပ်ထားသော အကြွေးငွေများ')}
+                  </div>
+                  {repaymentLegs.map((p) => (
+                    <SummaryRow
+                      key={p.id}
+                      label={`${getPaymentMethodLabel(p.method, t)}${p.reference ? ` (${p.reference})` : ''}`}
+                      value={formatCurrency(p.amount)}
+                    />
+                  ))}
+                </div>
+              )}
+            </>
+          );
+        })()}
 
         <div style={{ marginTop: 'var(--space-md)' }}>
           <SummaryRow label={t('Paid', 'ပေးငွေ')} value={formatCurrency(sale.paidAmount)} />

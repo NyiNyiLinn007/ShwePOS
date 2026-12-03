@@ -162,7 +162,7 @@ export const refundItemInputSchema = z.object({
 export const updateSaleStatusSchema = z.object({
   status: z.enum(['REFUNDED', 'VOIDED', 'PARTIALLY_REFUNDED']),
   reason: z.string().trim().min(1, 'Reason is required for refund/void').max(500),
-  refundMethod: z.enum(['ORIGINAL', 'CASH']).optional().default('ORIGINAL'),
+  refundMethod: z.enum(['ORIGINAL', 'CASH', 'MOBILE_BANKING', 'CARD']).optional().default('ORIGINAL'),
   items: z.array(refundItemInputSchema).optional(),
 });
 
@@ -377,6 +377,7 @@ export const createPurchaseOrderSchema = z.object({
   discountAmount: moneySchema.default(0),
   paidAmount: moneySchema.optional(),
   paymentMethod: SupplierPaymentMethodEnum.default('CASH'),
+  useCashDrawer: z.boolean().optional().default(false),
   notes: z.string().max(500).optional().nullable(),
 });
 

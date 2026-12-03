@@ -3,6 +3,7 @@ import { ApiError, AuthUser } from '@/lib/apiAuth';
 import { hasCapability } from '@/lib/permissions';
 import { CreatePurchaseOrderInput } from '@/lib/validations';
 import { roundMoney, serializePrismaData, toNumber } from '@/lib/number';
+import { summarizeShiftCash } from '@/lib/shiftUtils';
 import {
   getMyanmarDateCompact,
   isFractionalUnit,
@@ -181,6 +182,48 @@ export async function createPurchaseOrder(
             ? 0
             : totalAmount;
       const dueAmount = roundMoney(Math.max(0, totalAmount - paidAmount));
+      const upfrontPaymentMethod: 'CASH' | 'BANK_TRANSFER' | 'MOBILE_BANKING' =
+        input.paymentMethod === 'CREDIT' ? 'CASH' : input.paymentMethod;
+
+      let deductedShiftId: string | null = null;
+      if (paidAmount > 0 && upfrontPaymentMethod === 'CASH' && input.useCashDrawer) {
+        const candidateShift = await tx.shift.findFirst({
+          where: { storeId: user.storeId, userId: user.id, status: 'OPEN' },
+          select: { id: true },
+          orderBy: { openedAt: 'desc' },
+        });
+
+        if (!candidateShift) {
+          throw new ApiError(
+            'You must have an open shift to pay a purchase order from the cash drawer',
+            409
+          );
+        }
+
+        await tx.$executeRaw`SELECT 1 FROM "Shift" WHERE "id" = ${candidateShift.id} AND "storeId" = ${user.storeId} FOR UPDATE`;
+        const openShift = await tx.shift.findFirst({
+          where: { id: candidateShift.id, storeId: user.storeId },
+          include: { cashDrawerMovements: { select: { type: true, amount: true } } },
+        });
+        if (!openShift || openShift.status !== 'OPEN') {
+          throw new ApiError(
+            'You must have an open shift to pay a purchase order from the cash drawer',
+            409
+          );
+        }
+
+        const drawerSummary = summarizeShiftCash(
+          openShift.openingCash,
+          openShift.cashDrawerMovements
+        );
+        if (paidAmount > drawerSummary.expectedCash) {
+          throw new ApiError(
+            `Purchase order cash payment (${paidAmount}) exceeds available cash drawer balance (${drawerSummary.expectedCash})`,
+            400
+          );
+        }
+        deductedShiftId = openShift.id;
+      }
 
       const dateStr = getMyanmarDateCompact();
       const counterKey = `PO-${dateStr}`;
@@ -263,6 +306,40 @@ export async function createPurchaseOrder(
         });
       }
 
+      let upfrontSupplierPaymentId: string | null = null;
+      if (paidAmount > 0) {
+        const trimmedPoNotes = input.notes?.trim();
+        const upfrontPayment = await tx.supplierPayment.create({
+          data: {
+            storeId: user.storeId,
+            supplierId: supplier.id,
+            userId: user.id,
+            amount: paidAmount,
+            method: upfrontPaymentMethod,
+            reference: poNumber,
+            notes: trimmedPoNotes
+              ? `Upfront payment for ${poNumber}: ${trimmedPoNotes}`.slice(0, 500)
+              : `Upfront payment for ${poNumber}`,
+          },
+        });
+        upfrontSupplierPaymentId = upfrontPayment.id;
+      }
+
+      let cashDrawerMovementId: string | null = null;
+      if (deductedShiftId && paidAmount > 0) {
+        const drawerMovement = await tx.cashDrawerMovement.create({
+          data: {
+            storeId: user.storeId,
+            shiftId: deductedShiftId,
+            userId: user.id,
+            type: 'PAID_OUT',
+            amount: paidAmount,
+            reason: `Purchase Order: ${poNumber} (${supplier.name})${input.notes?.trim() ? ` - ${input.notes.trim()}` : ''}`.slice(0, 500),
+          },
+        });
+        cashDrawerMovementId = drawerMovement.id;
+      }
+
       await logAudit(
         {
           storeId: user.storeId,
@@ -270,7 +347,7 @@ export async function createPurchaseOrder(
           action: 'PURCHASE_ORDER_CREATED',
           entityType: 'PURCHASE_ORDER',
           entityId: createdPo.id,
-          summary: `Received ${poNumber} from ${supplier.name} — Total: ${totalAmount} K (Paid: ${paidAmount} K, Due: ${dueAmount} K)`,
+          summary: `Received ${poNumber} from ${supplier.name} — Total: ${totalAmount} K (Paid: ${paidAmount} K, Due: ${dueAmount} K)${deductedShiftId ? ' [Cash Drawer]' : ''}`,
           metadata: {
             poNumber,
             supplierId: supplier.id,
@@ -280,6 +357,10 @@ export async function createPurchaseOrder(
             paidAmount,
             dueAmount,
             paymentMethod: input.paymentMethod,
+            useCashDrawer: Boolean(deductedShiftId),
+            shiftId: deductedShiftId,
+            cashDrawerMovementId,
+            upfrontSupplierPaymentId,
           },
         },
         tx
@@ -508,6 +589,45 @@ export async function cancelPurchaseOrder(id: string, user: AuthUser) {
         }
       }
 
+      // Reverse linked upfront SupplierPayment and open-shift PAID_OUT CashDrawerMovement if created on PO receipt
+      let reversedUpfrontSupplierPayment = false;
+      const upfrontPaymentId =
+        metaObj && typeof metaObj.upfrontSupplierPaymentId === 'string'
+          ? metaObj.upfrontSupplierPaymentId
+          : null;
+      if (upfrontPaymentId) {
+        const deletedPayment = await tx.supplierPayment.deleteMany({
+          where: { id: upfrontPaymentId, storeId: user.storeId, supplierId: po.supplierId },
+        });
+        reversedUpfrontSupplierPayment = deletedPayment.count > 0;
+      }
+
+      let reversedOpenDrawerMovement = false;
+      let originalDrawerShiftClosed = false;
+      const drawerMovementId =
+        metaObj && typeof metaObj.cashDrawerMovementId === 'string'
+          ? metaObj.cashDrawerMovementId
+          : null;
+      if (drawerMovementId) {
+        const linkedMovement = await tx.cashDrawerMovement.findFirst({
+          where: { id: drawerMovementId, storeId: user.storeId },
+          select: { id: true, shiftId: true },
+        });
+        if (linkedMovement?.shiftId) {
+          await tx.$executeRaw`SELECT 1 FROM "Shift" WHERE "id" = ${linkedMovement.shiftId} AND "storeId" = ${user.storeId} FOR UPDATE`;
+          const linkedShift = await tx.shift.findFirst({
+            where: { id: linkedMovement.shiftId, storeId: user.storeId },
+            select: { id: true, status: true },
+          });
+          if (linkedShift && linkedShift.status === 'OPEN') {
+            await tx.cashDrawerMovement.delete({ where: { id: linkedMovement.id } });
+            reversedOpenDrawerMovement = true;
+          } else if (linkedShift) {
+            originalDrawerShiftClosed = true;
+          }
+        }
+      }
+
       const updatedPo = await tx.purchaseOrder.findUniqueOrThrow({
         where: { id: po.id },
         include: {
@@ -536,6 +656,9 @@ export async function cancelPurchaseOrder(id: string, user: AuthUser) {
             supplierName: po.supplier.name,
             reversedPayable: dueToReverse,
             reallocatedRepayment: repaidCreditOnPo,
+            reversedUpfrontSupplierPayment,
+            reversedOpenDrawerMovement,
+            originalDrawerShiftClosed,
           },
         },
         tx

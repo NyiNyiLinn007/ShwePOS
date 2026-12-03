@@ -1,10 +1,17 @@
 import { NextResponse } from 'next/server';
-import { handleApiError, requireAuth } from '@/lib/apiAuth';
+import { ApiError, handleApiError, requireAuth } from '@/lib/apiAuth';
+import { hasModulePermission } from '@/lib/permissions';
 import { listActivePromotions } from '@/services/promotionService';
 
 export async function GET() {
   try {
     const user = await requireAuth();
+    const canViewActivePromotions =
+      hasModulePermission(user.store.permissions, 'pos', 'view', user.store.isOwner) ||
+      hasModulePermission(user.store.permissions, 'promotions', 'view', user.store.isOwner);
+    if (!canViewActivePromotions) {
+      throw new ApiError('Forbidden: Insufficient permissions', 403);
+    }
     if (!user.store.planFeatures.promotions) {
       return NextResponse.json([], { headers: { 'Cache-Control': 'no-store' } });
     }

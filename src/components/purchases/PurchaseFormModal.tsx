@@ -63,6 +63,7 @@ export function PurchaseFormModal({
   const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'BANK_TRANSFER' | 'MOBILE_BANKING' | 'CREDIT'>('CASH');
   const [discountStr, setDiscountStr] = useState('0');
   const [paidAmountStr, setPaidAmountStr] = useState('');
+  const [useCashDrawer, setUseCashDrawer] = useState(false);
   const [notes, setNotes] = useState('');
   const [rows, setRows] = useState<LineRow[]>([
     { productId: '', quantity: '1', unitCost: '0', batchNumber: '', expiryDate: '' },
@@ -110,6 +111,9 @@ export function PurchaseFormModal({
         ? totalAmount
         : roundMoney(Math.min(totalAmount, Math.max(0, parseFloat(paidAmountStr) || 0)));
   const dueAmount = roundMoney(Math.max(0, totalAmount - effectivePaid));
+  const canDeductFromCashDrawer =
+    (paymentMethod === 'CASH' && (!canViewCost || effectivePaid > 0)) ||
+    (paymentMethod === 'CREDIT' && canViewCost && effectivePaid > 0);
 
   function handleSelectProduct(idx: number, productId: string) {
     const product = products.find((p) => p.id === productId);
@@ -157,6 +161,7 @@ export function PurchaseFormModal({
           discountAmount: canViewCost ? discountAmount : 0,
           ...(canViewCost && !isDefaultFullPayment ? { paidAmount: effectivePaid } : {}),
           paymentMethod,
+          useCashDrawer: canDeductFromCashDrawer && useCashDrawer,
           notes: notes.trim() || null,
         }),
       });
@@ -180,6 +185,7 @@ export function PurchaseFormModal({
       setRows([{ productId: '', quantity: '1', unitCost: '0', batchNumber: '', expiryDate: '' }]);
       setDiscountStr('0');
       setPaidAmountStr('');
+      setUseCashDrawer(false);
       setNotes('');
       setPaymentMethod('CASH');
       onCreated(data);
@@ -231,6 +237,7 @@ export function PurchaseFormModal({
                   setPaymentMethod(val);
                   if (val === 'CREDIT') setPaidAmountStr('0');
                   else setPaidAmountStr('');
+                  if (val !== 'CASH') setUseCashDrawer(false);
                 }}
               >
                 <option value="CASH">{t('Cash', 'ငွေသား')}</option>
@@ -386,6 +393,34 @@ export function PurchaseFormModal({
               />
             </div>
           </div>
+
+          {canDeductFromCashDrawer && (
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 'var(--text-sm)',
+                cursor: 'pointer',
+                padding: 'var(--space-sm) var(--space-md)',
+                borderRadius: 'var(--radius-md)',
+                background: 'var(--bg-secondary)',
+                border: '1px solid var(--border-color)',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={useCashDrawer}
+                onChange={(e) => setUseCashDrawer(e.target.checked)}
+              />
+              <span>
+                {t(
+                  'Deduct upfront cash payment from my open POS Cash Drawer (Paid-Out)',
+                  'လက်ငင်းပေးငွေသားကို ဖွင့်ထားသော POS ငွေသေတ္တာ (Cash Drawer) မှ နှုတ်ယူမည်'
+                )}
+              </span>
+            </label>
+          )}
 
           {canViewCost && (
             <div
