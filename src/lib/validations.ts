@@ -134,7 +134,10 @@ export const salePaymentLegSchema = z.object({
 });
 
 export const createSaleSchema = z.object({
-  items: z.array(saleItemInputSchema).min(1, 'Sale must have at least one item'),
+  items: z
+    .array(saleItemInputSchema)
+    .min(1, 'Sale must have at least one item')
+    .max(500, 'Cannot exceed 500 items per sale'),
   customerId: z.string().optional().nullable(),
   paymentMethod: PaymentMethodEnum,
   paidAmount: moneySchema,
@@ -163,7 +166,10 @@ export const updateSaleStatusSchema = z.object({
   status: z.enum(['REFUNDED', 'VOIDED', 'PARTIALLY_REFUNDED']),
   reason: z.string().trim().min(1, 'Reason is required for refund/void').max(500),
   refundMethod: z.enum(['ORIGINAL', 'CASH', 'MOBILE_BANKING', 'CARD']).optional().default('ORIGINAL'),
-  items: z.array(refundItemInputSchema).optional(),
+  items: z
+    .array(refundItemInputSchema)
+    .max(500, 'Cannot exceed 500 items per refund')
+    .optional(),
 });
 
 export type UpdateSaleStatusInput = z.infer<typeof updateSaleStatusSchema>;
@@ -373,7 +379,10 @@ export const purchaseItemInputSchema = z.object({
 
 export const createPurchaseOrderSchema = z.object({
   supplierId: z.string().min(1, 'Supplier is required'),
-  items: z.array(purchaseItemInputSchema).min(1, 'At least one item is required'),
+  items: z
+    .array(purchaseItemInputSchema)
+    .min(1, 'At least one item is required')
+    .max(500, 'Cannot exceed 500 items per purchase order'),
   discountAmount: moneySchema.default(0),
   paidAmount: moneySchema.optional(),
   paymentMethod: SupplierPaymentMethodEnum.default('CASH'),
@@ -477,7 +486,10 @@ export const createQuotationSchema = z.object({
   customerId: z.string().optional().nullable(),
   customerName: z.string().max(200).optional().nullable(),
   customerPhone: z.string().max(40).optional().nullable(),
-  items: z.array(quotationItemInputSchema).min(1, 'At least one item is required'),
+  items: z
+    .array(quotationItemInputSchema)
+    .min(1, 'At least one item is required')
+    .max(500, 'Cannot exceed 500 items per quotation'),
   discountAmount: moneySchema.default(0),
   taxRate: z.number().min(0).max(100).optional(),
   validUntil: dateStringSchema,

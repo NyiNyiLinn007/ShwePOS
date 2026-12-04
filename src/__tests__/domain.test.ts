@@ -20,8 +20,10 @@ import { buildCode128Bars, encodeCode128BCodes } from '@/lib/barcode';
 import { getCartLineKey, useCartStore } from '@/store/cartStore';
 import {
   DATA_MIGRATION_SHEETS,
+  DataMigrationError,
   createDataMigrationWorkbook,
   parseDataMigrationWorkbook,
+  validatePurchaseOrderAmounts,
   validateXlsxContainer,
   workbookBuffer,
 } from '@/lib/dataMigration';
@@ -50,10 +52,13 @@ import { escapePrintHtml } from '@/lib/print';
 import { escapeCsvCell } from '@/lib/csv';
 import {
   createPurchaseOrderSchema,
+  createQuotationSchema,
+  createSaleSchema,
   isSafeImageUrl,
   updateCategorySchema,
   updateProductSchema,
   updatePromotionSchema,
+  updateSaleStatusSchema,
   updateSupplierSchema,
 } from '@/lib/validations';
 import { computeNetSalePaymentLegs } from '@/services/reportService';
@@ -1265,5 +1270,128 @@ describe('Audit v2 Critical & High Regressions', () => {
     assert.ok(devScriptSrc.includes(`'nonce-${n1}'`));
     assert.ok(devScriptSrc.includes("'unsafe-eval'"));
     assert.equal(devScriptSrc.includes("'unsafe-inline'"), false);
+  });
+
+  it('caps sale, refund, purchase, and quotation item arrays at 500 and validates PO migration paid/due invariants (SEC-2, BIZ-1)', () => {
+    const oversizedSaleItems = Array.from({ length: 501 }, (_, i) => ({
+      productId: `p-${i}`,
+      quantity: 1,
+    }));
+    assert.equal(
+      createSaleSchema.safeParse({
+        items: oversizedSaleItems,
+        paymentMethod: 'CASH',
+        paidAmount: 1000,
+      }).success,
+      false
+    );
+
+    const oversizedRefundItems = Array.from({ length: 501 }, (_, i) => ({
+      saleItemId: `si-${i}`,
+      quantity: 1,
+    }));
+    assert.equal(
+      updateSaleStatusSchema.safeParse({
+        status: 'PARTIALLY_REFUNDED',
+        reason: 'test',
+        items: oversizedRefundItems,
+      }).success,
+      false
+    );
+
+    const oversizedPoItems = Array.from({ length: 501 }, (_, i) => ({
+      productId: `p-${i}`,
+      quantity: 1,
+      unitCost: 100,
+    }));
+    assert.equal(
+      createPurchaseOrderSchema.safeParse({
+        supplierId: 'sup-1',
+        items: oversizedPoItems,
+      }).success,
+      false
+    );
+
+    const oversizedQuoteItems = Array.from({ length: 501 }, (_, i) => ({
+      productId: `p-${i}`,
+      quantity: 1,
+      unitPrice: 100,
+    }));
+    assert.equal(
+      createQuotationSchema.safeParse({
+        items: oversizedQuoteItems,
+        validUntil: '2026-12-31',
+      }).success,
+      false
+    );
+
+    // BIZ-1: PO migration paid + due invariants
+    assert.doesNotThrow(() =>
+      validatePurchaseOrderAmounts({
+        subtotal: 10000,
+        discountAmount: 500,
+        totalAmount: 9500,
+        paidAmount: 4500,
+        dueAmount: 5000,
+        status: 'RECEIVED',
+        rowNumber: 2,
+      })
+    );
+    assert.throws(
+      () =>
+        validatePurchaseOrderAmounts({
+          subtotal: 10000,
+          discountAmount: 0,
+          totalAmount: 10000,
+          paidAmount: 3000,
+          dueAmount: 3000,
+          status: 'RECEIVED',
+          rowNumber: 3,
+        }),
+      (err: unknown) =>
+        err instanceof DataMigrationError &&
+        /paidAmount \+ dueAmount must equal totalAmount/i.test(err.details?.[0]?.message ?? '')
+    );
+    assert.throws(
+      () =>
+        validatePurchaseOrderAmounts({
+          subtotal: 10000,
+          discountAmount: 0,
+          totalAmount: 10000,
+          paidAmount: 12000,
+          dueAmount: 0,
+          status: 'RECEIVED',
+          rowNumber: 4,
+        }),
+      (err: unknown) =>
+        err instanceof DataMigrationError &&
+        /paidAmount cannot exceed totalAmount/i.test(err.details?.[0]?.message ?? '')
+    );
+    assert.doesNotThrow(() =>
+      validatePurchaseOrderAmounts({
+        subtotal: 10000,
+        discountAmount: 0,
+        totalAmount: 10000,
+        paidAmount: 5000,
+        dueAmount: 0,
+        status: 'CANCELLED',
+        rowNumber: 5,
+      })
+    );
+    assert.throws(
+      () =>
+        validatePurchaseOrderAmounts({
+          subtotal: 10000,
+          discountAmount: 0,
+          totalAmount: 10000,
+          paidAmount: 0,
+          dueAmount: 10000,
+          status: 'CANCELLED',
+          rowNumber: 6,
+        }),
+      (err: unknown) =>
+        err instanceof DataMigrationError &&
+        /dueAmount must be 0 for CANCELLED/i.test(err.details?.[0]?.message ?? '')
+    );
   });
 });

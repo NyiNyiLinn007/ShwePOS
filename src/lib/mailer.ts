@@ -1,4 +1,4 @@
-import nodemailer from 'nodemailer';
+import nodemailer, { type Transporter, type SMTPSentMessageInfo, type SMTPTransportOptions } from 'nodemailer';
 
 export type EmailProvider = 'smtp' | 'resend' | 'dev';
 
@@ -121,10 +121,12 @@ export function buildOtpEmailTemplate(params: {
   return { subject, html, text };
 }
 
-let cachedSmtpTransporter: nodemailer.Transporter | null = null;
+type SmtpTransporter = Transporter<SMTPSentMessageInfo, SMTPTransportOptions>;
+
+let cachedSmtpTransporter: SmtpTransporter | null = null;
 let cachedSmtpKey = '';
 
-function getSmtpTransporter(): nodemailer.Transporter {
+function getSmtpTransporter(): SmtpTransporter {
   const host = process.env.SMTP_HOST?.trim() || 'smtp.gmail.com';
   const port = Number.parseInt(process.env.SMTP_PORT || '465', 10) || 465;
   const user = process.env.SMTP_USER?.trim() || '';

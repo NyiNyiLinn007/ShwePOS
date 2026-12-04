@@ -1309,6 +1309,63 @@ async function importSuppliers(
   return rows.length;
 }
 
+export function validatePurchaseOrderAmounts(params: {
+  subtotal: number;
+  discountAmount: number;
+  totalAmount: number;
+  paidAmount: number;
+  dueAmount: number;
+  status: string;
+  rowNumber: number;
+}): void {
+  const { subtotal, discountAmount, totalAmount, paidAmount, dueAmount, status, rowNumber } = params;
+  if (discountAmount > subtotal + 0.01) {
+    migrationError(
+      'discountAmount',
+      'discountAmount cannot exceed subtotal',
+      'PurchaseOrders',
+      rowNumber
+    );
+  }
+  const expectedTotal = Math.round((subtotal - discountAmount) * 100) / 100;
+  if (Math.abs(totalAmount - expectedTotal) > 0.01) {
+    migrationError(
+      'totalAmount',
+      'totalAmount must equal subtotal - discountAmount',
+      'PurchaseOrders',
+      rowNumber
+    );
+  }
+  if (paidAmount > totalAmount + 0.01) {
+    migrationError(
+      'paidAmount',
+      'paidAmount cannot exceed totalAmount',
+      'PurchaseOrders',
+      rowNumber
+    );
+  }
+  if (status === 'CANCELLED') {
+    if (dueAmount > 0.01) {
+      migrationError(
+        'dueAmount',
+        'dueAmount must be 0 for CANCELLED purchase orders',
+        'PurchaseOrders',
+        rowNumber
+      );
+    }
+  } else {
+    const settledSum = Math.round((paidAmount + dueAmount) * 100) / 100;
+    if (Math.abs(settledSum - totalAmount) > 0.01) {
+      migrationError(
+        'dueAmount',
+        'paidAmount + dueAmount must equal totalAmount for RECEIVED purchase orders',
+        'PurchaseOrders',
+        rowNumber
+      );
+    }
+  }
+}
+
 async function importPurchaseOrders(
   tx: ImportClient,
   rows: Record<string, unknown>[],
@@ -1336,6 +1393,7 @@ async function importPurchaseOrders(
         select: { id: true },
       }));
 
+    const status = enumValue(row, 'status', PURCHASE_STATUSES, 'PurchaseOrders', rowNumber, 'RECEIVED');
     const subtotal = nonNegativeNumberValue(row, 'subtotal', 'PurchaseOrders', rowNumber) ?? 0;
     const discountAmount =
       nonNegativeNumberValue(row, 'discountAmount', 'PurchaseOrders', rowNumber) ?? 0;
@@ -1345,25 +1403,17 @@ async function importPurchaseOrders(
     const paidAmount = nonNegativeNumberValue(row, 'paidAmount', 'PurchaseOrders', rowNumber) ?? 0;
     const dueAmount =
       nonNegativeNumberValue(row, 'dueAmount', 'PurchaseOrders', rowNumber) ??
-      Math.max(0, Math.round((totalAmount - paidAmount) * 100) / 100);
+      (status === 'CANCELLED' ? 0 : Math.max(0, Math.round((totalAmount - paidAmount) * 100) / 100));
 
-    if (discountAmount > subtotal + 0.01) {
-      migrationError(
-        'discountAmount',
-        'discountAmount cannot exceed subtotal',
-        'PurchaseOrders',
-        rowNumber
-      );
-    }
-    const expectedTotal = Math.round((subtotal - discountAmount) * 100) / 100;
-    if (Math.abs(totalAmount - expectedTotal) > 0.01) {
-      migrationError(
-        'totalAmount',
-        'totalAmount must equal subtotal - discountAmount',
-        'PurchaseOrders',
-        rowNumber
-      );
-    }
+    validatePurchaseOrderAmounts({
+      subtotal,
+      discountAmount,
+      totalAmount,
+      paidAmount,
+      dueAmount,
+      status,
+      rowNumber,
+    });
 
     const parsedCreatedAt = dateValue(row, 'createdAt', 'PurchaseOrders', rowNumber);
     const data = {
@@ -1383,7 +1433,7 @@ async function importPurchaseOrders(
         rowNumber,
         'CASH'
       ),
-      status: enumValue(row, 'status', PURCHASE_STATUSES, 'PurchaseOrders', rowNumber, 'RECEIVED'),
+      status,
       notes: boundedString(row, 'notes', 'PurchaseOrders', rowNumber, 500),
       ...(parsedCreatedAt ? { createdAt: parsedCreatedAt } : {}),
     };
