@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { signOut } from 'next-auth/react';
-import { useAppStore } from '@/lib/store';
+import { THEME_ACCENTS, useAppStore } from '@/lib/store';
 import { useI18n } from '@/lib/i18n';
 import { getFirstGrapheme, getInitials } from '@/lib/utils';
 import { useSettingsStore } from '@/store/settingsStore';
@@ -53,10 +53,12 @@ export default function Sidebar({
   const pathname = usePathname();
   const {
     theme,
+    accent,
     language,
     sidebarCollapsed,
     toggleSidebar,
     toggleTheme,
+    setAccent,
     toggleLanguage,
     lowStockRefreshKey,
   } = useAppStore();
@@ -342,6 +344,33 @@ export default function Sidebar({
           )}
         </nav>
 
+        {/* Curated Theme Accent Presets (Expanded Sidebar) */}
+        {!effectiveCollapsed && (
+          <div className="accent-swatch-bar" role="group" aria-label={t('Theme Color', 'အရောင်ရွေးရန်')}>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 500 }}>
+              {t('Theme', 'အရောင်')}
+            </span>
+            <div className="accent-swatch-dots">
+              {THEME_ACCENTS.map((preset) => {
+                const label = language === 'mm' ? preset.labelMm : preset.labelEn;
+                const isSelected = accent === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`accent-swatch${isSelected ? ' active' : ''}`}
+                    style={{ backgroundColor: preset.swatch }}
+                    onClick={() => setAccent(preset.id)}
+                    title={label}
+                    aria-label={label}
+                    aria-pressed={isSelected}
+                  />
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Theme & Language Bar */}
         <div
           style={{
@@ -410,6 +439,30 @@ export default function Sidebar({
                 <span className={`badge ${activeStore.isOwner || userRole === 'ADMIN' ? 'badge-primary' : userRole === 'MANAGER' ? 'badge-success' : 'badge-neutral'}`} style={{ marginTop: 6 }}>
                   {activeStore.roleName}
                 </span>
+              </div>
+              {/* Accent Theme Presets (also reachable when sidebar is collapsed) */}
+              <div style={{ marginBottom: 'var(--space-md)', paddingBottom: 'var(--space-sm)', borderBottom: '1px solid var(--border-subtle)' }}>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 6 }}>
+                  {t('Theme Color', 'အရောင်ရွေးရန်')}
+                </div>
+                <div className="accent-swatch-dots" role="group" aria-label={t('Theme Color', 'အရောင်ရွေးရန်')}>
+                  {THEME_ACCENTS.map((preset) => {
+                    const label = language === 'mm' ? preset.labelMm : preset.labelEn;
+                    const isSelected = accent === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={`accent-swatch${isSelected ? ' active' : ''}`}
+                        style={{ backgroundColor: preset.swatch }}
+                        onClick={() => setAccent(preset.id)}
+                        title={label}
+                        aria-label={label}
+                        aria-pressed={isSelected}
+                      />
+                    );
+                  })}
+                </div>
               </div>
               {/* Sign Out Button */}
               <button

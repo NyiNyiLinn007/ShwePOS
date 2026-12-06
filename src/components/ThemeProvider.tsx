@@ -5,6 +5,7 @@ import { useAppStore } from '@/lib/store';
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const theme = useAppStore((s) => s.theme);
+  const accent = useAppStore((s) => s.accent);
   const language = useAppStore((s) => s.language);
   const [hydrated, setHydrated] = useState(false);
 
@@ -22,8 +23,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!hydrated) return;
     document.documentElement.setAttribute('data-theme', theme);
+    document.documentElement.setAttribute('data-accent', accent || 'amber');
     document.documentElement.lang = language === 'mm' ? 'my' : 'en';
-  }, [hydrated, theme, language]);
+  }, [hydrated, theme, accent, language]);
 
   return <>{children}</>;
 }

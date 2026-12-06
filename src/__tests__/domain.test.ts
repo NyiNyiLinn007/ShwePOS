@@ -55,6 +55,7 @@ import {
   normalizeScannedBarcode,
 } from '@/lib/barcodeScanner';
 import { isPublicPath } from '@/lib/auth.config';
+import { THEME_ACCENTS, isValidThemeAccent, useAppStore } from '@/lib/store';
 import { escapeCsvCell } from '@/lib/csv';
 import {
   createPurchaseOrderSchema,
@@ -1624,5 +1625,14 @@ describe('Audit v2 Critical & High Regressions', () => {
       }).success,
       true
     );
+
+    // Curated theme accent presets validation & Zustand store update
+    assert.equal(THEME_ACCENTS.length, 6);
+    assert.equal(isValidThemeAccent('emerald'), true);
+    assert.equal(isValidThemeAccent('neon-pink'), false);
+    useAppStore.getState().setAccent('blue');
+    assert.equal(useAppStore.getState().accent, 'blue');
+    useAppStore.getState().setAccent('amber');
+    assert.equal(useAppStore.getState().accent, 'amber');
   });
 });

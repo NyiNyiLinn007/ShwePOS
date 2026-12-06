@@ -70,7 +70,7 @@ export const metadata: Metadata = {
   },
 };
 
-const THEME_INIT_SCRIPT = `(function(){try{var raw=localStorage.getItem('shwepos-app-store');var parsed=raw?JSON.parse(raw):null;var st=parsed&&parsed.state?parsed.state:null;var t=st&&st.theme==='dark'?'dark':'light';document.documentElement.setAttribute('data-theme',t);if(st&&st.language==='mm'){document.documentElement.lang='my';}}catch(e){document.documentElement.setAttribute('data-theme','light');}})();`;
+const THEME_INIT_SCRIPT = `(function(){try{var raw=localStorage.getItem('shwepos-app-store');var parsed=raw?JSON.parse(raw):null;var st=parsed&&parsed.state?parsed.state:null;var t=st&&st.theme==='dark'?'dark':'light';var valid=['amber','emerald','blue','indigo','rose','slate'];var a=st&&valid.indexOf(st.accent)!==-1?st.accent:'amber';document.documentElement.setAttribute('data-theme',t);document.documentElement.setAttribute('data-accent',a);if(st&&st.language==='mm'){document.documentElement.lang='my';}}catch(e){document.documentElement.setAttribute('data-theme','light');document.documentElement.setAttribute('data-accent','amber');}})();`;
 
 export default async function RootLayout({
   children,
@@ -80,7 +80,7 @@ export default async function RootLayout({
   const nonce = (await headers()).get('x-nonce') ?? undefined;
 
   return (
-    <html lang="en" data-theme="light" suppressHydrationWarning>
+    <html lang="en" data-theme="light" data-accent="amber" suppressHydrationWarning>
       <head>
         <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>

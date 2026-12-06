@@ -13,6 +13,7 @@
   --primary-dark: #D97706;
   --primary-light: rgba(245, 158, 11, 0.12);
   --primary-glow: rgba(245, 158, 11, 0.2);
+  --on-primary: #09090B;
 
   /* Surfaces - Matte Zinc Dark Theme */
   --bg-root: #09090B;
@@ -124,6 +125,7 @@
   --primary-dark: #92400E;
   --primary-light: rgba(217, 119, 6, 0.1);
   --primary-glow: rgba(217, 119, 6, 0.2);
+  --on-primary: #FFFFFF;
 
   /* Surfaces - Clean Slate Light Theme */
   --bg-root: #F8FAFC;
@@ -171,6 +173,131 @@
   /* Scrollbar */
   --scrollbar-thumb: rgba(15, 23, 42, 0.15);
   --scrollbar-thumb-hover: rgba(15, 23, 42, 0.25);
+}
+
+/* ---- Curated Contrast-Safe Brand Accent Presets (Dark & Light) ---- */
+:root[data-accent="emerald"] {
+  --primary: #10B981;
+  --primary-hover: #34D399;
+  --primary-dark: #059669;
+  --primary-light: rgba(16, 185, 129, 0.14);
+  --primary-glow: rgba(16, 185, 129, 0.22);
+  --on-primary: #09090B;
+}
+[data-theme="light"][data-accent="emerald"] {
+  --primary: #059669;
+  --primary-hover: #047857;
+  --primary-dark: #065F46;
+  --primary-light: rgba(5, 150, 105, 0.1);
+  --primary-glow: rgba(5, 150, 105, 0.2);
+  --on-primary: #FFFFFF;
+}
+
+:root[data-accent="blue"] {
+  --primary: #3B82F6;
+  --primary-hover: #60A5FA;
+  --primary-dark: #2563EB;
+  --primary-light: rgba(59, 130, 246, 0.15);
+  --primary-glow: rgba(59, 130, 246, 0.24);
+  --on-primary: #FFFFFF;
+}
+[data-theme="light"][data-accent="blue"] {
+  --primary: #2563EB;
+  --primary-hover: #1D4ED8;
+  --primary-dark: #1E40AF;
+  --primary-light: rgba(37, 99, 235, 0.1);
+  --primary-glow: rgba(37, 99, 235, 0.2);
+  --on-primary: #FFFFFF;
+}
+
+:root[data-accent="indigo"] {
+  --primary: #6366F1;
+  --primary-hover: #818CF8;
+  --primary-dark: #4F46E5;
+  --primary-light: rgba(99, 102, 241, 0.15);
+  --primary-glow: rgba(99, 102, 241, 0.24);
+  --on-primary: #FFFFFF;
+}
+[data-theme="light"][data-accent="indigo"] {
+  --primary: #4F46E5;
+  --primary-hover: #4338CA;
+  --primary-dark: #3730A3;
+  --primary-light: rgba(79, 70, 229, 0.1);
+  --primary-glow: rgba(79, 70, 229, 0.2);
+  --on-primary: #FFFFFF;
+}
+
+:root[data-accent="rose"] {
+  --primary: #F43F5E;
+  --primary-hover: #FB7185;
+  --primary-dark: #E11D48;
+  --primary-light: rgba(244, 63, 94, 0.15);
+  --primary-glow: rgba(244, 63, 94, 0.24);
+  --on-primary: #FFFFFF;
+}
+[data-theme="light"][data-accent="rose"] {
+  --primary: #E11D48;
+  --primary-hover: #BE123C;
+  --primary-dark: #9F1239;
+  --primary-light: rgba(225, 29, 72, 0.1);
+  --primary-glow: rgba(225, 29, 72, 0.2);
+  --on-primary: #FFFFFF;
+}
+
+:root[data-accent="slate"] {
+  --primary: #94A3B8;
+  --primary-hover: #CBD5E1;
+  --primary-dark: #64748B;
+  --primary-light: rgba(148, 163, 184, 0.15);
+  --primary-glow: rgba(148, 163, 184, 0.24);
+  --on-primary: #09090B;
+}
+[data-theme="light"][data-accent="slate"] {
+  --primary: #334155;
+  --primary-hover: #1E293B;
+  --primary-dark: #0F172A;
+  --primary-light: rgba(51, 65, 85, 0.1);
+  --primary-glow: rgba(51, 65, 85, 0.2);
+  --on-primary: #FFFFFF;
+}
+
+/* Sidebar Curated Accent Swatch Picker */
+.accent-swatch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 10px;
+  margin: 0 10px 6px;
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+}
+
+.accent-swatch-dots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.accent-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  padding: 0;
+  cursor: pointer;
+  transition: transform var(--transition-fast), box-shadow var(--transition-fast);
+  flex-shrink: 0;
+}
+
+.accent-swatch:hover {
+  transform: scale(1.16);
+}
+
+.accent-swatch.active {
+  box-shadow: 0 0 0 2px var(--bg-primary), 0 0 0 3.5px var(--text-primary);
+  transform: scale(1.08);
 }
 
 /* Light theme-specific overrides for elements with hardcoded rgba */
@@ -421,7 +548,7 @@ a:hover {
 
 .btn-primary {
   background: var(--primary);
-  color: var(--text-inverse);
+  color: var(--on-primary, var(--text-inverse));
   border-color: var(--primary);
   font-weight: 600;
 }
@@ -903,7 +1030,7 @@ select.input {
   justify-content: center;
   font-size: 15px;
   font-weight: 700;
-  color: var(--text-inverse);
+  color: var(--on-primary, var(--text-inverse));
   flex-shrink: 0;
 }
 
