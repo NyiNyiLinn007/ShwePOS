@@ -5,7 +5,7 @@ import { useI18n } from '@/lib/i18n';
 import { useSettingsStore } from '@/store/settingsStore';
 import { formatCurrency } from '@/lib/utils';
 import { buildCode128Bars } from '@/lib/barcode';
-import { printElementById } from '@/lib/print';
+import { printElementById, type PrintPaperSize } from '@/lib/print';
 import { Barcode, Layers, Printer, X } from '@/components/ui/Icons';
 import type { ProductUnit } from '@/types';
 
@@ -29,6 +29,7 @@ export function BarcodeStickerModal({ product, onClose }: BarcodeStickerModalPro
   const { language, t } = useI18n();
   const businessName = useSettingsStore((s) => s.businessName);
   const [labelCount, setLabelCount] = useState(4);
+  const [labelPaperSize, setLabelPaperSize] = useState<Extract<PrintPaperSize, 'A4' | 'label-50x30' | 'label-40x30'>>('A4');
   const [selectedUnitId, setSelectedUnitId] = useState<string>('');
 
   if (!product) return null;
@@ -114,7 +115,7 @@ export function BarcodeStickerModal({ product, onClose }: BarcodeStickerModalPro
             </div>
           )}
 
-          <div className="flex gap-md no-print" style={{ marginBottom: 'var(--space-md)', alignItems: 'center', flexWrap: 'wrap' }}>
+          <div className="flex gap-md no-print" style={{ marginBottom: 'var(--space-sm)', alignItems: 'center', flexWrap: 'wrap' }}>
             <label className="input-label" style={{ margin: 0 }}>
               {t('Number of Stickers:', 'ထုတ်မည့် စတစ်ကာအရေအတွက် -')}
             </label>
@@ -126,6 +127,26 @@ export function BarcodeStickerModal({ product, onClose }: BarcodeStickerModalPro
                 onClick={() => setLabelCount(cnt)}
               >
                 {cnt}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex gap-sm no-print" style={{ marginBottom: 'var(--space-md)', alignItems: 'center', flexWrap: 'wrap' }}>
+            <label className="input-label" style={{ margin: 0 }}>
+              {t('Label Paper:', 'စတစ်ကာစက္ကူ -')}
+            </label>
+            {([
+              { id: 'A4', label: t('A4 Sheet Grid', 'A4 စာရွက်') },
+              { id: 'label-50x30', label: '50×30mm Thermal' },
+              { id: 'label-40x30', label: '40×30mm Thermal' },
+            ] as const).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={`btn btn-sm ${labelPaperSize === opt.id ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() => setLabelPaperSize(opt.id)}
+              >
+                {opt.label}
               </button>
             ))}
           </div>
@@ -183,10 +204,12 @@ export function BarcodeStickerModal({ product, onClose }: BarcodeStickerModalPro
                     )}
                     <svg
                       viewBox={`0 0 ${totalWidth} 42`}
-                      style={{ width: '100%', height: '42px', display: 'block', margin: '0 auto' }}
+                      shapeRendering="crispEdges"
+                      style={{ width: '100%', height: '42px', display: 'block', margin: '0 auto', background: '#ffffff' }}
                     >
+                      <rect x={0} y={0} width={totalWidth} height={42} fill="#ffffff" />
                       {bars.map((b, bIdx) => (
-                        <rect key={bIdx} x={b.x} y={2} width={b.w} height={38} fill="#000" />
+                        <rect key={bIdx} x={b.x} y={2} width={b.w} height={38} fill="#000000" />
                       ))}
                     </svg>
                     <div style={{ fontSize: '10px', fontFamily: 'monospace', letterSpacing: '1px', marginTop: 2 }}>
@@ -213,7 +236,7 @@ export function BarcodeStickerModal({ product, onClose }: BarcodeStickerModalPro
             onClick={() =>
               printElementById('barcode-labels-content', {
                 title: `${product.name}${activeUnit ? ` (${activeUnit.unitName})` : ''} - Barcode Labels`,
-                paperSize: 'A4',
+                paperSize: labelPaperSize,
               })
             }
             style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}

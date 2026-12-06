@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { useI18n } from '@/lib/i18n';
+import { playScanFeedbackTone } from '@/lib/barcodeScanner';
 import { Camera, RefreshCw, X } from '@/components/ui/Icons';
 
 interface CameraBarcodeModalProps {
@@ -46,55 +47,89 @@ export function CameraBarcodeModal({
     async function startScanner() {
       setError(null);
       try {
-        const { BrowserMultiFormatReader } = await import('@zxing/browser');
+        const [{ BrowserMultiFormatReader }, { DecodeHintType }] = await Promise.all([
+          import('@zxing/browser'),
+          import('@zxing/library'),
+        ]);
         if (!active) return;
 
         const rawDevices = await BrowserMultiFormatReader.listVideoInputDevices();
         if (!active) return;
 
         // Sort so rear/environment camera is always index 0 (Switch Camera cycles cleanly)
-        const videoDevices = [...rawDevices].sort((a, b) => {
-          const aBack = /back|rear|environment/i.test(a.label) ? 0 : 1;
-          const bBack = /back|rear|environment/i.test(b.label) ? 0 : 1;
-          return aBack - bBack;
-        });
+        const sortRearFirst = (list: MediaDeviceInfo[]) =>
+          [...list].sort((a, b) => {
+            const aBack = /back|rear|environment/i.test(a.label) ? 0 : 1;
+            const bBack = /back|rear|environment/i.test(b.label) ? 0 : 1;
+            return aBack - bBack;
+          });
+
+        const videoDevices = sortRearFirst(rawDevices);
         setDevices(videoDevices);
 
-        if (videoDevices.length === 0) {
-          setError(tRef.current('No camera detected on this device.', 'ဤစက်တွင် ကင်မရာမတွေ့ပါ။'));
-          return;
-        }
-
-        const chosen = videoDevices[deviceIdx % videoDevices.length];
-
-        const reader = new BrowserMultiFormatReader();
+        const hints = new Map();
+        hints.set(DecodeHintType.TRY_HARDER, true);
+        const reader = new BrowserMultiFormatReader(hints);
         const targetVideo = videoEl ?? videoRef.current;
         if (!targetVideo || !active) return;
 
-        const controls = await reader.decodeFromVideoDevice(
-          chosen.deviceId,
-          targetVideo,
-          (result) => {
-            if (!active || !result) return;
-            const code = result.getText().trim();
-            if (!code) return;
-            const now = Date.now();
-            // Debounce identical consecutive reads (1.4s cooldown)
-            if (
-              lastCodeTimeRef.current.code === code &&
-              now - lastCodeTimeRef.current.at < 1400
-            ) {
-              return;
-            }
-            lastCodeTimeRef.current = { code, at: now };
-            setLastScanned(code);
-            onDetectedRef.current(code);
-            if (!continuous) {
-              stopControls?.stop();
-              onCloseRef.current();
+        const handleDecode = (result: { getText: () => string } | undefined | null) => {
+          if (!active || !result) return;
+          const code = result.getText().trim();
+          if (!code) return;
+          const now = Date.now();
+          // Debounce identical consecutive reads (1.4s cooldown)
+          if (
+            lastCodeTimeRef.current.code === code &&
+            now - lastCodeTimeRef.current.at < 1400
+          ) {
+            return;
+          }
+          lastCodeTimeRef.current = { code, at: now };
+          setLastScanned(code);
+          playScanFeedbackTone('success');
+          onDetectedRef.current(code);
+          if (!continuous) {
+            stopControls?.stop();
+            onCloseRef.current();
+          }
+        };
+
+        // On mobile Safari/Chrome before permission is granted, device labels are empty.
+        // Request facingMode: environment on initial open so the rear camera opens first.
+        const hasDeviceLabels = videoDevices.some((d) => Boolean(d.label));
+        let controls: { stop: () => void };
+
+        if (deviceIdx === 0 && (!hasDeviceLabels || videoDevices.length === 0)) {
+          controls = await reader.decodeFromConstraints(
+            {
+              video: {
+                facingMode: { ideal: 'environment' },
+                width: { ideal: 1280 },
+                height: { ideal: 720 },
+              },
+            },
+            targetVideo,
+            (result) => handleDecode(result)
+          );
+          if (active) {
+            const refreshed = await BrowserMultiFormatReader.listVideoInputDevices();
+            if (active && refreshed.length > 0) {
+              setDevices(sortRearFirst(refreshed));
             }
           }
-        );
+        } else {
+          if (videoDevices.length === 0) {
+            setError(tRef.current('No camera detected on this device.', 'ဤစက်တွင် ကင်မရာမတွေ့ပါ။'));
+            return;
+          }
+          const chosen = videoDevices[deviceIdx % videoDevices.length];
+          controls = await reader.decodeFromVideoDevice(
+            chosen.deviceId,
+            targetVideo,
+            (result) => handleDecode(result)
+          );
+        }
 
         if (!active) {
           controls.stop();

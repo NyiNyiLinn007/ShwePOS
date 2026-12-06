@@ -48,7 +48,13 @@ import {
   EMPTY_PERMISSIONS,
   OWNER_PERMISSIONS,
 } from '@/lib/permissions';
-import { escapePrintHtml } from '@/lib/print';
+import { buildPrintDocumentHtml, escapePrintHtml } from '@/lib/print';
+import {
+  createHidWedgeBuffer,
+  expandBarcodeLookupCandidates,
+  normalizeScannedBarcode,
+} from '@/lib/barcodeScanner';
+import { isPublicPath } from '@/lib/auth.config';
 import { escapeCsvCell } from '@/lib/csv';
 import {
   createPurchaseOrderSchema,
@@ -1393,5 +1399,70 @@ describe('Audit v2 Critical & High Regressions', () => {
         err instanceof DataMigrationError &&
         /dueAmount must be 0 for CANCELLED/i.test(err.details?.[0]?.message ?? '')
     );
+  });
+
+  it('normalizes AIM prefixes, expands UPC-A/EAN-13 candidates, and detects HID wedge barcode bursts', () => {
+    assert.equal(normalizeScannedBarcode('  ]C18850999320015\r\n'), '8850999320015');
+    assert.equal(normalizeScannedBarcode(']E0012345678905'), '012345678905');
+    assert.deepEqual(expandBarcodeLookupCandidates('012345678905'), ['012345678905', '0012345678905']);
+    assert.deepEqual(expandBarcodeLookupCandidates('0012345678905'), ['0012345678905', '012345678905']);
+    assert.deepEqual(expandBarcodeLookupCandidates('DRK-001'), ['drk-001']);
+
+    // Rapid HID scanner burst ending in Enter (~15ms/char)
+    const wedge = createHidWedgeBuffer({ maxInterKeyMs: 80, minLength: 4 });
+    let t = 1000;
+    for (const ch of '8850999320015') {
+      assert.equal(wedge.feed(ch, t).action, 'buffered');
+      t += 15;
+    }
+    assert.deepEqual(wedge.feed('Enter', t + 10), { action: 'scan', code: '8850999320015' });
+
+    // Rapid HID scanner burst ending in Tab
+    t = 2000;
+    for (const ch of 'SKU-99') {
+      wedge.feed(ch, t);
+      t += 20;
+    }
+    assert.deepEqual(wedge.feed('Tab', t + 10), { action: 'scan', code: 'SKU-99' });
+
+    // Slow human typing (> 80ms/char) must NOT trigger a scan
+    t = 3000;
+    for (const ch of '8850999320015') {
+      wedge.feed(ch, t);
+      t += 150;
+    }
+    assert.equal(wedge.feed('Enter', t + 20).action, 'ignore');
+
+    // Too-short rapid burst (< 4 chars) must NOT trigger a scan
+    assert.equal(wedge.feed('A', 4000).action, 'buffered');
+    assert.equal(wedge.feed('B', 4015).action, 'buffered');
+    assert.equal(wedge.feed('Enter', 4030).action, 'ignore');
+  });
+
+  it('builds exact thermal @page CSS for 58mm, 80mm, 50x30mm/40x30mm label rolls, and allows /api/health publicly', () => {
+    const html58 = buildPrintDocumentHtml('<div>Receipt</div>', { title: 'Test <58>', paperSize: '58mm' });
+    assert.match(html58, /@page\s*\{\s*size:\s*58mm auto;\s*margin:\s*0mm 1\.5mm;/);
+    assert.match(html58, /max-width:\s*48mm;/);
+    assert.match(html58, /<title>Test &lt;58&gt;<\/title>/);
+    assert.match(html58, /shape-rendering:\s*crispEdges;/);
+
+    const html80 = buildPrintDocumentHtml('<div>Receipt</div>', { title: 'Test 80', paperSize: '80mm' });
+    assert.match(html80, /@page\s*\{\s*size:\s*80mm auto;\s*margin:\s*0mm 2mm;/);
+    assert.match(html80, /max-width:\s*72mm;/);
+
+    const htmlLabel50 = buildPrintDocumentHtml('<div class="barcode-sticker">L</div>', {
+      title: 'Labels',
+      paperSize: 'label-50x30',
+    });
+    assert.match(htmlLabel50, /size:\s*50mm 30mm;\s*margin:\s*0mm;/);
+    assert.match(htmlLabel50, /page-break-after:\s*always;/);
+
+    const htmlLabel40 = buildPrintDocumentHtml('<div class="barcode-sticker">L</div>', {
+      title: 'Labels',
+      paperSize: 'label-40x30',
+    });
+    assert.match(htmlLabel40, /size:\s*40mm 30mm;\s*margin:\s*0mm;/);
+
+    assert.equal(isPublicPath('/api/health'), true);
   });
 });

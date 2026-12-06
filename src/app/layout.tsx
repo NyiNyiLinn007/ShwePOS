@@ -6,11 +6,34 @@ import { ToastProvider } from '@/contexts/ToastContext';
 import { ThemeProvider } from '@/components/ThemeProvider';
 import { GlobalLoadingBar } from '@/components/ui/GlobalLoadingBar';
 
+function resolveMetadataBase(): URL {
+  const raw = process.env.NEXT_PUBLIC_APP_URL || process.env.NEXTAUTH_URL || 'https://shwepos.vercel.app';
+  try {
+    return new URL(raw);
+  } catch {
+    return new URL('https://shwepos.vercel.app');
+  }
+}
+
 export const metadata: Metadata = {
-  title: 'ShwePOS - Enterprise POS System',
+  metadataBase: resolveMetadataBase(),
+  title: {
+    default: 'ShwePOS — Enterprise Retail POS for Myanmar (ရွှေPOS)',
+    template: '%s | ShwePOS',
+  },
   description:
-    'ShwePOS is a modern enterprise Point of Sale system built for Myanmar businesses. Manage sales, inventory, customers, and analytics with bilingual support.',
-  keywords: ['POS', 'Point of Sale', 'Myanmar', 'ShwePOS', 'Retail', 'Inventory'],
+    'ShwePOS (ရွှေPOS) is a modern bilingual Point of Sale, inventory, credit ledger, shift cash drawer, and profit analytics platform built for Myanmar retail shops, mini-marts, and pharmacies.',
+  keywords: [
+    'POS',
+    'Point of Sale',
+    'Myanmar POS',
+    'ShwePOS',
+    'ရွှေPOS',
+    'Retail',
+    'Inventory',
+    'Mini-Mart POS',
+    'Pharmacy POS',
+  ],
   authors: [{ name: 'ShwePOS Team' }],
   manifest: '/manifest.json',
   appleWebApp: {
@@ -21,6 +44,29 @@ export const metadata: Metadata = {
   icons: {
     icon: '/logo.png',
     apple: '/logo.png',
+  },
+  openGraph: {
+    type: 'website',
+    siteName: 'ShwePOS',
+    title: 'ShwePOS — Enterprise Retail POS for Myanmar (ရွှေPOS)',
+    description:
+      'Bilingual EN/MM cloud POS for Myanmar retail stores: barcode checkout, 58mm/80mm thermal receipts, stock & expiry tracking, credit ledger, shifts, and P&L reports.',
+    url: '/',
+    images: [
+      {
+        url: '/logo.png',
+        width: 512,
+        height: 512,
+        alt: 'ShwePOS — Enterprise Retail POS',
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary',
+    title: 'ShwePOS — Enterprise Retail POS for Myanmar (ရွှေPOS)',
+    description:
+      'Bilingual EN/MM cloud POS for Myanmar retail shops: thermal printing, barcode scanning, inventory, credit ledger, and net profit reports.',
+    images: ['/logo.png'],
   },
 };
 

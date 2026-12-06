@@ -2,7 +2,12 @@
 
 import { useState } from 'react';
 import { formatCurrency, formatDateTime, formatQuantity } from '@/lib/utils';
-import { printElementById } from '@/lib/print';
+import {
+  getSavedThermalPaperSize,
+  printElementById,
+  saveThermalPaperSize,
+  type ThermalReceiptPaperSize,
+} from '@/lib/print';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useI18n } from '@/lib/i18n';
 import { Printer, WifiOff, Plus } from '@/components/ui/Icons';
@@ -49,7 +54,12 @@ interface ReceiptProps {
 export default function Receipt({ data, onNewSale, closeLabel }: ReceiptProps) {
   const { businessName, businessNameMm, address, phone, logo, receiptFooter } = useSettingsStore();
   const { t } = useI18n();
-  const [paperSize, setPaperSize] = useState<'80mm' | '58mm'>('80mm');
+  const [paperSize, setPaperSize] = useState<ThermalReceiptPaperSize>(() => getSavedThermalPaperSize());
+
+  const handleSelectPaperSize = (size: ThermalReceiptPaperSize) => {
+    setPaperSize(size);
+    saveThermalPaperSize(size);
+  };
 
   const handlePrint = () => {
     document.body.setAttribute('data-print-size', paperSize);
@@ -97,7 +107,7 @@ export default function Receipt({ data, onNewSale, closeLabel }: ReceiptProps) {
             <button
               type="button"
               className={`btn btn-sm ${paperSize === '80mm' ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={() => setPaperSize('80mm')}
+              onClick={() => handleSelectPaperSize('80mm')}
               style={{ padding: '2px 8px', fontSize: 11 }}
             >
               80mm
@@ -105,7 +115,7 @@ export default function Receipt({ data, onNewSale, closeLabel }: ReceiptProps) {
             <button
               type="button"
               className={`btn btn-sm ${paperSize === '58mm' ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={() => setPaperSize('58mm')}
+              onClick={() => handleSelectPaperSize('58mm')}
               style={{ padding: '2px 8px', fontSize: 11 }}
             >
               58mm

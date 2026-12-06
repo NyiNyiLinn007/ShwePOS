@@ -1,9 +1,15 @@
 'use client';
 
-import { useCallback, useDeferredValue, useEffect, useMemo, type KeyboardEvent as ReactKeyboardEvent, type MutableRefObject, type RefObject } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, type KeyboardEvent as ReactKeyboardEvent, type MutableRefObject, type RefObject } from 'react';
 import { useCartStore } from '@/store/cartStore';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/contexts/ToastContext';
+import {
+  createHidWedgeBuffer,
+  expandBarcodeLookupCandidates,
+  normalizeScannedBarcode,
+  playScanFeedbackTone,
+} from '@/lib/barcodeScanner';
 import type { ProductUnit } from '@/types';
 import type { ReceiptData } from '@/components/pos/Receipt';
 
@@ -88,6 +94,7 @@ export function usePOSKeyboardAndScan({
 }: UsePOSKeyboardAndScanParams) {
   const { t } = useI18n();
   const { addToast } = useToast();
+  const hidBufferRef = useRef(createHidWedgeBuffer({ maxInterKeyMs: 80, minLength: 4 }));
 
   // Defer grid filtering on rapid keystrokes while keeping input & Enter barcode scan instantaneous
   const deferredSearchQuery = useDeferredValue(searchQuery);
@@ -140,91 +147,108 @@ export function usePOSKeyboardAndScan({
 
   const addByScannedCode = useCallback(
     (rawCode: string): ScanLookupResult => {
-      const raw = rawCode.trim();
-      if (!raw) return 'not_found';
-      const lowered = raw.toLowerCase();
+      const candidates = expandBarcodeLookupCandidates(rawCode);
+      if (candidates.length === 0) return 'not_found';
 
-      // 1. O(1) lookup for alternate packaging unit barcodes first
-      const unitEntry = barcodeIndex.unitMap.get(lowered);
-      if (unitEntry) {
-        const { product, unit: matchedUnit } = unitEntry;
-        if (product.stockQuantity <= 0) {
-          return 'out_of_stock';
+      // 1. O(1) lookup for alternate packaging unit barcodes first (including UPC-A/EAN-13 zero normalization)
+      for (const candidate of candidates) {
+        const unitEntry = barcodeIndex.unitMap.get(candidate);
+        if (unitEntry) {
+          const { product, unit: matchedUnit } = unitEntry;
+          if (product.stockQuantity <= 0) {
+            return 'out_of_stock';
+          }
+          const ok = useCartStore.getState().addItem(
+            {
+              id: product.id,
+              name: product.name,
+              nameMm: product.nameMm,
+              sku: product.sku,
+              barcode: product.barcode,
+              categoryId: product.category.id,
+              costPrice: product.costPrice,
+              sellingPrice: product.sellingPrice,
+              stockQuantity: product.stockQuantity,
+              lowStockThreshold: 10,
+              unit: product.unit,
+              imageUrl: product.imageUrl,
+              productUnits: product.productUnits,
+              isActive: true,
+              createdAt: '',
+              updatedAt: '',
+            },
+            1,
+            matchedUnit
+          );
+          return ok ? 'added' : 'out_of_stock';
         }
-        const ok = useCartStore.getState().addItem(
-          {
-            id: product.id,
-            name: product.name,
-            nameMm: product.nameMm,
-            sku: product.sku,
-            barcode: product.barcode,
-            categoryId: product.category.id,
-            costPrice: product.costPrice,
-            sellingPrice: product.sellingPrice,
-            stockQuantity: product.stockQuantity,
-            lowStockThreshold: 10,
-            unit: product.unit,
-            imageUrl: product.imageUrl,
-            productUnits: product.productUnits,
-            isActive: true,
-            createdAt: '',
-            updatedAt: '',
-          },
-          1,
-          matchedUnit
-        );
-        return ok ? 'added' : 'out_of_stock';
       }
 
       // 2. O(1) lookup for exact product barcode or SKU
-      const exactProduct = barcodeIndex.productMap.get(lowered);
-      if (exactProduct) {
-        if (exactProduct.stockQuantity <= 0) {
-          return 'out_of_stock';
+      for (const candidate of candidates) {
+        const exactProduct = barcodeIndex.productMap.get(candidate);
+        if (exactProduct) {
+          if (exactProduct.stockQuantity <= 0) {
+            return 'out_of_stock';
+          }
+          const ok = useCartStore.getState().addItem({
+            id: exactProduct.id,
+            name: exactProduct.name,
+            nameMm: exactProduct.nameMm,
+            sku: exactProduct.sku,
+            barcode: exactProduct.barcode,
+            categoryId: exactProduct.category.id,
+            costPrice: exactProduct.costPrice,
+            sellingPrice: exactProduct.sellingPrice,
+            stockQuantity: exactProduct.stockQuantity,
+            lowStockThreshold: 10,
+            unit: exactProduct.unit,
+            imageUrl: exactProduct.imageUrl,
+            productUnits: exactProduct.productUnits,
+            isActive: true,
+            createdAt: '',
+            updatedAt: '',
+          });
+          return ok ? 'added' : 'out_of_stock';
         }
-        const ok = useCartStore.getState().addItem({
-          id: exactProduct.id,
-          name: exactProduct.name,
-          nameMm: exactProduct.nameMm,
-          sku: exactProduct.sku,
-          barcode: exactProduct.barcode,
-          categoryId: exactProduct.category.id,
-          costPrice: exactProduct.costPrice,
-          sellingPrice: exactProduct.sellingPrice,
-          stockQuantity: exactProduct.stockQuantity,
-          lowStockThreshold: 10,
-          unit: exactProduct.unit,
-          imageUrl: exactProduct.imageUrl,
-          productUnits: exactProduct.productUnits,
-          isActive: true,
-          createdAt: '',
-          updatedAt: '',
-        });
-        return ok ? 'added' : 'out_of_stock';
       }
       return 'not_found';
     },
     [barcodeIndex]
   );
 
-  // Barcode / SKU Enter quick-scan handler
+  // Barcode / SKU Enter (or Tab suffix from hardware scanner) quick-scan handler
   const handleSearchKeyDown = useCallback(
     (e: ReactKeyboardEvent<HTMLInputElement>) => {
-      if (e.key !== 'Enter') return;
-      const scanResult = addByScannedCode(searchQuery);
+      if (e.key !== 'Enter' && e.key !== 'Tab') return;
+      const cleaned = normalizeScannedBarcode(searchQuery);
+      if (!cleaned) return;
+
+      const scanResult = addByScannedCode(cleaned);
       if (scanResult === 'added') {
         e.preventDefault();
         setSearchQuery('');
+        playScanFeedbackTone('success');
       } else if (scanResult === 'out_of_stock') {
         e.preventDefault();
         setSearchQuery('');
+        playScanFeedbackTone('error');
         addToast(
           t('Out of stock or maximum available stock reached', 'လက်ကျန်ပစ္စည်း မလုံလောက်ပါ'),
           'warning'
         );
+      } else if (e.key === 'Enter' && cleaned.length >= 4 && !/\s/.test(cleaned) && filteredProducts.length === 0) {
+        e.preventDefault();
+        playScanFeedbackTone('error');
+        addToast(
+          `${t('Barcode not found', 'ဘားကုဒ်မတွေ့ပါ')}: ${cleaned}`,
+          'warning'
+        );
+        // Select text so the next hardware scan overwrites instead of concatenating
+        searchRef.current?.select();
       }
     },
-    [addByScannedCode, searchQuery, setSearchQuery, addToast, t]
+    [addByScannedCode, searchQuery, setSearchQuery, filteredProducts.length, searchRef, addToast, t]
   );
 
   // Global POS keyboard shortcuts
@@ -288,6 +312,7 @@ export function usePOSKeyboardAndScan({
         return;
       }
       if (e.key === 'Escape') {
+        hidBufferRef.current.reset();
         if (showShortcutsModal) {
           setShowShortcutsModal(false);
         } else if (showPayment) {
@@ -303,9 +328,40 @@ export function usePOSKeyboardAndScan({
         } else if (receiptData) {
           onNewSale();
         }
+        return;
+      }
+
+      // Global USB / Bluetooth HID keyboard-wedge barcode scanner capture when search box is unfocused
+      const hasOpenModal =
+        showPayment ||
+        Boolean(receiptData) ||
+        showShortcutsModal ||
+        showHeldBillsModal ||
+        showQueuedModal ||
+        showFailedQueueModal;
+
+      if (!isTypingField && !hasOpenModal && canSell && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const wedgeEvent = hidBufferRef.current.feed(e.key, performance.now());
+        if (wedgeEvent.action === 'scan') {
+          e.preventDefault();
+          const scanResult = addByScannedCode(wedgeEvent.code);
+          if (scanResult === 'added') {
+            playScanFeedbackTone('success');
+          } else if (scanResult === 'out_of_stock') {
+            playScanFeedbackTone('error');
+            addToast(
+              t('Out of stock or maximum available stock reached', 'လက်ကျန်ပစ္စည်း မလုံလောက်ပါ'),
+              'warning'
+            );
+          } else {
+            playScanFeedbackTone('error');
+            addToast(`${t('Barcode not found', 'ဘားကုဒ်မတွေ့ပါ')}: ${wedgeEvent.code}`, 'warning');
+          }
+        }
       }
     },
     [
+      addByScannedCode,
       searchRef,
       paymentProcessingRef,
       showPayment,

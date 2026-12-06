@@ -3,7 +3,12 @@
 import { useState } from 'react';
 import { useI18n } from '@/lib/i18n';
 import { formatCurrency, formatDateTime } from '@/lib/utils';
-import { printElementById } from '@/lib/print';
+import {
+  getSavedThermalPaperSize,
+  printElementById,
+  saveThermalPaperSize,
+  type ThermalReceiptPaperSize,
+} from '@/lib/print';
 import { useSettingsStore } from '@/store/settingsStore';
 import { Printer, X } from '@/components/ui/Icons';
 import type { Shift } from '@/components/shifts/ShiftCurrentSection';
@@ -16,7 +21,12 @@ interface ShiftReportModalProps {
 export function ShiftReportModal({ reportShift, onClose }: ShiftReportModalProps) {
   const { t } = useI18n();
   const { businessName, businessNameMm, address, phone } = useSettingsStore();
-  const [paperSize, setPaperSize] = useState<'80mm' | '58mm'>('80mm');
+  const [paperSize, setPaperSize] = useState<ThermalReceiptPaperSize>(() => getSavedThermalPaperSize());
+
+  const handleSelectPaperSize = (size: ThermalReceiptPaperSize) => {
+    setPaperSize(size);
+    saveThermalPaperSize(size);
+  };
 
   if (!reportShift) return null;
 
@@ -54,7 +64,7 @@ export function ShiftReportModal({ reportShift, onClose }: ShiftReportModalProps
             <button
               type="button"
               className={`btn btn-sm ${paperSize === '80mm' ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={() => setPaperSize('80mm')}
+              onClick={() => handleSelectPaperSize('80mm')}
               style={{ padding: '2px 8px', fontSize: 11 }}
             >
               80mm
@@ -62,7 +72,7 @@ export function ShiftReportModal({ reportShift, onClose }: ShiftReportModalProps
             <button
               type="button"
               className={`btn btn-sm ${paperSize === '58mm' ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={() => setPaperSize('58mm')}
+              onClick={() => handleSelectPaperSize('58mm')}
               style={{ padding: '2px 8px', fontSize: 11 }}
             >
               58mm

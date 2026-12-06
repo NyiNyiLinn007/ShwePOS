@@ -46,7 +46,11 @@ export const PUBLIC_PAGE_PATHS = [
   '/privacy',
 ] as const;
 
-export const PUBLIC_API_PATHS = ['/api/plans/public', '/api/cron/subscriptions'] as const;
+export const PUBLIC_API_PATHS = [
+  '/api/health',
+  '/api/plans/public',
+  '/api/cron/subscriptions',
+] as const;
 
 export function isPublicPath(pathname: string): boolean {
   if ((PUBLIC_PAGE_PATHS as readonly string[]).includes(pathname)) {
