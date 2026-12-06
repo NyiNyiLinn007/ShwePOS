@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useAppStore } from '@/lib/store';
 import { useI18n } from '@/lib/i18n';
 import { Moon, Sun } from '@/components/ui/Icons';
+import { ThemeAccentPicker } from '@/components/ui/ThemeAccentPicker';
 
 interface PublicNavbarProps {
   allowSelfRegistration?: boolean;
@@ -88,6 +89,7 @@ export function PublicNavbar({
           >
             {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
           </button>
+          <ThemeAccentPicker placement="bottom-end" />
           <button
             type="button"
             className="btn btn-secondary btn-sm"

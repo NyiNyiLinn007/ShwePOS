@@ -10,6 +10,7 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import { useI18n } from '@/lib/i18n';
+import { getThemePrimaryHex, useAppStore } from '@/lib/store';
 import { formatCurrency } from '@/lib/utils';
 
 interface SalesDataPoint {
@@ -54,6 +55,9 @@ function CustomTooltip({
 
 export default function SalesChart({ data }: SalesChartProps) {
   const { t } = useI18n();
+  const theme = useAppStore((s) => s.theme);
+  const accent = useAppStore((s) => s.accent);
+  const strokeHex = getThemePrimaryHex(accent, theme);
 
   return (
     <div className="glass-card" style={{ padding: 0, overflow: 'hidden' }}>
@@ -75,8 +79,8 @@ export default function SalesChart({ data }: SalesChartProps) {
           >
             <defs>
               <linearGradient id="goldGradient" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#D97706" stopOpacity={0.22} />
-                <stop offset="95%" stopColor="#D97706" stopOpacity={0.01} />
+                <stop offset="0%" stopColor={strokeHex} stopOpacity={0.22} />
+                <stop offset="95%" stopColor={strokeHex} stopOpacity={0.01} />
               </linearGradient>
             </defs>
             <CartesianGrid
@@ -106,13 +110,13 @@ export default function SalesChart({ data }: SalesChartProps) {
             <Area
               type="monotone"
               dataKey="amount"
-              stroke="#D97706"
+              stroke={strokeHex}
               strokeWidth={2}
               fill="url(#goldGradient)"
               dot={false}
               activeDot={{
                 r: 4,
-                fill: '#D97706',
+                fill: strokeHex,
                 stroke: 'var(--bg-primary)',
                 strokeWidth: 2,
               }}

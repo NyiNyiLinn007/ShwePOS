@@ -70,7 +70,7 @@ export const metadata: Metadata = {
   },
 };
 
-const THEME_INIT_SCRIPT = `(function(){try{var raw=localStorage.getItem('shwepos-app-store');var parsed=raw?JSON.parse(raw):null;var st=parsed&&parsed.state?parsed.state:null;var t=st&&st.theme==='dark'?'dark':'light';var valid=['amber','emerald','blue','indigo','rose','slate'];var a=st&&valid.indexOf(st.accent)!==-1?st.accent:'amber';document.documentElement.setAttribute('data-theme',t);document.documentElement.setAttribute('data-accent',a);if(st&&st.language==='mm'){document.documentElement.lang='my';}}catch(e){document.documentElement.setAttribute('data-theme','light');document.documentElement.setAttribute('data-accent','amber');}})();`;
+const THEME_INIT_SCRIPT = `(function(){try{var raw=localStorage.getItem('shwepos-app-store');var parsed=raw?JSON.parse(raw):null;var st=parsed&&parsed.state?parsed.state:null;var t=st&&st.theme==='dark'?'dark':'light';var lightMap={amber:'#D97706',emerald:'#059669',blue:'#2563EB',indigo:'#4F46E5',rose:'#E11D48',slate:'#334155'};var darkMap={amber:'#92400E',emerald:'#065F46',blue:'#1E40AF',indigo:'#3730A3',rose:'#9F1239',slate:'#1E293B'};var a=st&&lightMap[st.accent]?st.accent:'amber';document.documentElement.setAttribute('data-theme',t);document.documentElement.setAttribute('data-accent',a);var tc=t==='dark'?darkMap[a]:lightMap[a];var m=document.querySelector('meta[name="theme-color"]');if(m){m.setAttribute('content',tc);}if(st&&st.language==='mm'){document.documentElement.lang='my';}}catch(e){document.documentElement.setAttribute('data-theme','light');document.documentElement.setAttribute('data-accent','amber');}})();`;
 
 export default async function RootLayout({
   children,
@@ -82,6 +82,7 @@ export default async function RootLayout({
   return (
     <html lang="en" data-theme="light" data-accent="amber" suppressHydrationWarning>
       <head>
+        <meta name="theme-color" content="#D97706" />
         <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body>

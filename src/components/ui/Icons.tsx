@@ -84,6 +84,7 @@ import {
   ChevronDown,
   Lock,
   Shield,
+  Palette,
 } from 'lucide-react';
 
 export {
@@ -168,6 +169,7 @@ export {
   ChevronDown,
   Lock,
   Shield,
+  Palette,
 };
 
 export function NavIcon({

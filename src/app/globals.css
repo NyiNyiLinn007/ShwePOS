@@ -261,43 +261,105 @@
   --on-primary: #FFFFFF;
 }
 
-/* Sidebar Curated Accent Swatch Picker */
-.accent-swatch-bar {
-  display: flex;
+/* Curated Accent Picker Popover */
+.accent-picker-wrap {
+  position: relative;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 5px 10px;
-  margin: 0 10px 6px;
-  border-radius: var(--radius-md);
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-subtle);
 }
 
-.accent-swatch-dots {
+.accent-picker-trigger {
+  position: relative;
+}
+
+.accent-picker-dot {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  border: 1.5px solid var(--bg-primary);
+  pointer-events: none;
+}
+
+.accent-picker-popover {
+  position: absolute;
+  min-width: 176px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  padding: 6px;
+  z-index: var(--z-modal);
+}
+
+.accent-picker-popover.placement-bottom-end {
+  top: calc(100% + 6px);
+  right: 0;
+}
+
+.accent-picker-popover.placement-top-start {
+  bottom: calc(100% + 6px);
+  left: 0;
+}
+
+.accent-picker-popover.placement-right {
+  bottom: 0;
+  left: calc(100% + 8px);
+}
+
+.accent-picker-header {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 4px 8px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 4px;
+}
+
+.accent-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.accent-picker-option {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: background var(--transition-fast);
+}
+
+.accent-picker-option:hover {
+  background: var(--bg-secondary);
+}
+
+.accent-picker-option.active {
+  background: var(--primary-light);
+  font-weight: 600;
+}
+
+.accent-picker-label {
+  white-space: nowrap;
 }
 
 .accent-swatch {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   border-radius: 9999px;
-  border: 2px solid transparent;
-  padding: 0;
-  cursor: pointer;
-  transition: transform var(--transition-fast), box-shadow var(--transition-fast);
   flex-shrink: 0;
-}
-
-.accent-swatch:hover {
-  transform: scale(1.16);
-}
-
-.accent-swatch.active {
-  box-shadow: 0 0 0 2px var(--bg-primary), 0 0 0 3.5px var(--text-primary);
-  transform: scale(1.08);
+  border: 1px solid rgba(0, 0, 0, 0.14);
 }
 
 /* Light theme-specific overrides for elements with hardcoded rgba */

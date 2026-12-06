@@ -10,7 +10,8 @@ import { useCartStore } from '@/store/cartStore';
 import { useOfflineQueueStore } from '@/store/offlineQueueStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import { clearCustomerDisplayStorage } from '@/lib/customerDisplayChannel';
-import { CheckCircle2, ChevronLeft } from '@/components/ui/Icons';
+import { CheckCircle2, ChevronLeft, Moon, Sun } from '@/components/ui/Icons';
+import { ThemeAccentPicker } from '@/components/ui/ThemeAccentPicker';
 
 function clearResidualClientTenantState() {
   useCartStore.getState().clearOnLogout();
@@ -28,7 +29,7 @@ function clearResidualClientTenantState() {
 
 export default function LoginPage() {
   const router = useRouter();
-  const { toggleLanguage } = useAppStore();
+  const { theme, toggleTheme, toggleLanguage } = useAppStore();
   const { language, t } = useI18n();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -193,15 +194,27 @@ export default function LoginPage() {
             <ChevronLeft size={15} />
             {t('Home', 'ပင်မစာမျက်နှာ')}
           </Link>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={toggleLanguage}
-            title={language === 'en' ? t('switchToMyanmar') : t('switchToEnglish')}
-            style={{ fontWeight: 600, fontFamily: 'var(--font-mono)' }}
-          >
-            {language === 'en' ? 'MM' : 'EN'}
-          </button>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon btn-sm"
+              onClick={toggleTheme}
+              title={theme === 'dark' ? t('switchToLight') : t('switchToDark')}
+              aria-label={theme === 'dark' ? t('switchToLight') : t('switchToDark')}
+            >
+              {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+            </button>
+            <ThemeAccentPicker placement="bottom-end" />
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={toggleLanguage}
+              title={language === 'en' ? t('switchToMyanmar') : t('switchToEnglish')}
+              style={{ fontWeight: 600, fontFamily: 'var(--font-mono)' }}
+            >
+              {language === 'en' ? 'MM' : 'EN'}
+            </button>
+          </div>
         </div>
 
         {/* Logo */}

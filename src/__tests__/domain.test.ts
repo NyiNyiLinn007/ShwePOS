@@ -55,7 +55,13 @@ import {
   normalizeScannedBarcode,
 } from '@/lib/barcodeScanner';
 import { isPublicPath } from '@/lib/auth.config';
-import { THEME_ACCENTS, isValidThemeAccent, useAppStore } from '@/lib/store';
+import {
+  THEME_ACCENTS,
+  getThemeMetaColor,
+  getThemePrimaryHex,
+  isValidThemeAccent,
+  useAppStore,
+} from '@/lib/store';
 import { escapeCsvCell } from '@/lib/csv';
 import {
   createPurchaseOrderSchema,
@@ -1626,10 +1632,13 @@ describe('Audit v2 Critical & High Regressions', () => {
       true
     );
 
-    // Curated theme accent presets validation & Zustand store update
+    // Curated theme accent presets validation, PWA meta theme-color & Zustand store update
     assert.equal(THEME_ACCENTS.length, 6);
     assert.equal(isValidThemeAccent('emerald'), true);
     assert.equal(isValidThemeAccent('neon-pink'), false);
+    assert.equal(getThemeMetaColor('emerald', 'light'), '#059669');
+    assert.equal(getThemeMetaColor('emerald', 'dark'), '#065F46');
+    assert.equal(getThemePrimaryHex('blue', 'dark'), '#3B82F6');
     useAppStore.getState().setAccent('blue');
     assert.equal(useAppStore.getState().accent, 'blue');
     useAppStore.getState().setAccent('amber');

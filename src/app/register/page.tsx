@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAppStore } from '@/lib/store';
 import { useI18n } from '@/lib/i18n';
-import { Sparkles, ChevronLeft } from '@/components/ui/Icons';
+import { Sparkles, ChevronLeft, Moon, Sun } from '@/components/ui/Icons';
+import { ThemeAccentPicker } from '@/components/ui/ThemeAccentPicker';
 
 const BUSINESS_TYPES = [
   { value: 'RETAIL', en: 'Retail Shop', mm: 'လက်လီအရောင်းဆိုင်' },
@@ -20,7 +21,7 @@ const BUSINESS_TYPES = [
 
 export default function RegisterPage() {
   const router = useRouter();
-  const { toggleLanguage } = useAppStore();
+  const { theme, toggleTheme, toggleLanguage } = useAppStore();
   const { language, t } = useI18n();
 
   const [name, setName] = useState('');
@@ -148,14 +149,26 @@ export default function RegisterPage() {
             <ChevronLeft size={15} />
             {t('Home', 'ပင်မစာမျက်နှာ')}
           </Link>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={toggleLanguage}
-            style={{ fontWeight: 600, fontFamily: 'var(--font-mono)' }}
-          >
-            {language === 'en' ? 'MM' : 'EN'}
-          </button>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon btn-sm"
+              onClick={toggleTheme}
+              title={theme === 'dark' ? t('switchToLight') : t('switchToDark')}
+              aria-label={theme === 'dark' ? t('switchToLight') : t('switchToDark')}
+            >
+              {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+            </button>
+            <ThemeAccentPicker placement="bottom-end" />
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={toggleLanguage}
+              style={{ fontWeight: 600, fontFamily: 'var(--font-mono)' }}
+            >
+              {language === 'en' ? 'MM' : 'EN'}
+            </button>
+          </div>
         </div>
 
         <div className="login-logo" style={{ marginBottom: 'var(--space-lg)' }}>
