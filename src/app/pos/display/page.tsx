@@ -6,7 +6,7 @@ import { PlanUpgradeGate } from '@/components/plan/PlanUpgradeGate';
 export const dynamic = 'force-dynamic';
 
 export const metadata = {
-  title: 'Customer Display - ShwePOS',
+  title: 'Customer Display',
 };
 
 export default async function CustomerDisplayPage() {

@@ -8,7 +8,7 @@ import { listActivePromotions } from '@/services/promotionService';
 export const dynamic = 'force-dynamic';
 
 export const metadata = {
-  title: 'POS Terminal - ShwePOS',
+  title: 'POS Terminal',
 };
 
 export default async function POSPage() {

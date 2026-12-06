@@ -96,7 +96,7 @@ export function ShiftReportModal({ reportShift, onClose }: ShiftReportModalProps
             <div style={{ fontSize: 'var(--text-lg)', fontWeight: 800 }}>
               {businessName || 'ShwePOS'}
             </div>
-            {businessNameMm && (
+            {businessNameMm && businessNameMm.trim() !== (businessName || 'ShwePOS').trim() && (
               <div
                 className="mm-text"
                 style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}

@@ -62,6 +62,7 @@ export interface ListSalesFilters {
   endDate?: string | null;
   status?: string | null;
   paymentMethod?: string | null;
+  search?: string | null;
   page?: number;
   limit?: number;
 }
@@ -128,6 +129,17 @@ export async function listSales(filters: ListSalesFilters, user: AuthUser) {
 
   if (filters.paymentMethod) {
     where.paymentMethod = filters.paymentMethod;
+  }
+
+  const trimmedSearch = filters.search?.trim();
+  if (trimmedSearch) {
+    where.OR = [
+      { invoiceNumber: { contains: trimmedSearch, mode: 'insensitive' } },
+      { paymentReference: { contains: trimmedSearch, mode: 'insensitive' } },
+      { payments: { some: { reference: { contains: trimmedSearch, mode: 'insensitive' } } } },
+      { customer: { name: { contains: trimmedSearch, mode: 'insensitive' } } },
+      { customer: { phone: { contains: trimmedSearch, mode: 'insensitive' } } },
+    ];
   }
 
   const [sales, total] = await Promise.all([

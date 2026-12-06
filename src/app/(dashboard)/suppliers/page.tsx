@@ -6,7 +6,7 @@ import { SuppliersClient } from '@/components/suppliers/SuppliersClient';
 import { PlanUpgradeGate } from '@/components/plan/PlanUpgradeGate';
 
 export const metadata = {
-  title: 'Suppliers - ShwePOS',
+  title: 'Suppliers',
 };
 
 export default async function SuppliersPage() {

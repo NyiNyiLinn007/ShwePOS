@@ -1,4 +1,9 @@
+import type { Metadata } from 'next';
 import prisma from '@/lib/prisma';
+
+export const metadata: Metadata = {
+  title: 'Sales History',
+};
 import { SalesClient } from '@/components/sales/SalesClient';
 import { requirePagePermission } from '@/lib/pageAuth';
 import {

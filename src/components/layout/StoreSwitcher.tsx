@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { createPortal } from 'react-dom';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/contexts/ToastContext';
@@ -43,6 +44,7 @@ export function StoreSwitcher({ activeStore, stores, collapsed }: StoreSwitcherP
   const [branchPhone, setBranchPhone] = useState('');
   const [branchAddress, setBranchAddress] = useState('');
   const [creating, setCreating] = useState(false);
+  const [quotaError, setQuotaError] = useState<string | null>(null);
 
   async function handleSwitchStore(targetStoreId: string) {
     if (targetStoreId === activeStore.id) {
@@ -77,6 +79,7 @@ export function StoreSwitcher({ activeStore, stores, collapsed }: StoreSwitcherP
       return;
     }
     setCreating(true);
+    setQuotaError(null);
     try {
       const res = await fetch('/api/stores', {
         method: 'POST',
@@ -89,7 +92,11 @@ export function StoreSwitcher({ activeStore, stores, collapsed }: StoreSwitcherP
       });
       const data = await res.json();
       if (!res.ok) {
-        addToast(data.error || t('Failed to create store branch', 'ဆိုင်ခွဲအသစ်ဖန်တီးမှု မအောင်မြင်ပါ'), 'error');
+        const msg = data.error || t('Failed to create store branch', 'ဆိုင်ခွဲအသစ်ဖန်တီးမှု မအောင်မြင်ပါ');
+        if (data.code === 'PLAN_LIMIT_REACHED') {
+          setQuotaError(msg);
+        }
+        addToast(msg, 'error');
         return;
       }
       addToast(t('New store branch created!', 'ဆိုင်ခွဲအသစ် ဖန်တီးပြီးပါပြီ!'), 'success');
@@ -248,6 +255,7 @@ export function StoreSwitcher({ activeStore, stores, collapsed }: StoreSwitcherP
                   className="btn btn-ghost btn-sm"
                   onClick={() => {
                     setOpen(false);
+                    setQuotaError(null);
                     setShowCreateModal(true);
                   }}
                   style={{ width: '100%', justifyContent: 'flex-start', gap: 6, fontSize: 'var(--text-xs)' }}
@@ -278,6 +286,30 @@ export function StoreSwitcher({ activeStore, stores, collapsed }: StoreSwitcherP
               </div>
               <form onSubmit={handleCreateBranch}>
                 <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
+                  {quotaError && (
+                    <div
+                      role="alert"
+                      style={{
+                        padding: '10px 12px',
+                        borderRadius: 'var(--radius-md)',
+                        background: 'var(--warning-light)',
+                        border: '1px solid var(--warning)',
+                        fontSize: 'var(--text-xs)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                      }}
+                    >
+                      <span>{quotaError}</span>
+                      <Link
+                        href="/billing"
+                        onClick={() => setShowCreateModal(false)}
+                        style={{ color: 'var(--primary)', fontWeight: 700, textDecoration: 'underline' }}
+                      >
+                        {t('Add Extra Branch Add-On in Billing →', 'Billing တွင် ဆိုင်ခွဲ Add-On ထပ်တိုးရန် →')}
+                      </Link>
+                    </div>
+                  )}
                   <div className="input-group">
                     <label className="input-label">{t('Branch / Shop Name', 'ဆိုင်ခွဲအမည်')} *</label>
                     <input

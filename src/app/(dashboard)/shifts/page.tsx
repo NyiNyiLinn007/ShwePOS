@@ -7,7 +7,7 @@ import {
 import ShiftClient from '@/components/shifts/ShiftClient';
 
 export const metadata = {
-  title: 'Cashier Shifts - ShwePOS',
+  title: 'Cashier Shifts',
 };
 
 export default async function ShiftsPage() {

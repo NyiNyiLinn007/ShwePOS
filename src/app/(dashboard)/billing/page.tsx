@@ -5,7 +5,7 @@ import { BillingClient } from '@/components/billing/BillingClient';
 export const dynamic = 'force-dynamic';
 
 export const metadata = {
-  title: 'Subscription & Billing - ShwePOS',
+  title: 'Subscription & Billing',
 };
 
 export default async function BillingPage() {

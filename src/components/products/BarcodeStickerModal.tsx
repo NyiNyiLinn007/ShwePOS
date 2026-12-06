@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useI18n } from '@/lib/i18n';
 import { useSettingsStore } from '@/store/settingsStore';
 import { formatCurrency } from '@/lib/utils';
@@ -31,6 +31,15 @@ export function BarcodeStickerModal({ product, onClose }: BarcodeStickerModalPro
   const [labelCount, setLabelCount] = useState(4);
   const [labelPaperSize, setLabelPaperSize] = useState<Extract<PrintPaperSize, 'A4' | 'label-50x30' | 'label-40x30'>>('A4');
   const [selectedUnitId, setSelectedUnitId] = useState<string>('');
+
+  useEffect(() => {
+    if (!product) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [product, onClose]);
 
   if (!product) return null;
 

@@ -154,7 +154,7 @@ export default function Receipt({ data, onNewSale, closeLabel }: ReceiptProps) {
             >
               {businessName}
             </div>
-            {businessNameMm && (
+            {businessNameMm && businessNameMm.trim() !== businessName.trim() && (
               <div
                 className="mm-text"
                 style={{
@@ -207,7 +207,7 @@ export default function Receipt({ data, onNewSale, closeLabel }: ReceiptProps) {
             </div>
             {data.customerName && (
               <div className="flex justify-between" style={{ marginBottom: '4px' }}>
-                <span style={{ color: 'var(--text-muted)' }}>{t('customers')}:</span>
+                <span style={{ color: 'var(--text-muted)' }}>{t('Customer', 'ဖောက်သည်')}:</span>
                 <span>{data.customerName}</span>
               </div>
             )}

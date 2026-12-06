@@ -7,7 +7,7 @@ import { PricingCardsSection } from '@/components/marketing/PricingCardsSection'
 export const dynamic = 'force-dynamic';
 
 export const metadata = {
-  title: 'Pricing & Plans - ShwePOS',
+  title: 'Pricing & Plans',
   description: 'Simple transparent MMK plans for Myanmar retail stores, mini-marts, and pharmacies.',
 };
 

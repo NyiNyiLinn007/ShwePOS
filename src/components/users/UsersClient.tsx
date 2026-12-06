@@ -63,6 +63,7 @@ export function UsersClient({
   const [editingUser, setEditingUser] = useState<UserRecord | null>(null);
   const [form, setForm] = useState<UserFormData>(emptyUserForm);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
+  const [quotaError, setQuotaError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<UserRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -102,6 +103,7 @@ export function UsersClient({
       storeRoleId: defaultCashier?.id ?? '',
     });
     setFormErrors({});
+    setQuotaError(null);
     setShowModal(true);
   }
 
@@ -117,6 +119,7 @@ export function UsersClient({
       isActive: user.isActive,
     });
     setFormErrors({});
+    setQuotaError(null);
     setShowModal(true);
   }
 
@@ -125,6 +128,7 @@ export function UsersClient({
     setEditingUser(null);
     setForm(emptyUserForm);
     setFormErrors({});
+    setQuotaError(null);
   }
 
   function handleChange(field: keyof UserFormData, value: string | boolean) {
@@ -200,7 +204,11 @@ export function UsersClient({
 
       if (!res.ok) {
         const detailMsg = Array.isArray(data.details) ? data.details[0]?.message : null;
-        addToast(detailMsg || data.error || t('saveUserFailed'), 'error');
+        const msg = detailMsg || data.error || t('saveUserFailed');
+        if (data.code === 'PLAN_LIMIT_REACHED') {
+          setQuotaError(msg);
+        }
+        addToast(msg, 'error');
         return;
       }
 
@@ -375,6 +383,7 @@ export function UsersClient({
         isEditingSelf={isEditingSelf}
         form={form}
         formErrors={formErrors}
+        quotaError={quotaError}
         assignableRoles={assignableRoles}
         saving={saving}
         onChange={handleChange}

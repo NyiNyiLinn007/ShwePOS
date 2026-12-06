@@ -6,7 +6,7 @@ import { AuditLogsClient } from '@/components/audit/AuditLogsClient';
 import { PlanUpgradeGate } from '@/components/plan/PlanUpgradeGate';
 
 export const metadata = {
-  title: 'Security Audit Logs - ShwePOS',
+  title: 'Security Audit Logs',
 };
 
 export default async function AuditLogsPage() {

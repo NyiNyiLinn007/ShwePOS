@@ -64,6 +64,7 @@ export interface SaleRecord {
   pointsEarned?: number;
   pointsRedeemed?: number;
   paymentMethod: string;
+  paymentReference?: string | null;
   status: string;
   notes: string | null;
   createdAt: string | Date;

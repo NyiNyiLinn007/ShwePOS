@@ -5,7 +5,7 @@ import { useI18n } from '@/lib/i18n';
 import { formatCurrency } from '@/lib/utils';
 import { PAYMENT_METHODS, SALE_STATUSES } from '@/lib/constants';
 import { getPaymentMethodLabel, getSaleStatusLabel } from '@/lib/saleHelpers';
-import { X } from '@/components/ui/Icons';
+import { Search, X } from '@/components/ui/Icons';
 
 interface SalesSummary {
   totalCount: number;
@@ -18,10 +18,12 @@ interface SalesFilterSectionProps {
   totalRawSalesCount: number;
   filteredCount: number;
   loadingRemote: boolean;
+  searchQuery: string;
   dateFrom: string;
   dateTo: string;
   paymentFilter: string;
   statusFilter: string;
+  onSearchQueryChange: (value: string) => void;
   onDateFromChange: (value: string) => void;
   onDateToChange: (value: string) => void;
   onPaymentFilterChange: (value: string) => void;
@@ -34,10 +36,12 @@ export function SalesFilterSection({
   totalRawSalesCount,
   filteredCount,
   loadingRemote,
+  searchQuery,
   dateFrom,
   dateTo,
   paymentFilter,
   statusFilter,
+  onSearchQueryChange,
   onDateFromChange,
   onDateToChange,
   onPaymentFilterChange,
@@ -45,7 +49,7 @@ export function SalesFilterSection({
   onClearFilters,
 }: SalesFilterSectionProps) {
   const { language, t } = useI18n();
-  const hasFilters = Boolean(dateFrom || dateTo || paymentFilter || statusFilter);
+  const hasFilters = Boolean(searchQuery.trim() || dateFrom || dateTo || paymentFilter || statusFilter);
 
   return (
     <>
@@ -126,6 +130,33 @@ export function SalesFilterSection({
         className="flex gap-md"
         style={{ marginBottom: 'var(--space-lg)', flexWrap: 'wrap', alignItems: 'flex-end' }}
       >
+        <div className="input-group" style={{ flex: '1 1 220px', minWidth: 200, maxWidth: 280, margin: 0 }}>
+          <label className="input-label" style={{ fontSize: 'var(--text-xs)' }}>
+            {t('Search Invoice / Customer', 'ဘောင်ချာ / ဖောက်သည် ရှာရန်')}
+          </label>
+          <div style={{ position: 'relative' }}>
+            <Search
+              size={14}
+              strokeWidth={1.75}
+              style={{
+                position: 'absolute',
+                left: 10,
+                top: '50%',
+                transform: 'translateY(-50%)',
+                color: 'var(--text-muted)',
+                pointerEvents: 'none',
+              }}
+            />
+            <input
+              type="search"
+              className="input"
+              value={searchQuery}
+              onChange={(e) => onSearchQueryChange(e.target.value)}
+              placeholder={t('INV-..., customer name or phone', 'INV-..., ဖောက်သည်အမည် သို့ ဖုန်း')}
+              style={{ paddingLeft: 32 }}
+            />
+          </div>
+        </div>
         <div className="input-group" style={{ flex: '0 0 auto', margin: 0 }}>
           <label className="input-label" style={{ fontSize: 'var(--text-xs)' }}>
             {t('From', 'မှ')}

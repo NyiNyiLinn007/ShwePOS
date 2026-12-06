@@ -7,7 +7,7 @@ import { PurchasesClient } from '@/components/purchases/PurchasesClient';
 import { PlanUpgradeGate } from '@/components/plan/PlanUpgradeGate';
 
 export const metadata = {
-  title: 'Purchase Orders - ShwePOS',
+  title: 'Purchase Orders',
 };
 
 export default async function PurchasesPage() {

@@ -49,6 +49,8 @@ export function SalesClient({
   }, [initialSales]);
 
   const [currentPage, setCurrentPage] = useState(1);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [paymentFilter, setPaymentFilter] = useState('');
@@ -58,9 +60,14 @@ export function SalesClient({
   const [voidTarget, setVoidTarget] = useState<SaleRecord | null>(null);
   const [voidAction, setVoidAction] = useState<SaleRefundAction>('VOIDED');
 
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
   // Query server when filters are active so sales beyond the initial 500 SSR cap are never hidden
   useEffect(() => {
-    const hasFilter = Boolean(dateFrom || dateTo || paymentFilter || statusFilter);
+    const hasFilter = Boolean(dateFrom || dateTo || paymentFilter || statusFilter || debouncedSearch);
     if (!hasFilter) {
       setSales(baseSales);
       setLoadingRemote(false);
@@ -73,6 +80,7 @@ export function SalesClient({
     if (dateTo) params.set('endDate', dateTo);
     if (paymentFilter) params.set('paymentMethod', paymentFilter);
     if (statusFilter) params.set('status', statusFilter);
+    if (debouncedSearch) params.set('search', debouncedSearch);
     params.set('limit', '500');
 
     setLoadingRemote(true);
@@ -98,10 +106,22 @@ export function SalesClient({
       });
 
     return () => controller.abort();
-  }, [dateFrom, dateTo, paymentFilter, statusFilter, baseSales, addToast]);
+  }, [dateFrom, dateTo, paymentFilter, statusFilter, debouncedSearch, baseSales, addToast]);
 
   const filteredSales = useMemo(() => {
     let result = sales;
+
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      result = result.filter(
+        (s) =>
+          s.invoiceNumber.toLowerCase().includes(q) ||
+          (s.customer?.name?.toLowerCase().includes(q) ?? false) ||
+          (s.customer?.phone?.toLowerCase().includes(q) ?? false) ||
+          (s.paymentReference?.toLowerCase().includes(q) ?? false) ||
+          (s.payments?.some((p) => p.reference?.toLowerCase().includes(q)) ?? false)
+      );
+    }
 
     if (dateFrom) {
       const from = parseMyanmarDateBoundary(dateFrom, false);
@@ -122,7 +142,7 @@ export function SalesClient({
     }
 
     return result;
-  }, [sales, dateFrom, dateTo, paymentFilter, statusFilter]);
+  }, [sales, searchQuery, dateFrom, dateTo, paymentFilter, statusFilter]);
 
   const summary = useMemo(() => {
     const completed = filteredSales.filter(
@@ -184,10 +204,15 @@ export function SalesClient({
           totalRawSalesCount={sales.length}
           filteredCount={filteredSales.length}
           loadingRemote={loadingRemote}
+          searchQuery={searchQuery}
           dateFrom={dateFrom}
           dateTo={dateTo}
           paymentFilter={paymentFilter}
           statusFilter={statusFilter}
+          onSearchQueryChange={(value) => {
+            setSearchQuery(value);
+            handleFilterChange();
+          }}
           onDateFromChange={(value) => {
             setDateFrom(value);
             handleFilterChange();
@@ -205,6 +230,8 @@ export function SalesClient({
             handleFilterChange();
           }}
           onClearFilters={() => {
+            setSearchQuery('');
+            setDebouncedSearch('');
             setDateFrom('');
             setDateTo('');
             setPaymentFilter('');
@@ -216,7 +243,7 @@ export function SalesClient({
         <SalesHistoryTable
           paginatedSales={paginatedSales}
           totalFilteredCount={filteredSales.length}
-          hasActiveFilters={Boolean(dateFrom || dateTo || paymentFilter || statusFilter)}
+          hasActiveFilters={Boolean(searchQuery.trim() || dateFrom || dateTo || paymentFilter || statusFilter)}
           safePage={safePage}
           totalPages={totalPages}
           onPageChange={setCurrentPage}

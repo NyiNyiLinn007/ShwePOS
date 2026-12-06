@@ -6,7 +6,7 @@ import { AdminClient } from '@/components/admin/AdminClient';
 export const dynamic = 'force-dynamic';
 
 export const metadata = {
-  title: 'Platform Super Admin - ShwePOS',
+  title: 'Platform Super Admin',
 };
 
 export default async function SuperAdminPage() {

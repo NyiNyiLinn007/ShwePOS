@@ -213,7 +213,7 @@ export function TaxAndLoyaltySection({
             <input
               type="number"
               min="1"
-              step="100"
+              step="1"
               className="input"
               value={loyaltyEarnRate}
               onChange={(e) => setLoyaltyEarnRate(e.target.value)}

@@ -58,7 +58,12 @@ export default function StatCards({
       icon: lowStockCount > 0 ? <AlertTriangle size={18} strokeWidth={1.75} /> : <CheckCircle2 size={18} strokeWidth={1.75} />,
       label: t('lowStockItems'),
       value: String(lowStockCount),
-      meta: lowStockCount > 0 ? `${lowStockCount} ${t('units')}` : t('allGood'),
+      meta:
+        lowStockCount > 0
+          ? lowStockCount === 1
+            ? t('1 item needs restock', '၁ မျိုး ထပ်ဖြည့်ရန်လိုသည်')
+            : `${lowStockCount} ${t('items need restock', 'မျိုး ထပ်ဖြည့်ရန်လိုသည်')}`
+          : t('allGood'),
       color: lowStockCount > 0 ? 'red' : 'green',
     },
   ];

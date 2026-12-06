@@ -153,39 +153,41 @@ export function ReportsClient({
             {t('Analytics & Insights', 'ခွဲခြမ်းစိတ်ဖြာမှုများ')}
           </p>
         </div>
-        <div className="page-actions" style={{ display: 'flex', gap: 'var(--space-sm)' }}>
-          {canExportData && (
+        {activeTab === 'pnl' && (
+          <div className="page-actions" style={{ display: 'flex', gap: 'var(--space-sm)' }}>
+            {canExportData && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={!data}
+                onClick={() => {
+                  if (!data) return;
+                  const effectiveStart = data.planLimit?.effectiveStartDate || activeRange.start;
+                  const effectiveEnd = data.planLimit?.effectiveEndDate || activeRange.end;
+                  downloadReportCsv(data, effectiveStart, effectiveEnd, canViewCostAndProfit);
+                  addToast(
+                    t('Report exported to CSV', 'အစီရင်ခံစာ CSV ထုတ်ယူပြီးပါပြီ'),
+                    'success'
+                  );
+                }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              >
+                <Download size={15} strokeWidth={1.75} />
+                {t('Export CSV', 'CSV ထုတ်ရန်')}
+              </button>
+            )}
             <button
               type="button"
-              className="btn btn-secondary"
+              className="btn btn-primary"
               disabled={!data}
-              onClick={() => {
-                if (!data) return;
-                const effectiveStart = data.planLimit?.effectiveStartDate || activeRange.start;
-                const effectiveEnd = data.planLimit?.effectiveEndDate || activeRange.end;
-                downloadReportCsv(data, effectiveStart, effectiveEnd, canViewCostAndProfit);
-                addToast(
-                  t('Report exported to CSV', 'အစီရင်ခံစာ CSV ထုတ်ယူပြီးပါပြီ'),
-                  'success'
-                );
-              }}
+              onClick={() => setShowPrintModal(true)}
               style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
             >
-              <Download size={15} strokeWidth={1.75} />
-              {t('Export CSV', 'CSV ထုတ်ရန်')}
+              <Printer size={15} strokeWidth={1.75} />
+              {t('Print P&L', 'P&L ပရင့်ထုတ်ရန်')}
             </button>
-          )}
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={!data}
-            onClick={() => setShowPrintModal(true)}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-          >
-            <Printer size={15} strokeWidth={1.75} />
-            {t('Print P&L', 'P&L ပရင့်ထုတ်ရန်')}
-          </button>
-        </div>
+          </div>
+        )}
       </div>
 
       <div className="page-body">

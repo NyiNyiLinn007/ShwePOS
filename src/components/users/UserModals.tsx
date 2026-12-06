@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import Link from 'next/link';
 import { useI18n } from '@/lib/i18n';
 import { X } from '@/components/ui/Icons';
 import type { StoreRoleRecord } from '@/components/users/StoreRolesSection';
@@ -46,6 +47,7 @@ interface UserFormModalProps {
   isEditingSelf: boolean;
   form: UserFormData;
   formErrors: Record<string, string>;
+  quotaError?: string | null;
   assignableRoles: StoreRoleRecord[];
   saving: boolean;
   onChange: (field: keyof UserFormData, value: string | boolean) => void;
@@ -59,6 +61,7 @@ export function UserFormModal({
   isEditingSelf,
   form,
   formErrors,
+  quotaError,
   assignableRoles,
   saving,
   onChange,
@@ -91,6 +94,30 @@ export function UserFormModal({
           className="modal-body"
           style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}
         >
+          {quotaError && (
+            <div
+              role="alert"
+              style={{
+                padding: '10px 12px',
+                borderRadius: 'var(--radius-md)',
+                background: 'var(--warning-light)',
+                border: '1px solid var(--warning)',
+                fontSize: 'var(--text-xs)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+              }}
+            >
+              <span>{quotaError}</span>
+              <Link
+                href="/billing"
+                onClick={onClose}
+                style={{ color: 'var(--primary)', fontWeight: 700, textDecoration: 'underline' }}
+              >
+                {t('Add Extra Staff User Add-On in Billing →', 'Billing တွင် ဝန်ထမ်း Add-On ထပ်တိုးရန် →')}
+              </Link>
+            </div>
+          )}
           <div className="input-group">
             <label className="input-label">{t('Name', 'အမည်')} *</label>
             <input
