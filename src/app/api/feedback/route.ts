@@ -21,10 +21,8 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
-  const csrfError = validateCsrf(request);
-  if (csrfError) return csrfError;
-
   try {
+    await validateCsrf(request);
     const user = await requireAuth();
     const body = await request.json();
     const parsed = createStoreFeedbackSchema.safeParse(body);

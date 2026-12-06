@@ -157,6 +157,7 @@ export function AdminClient({
               setStoreSearchSeed(search ?? '');
               setActiveTab('stores');
             }}
+            onJumpToFeedback={() => setActiveTab('feedback')}
           />
         )}
 

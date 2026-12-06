@@ -12,6 +12,7 @@ import {
   AlertTriangle,
   Receipt,
   Building2,
+  MessageSquare,
 } from '@/components/ui/Icons';
 
 export interface PlatformOverviewData {
@@ -77,9 +78,10 @@ function getStatusBadgeClass(status: string): string {
 interface AdminOverviewTabProps {
   overview: PlatformOverviewData;
   onJumpToStores: (search?: string) => void;
+  onJumpToFeedback: () => void;
 }
 
-export function AdminOverviewTab({ overview, onJumpToStores }: AdminOverviewTabProps) {
+export function AdminOverviewTab({ overview, onJumpToStores, onJumpToFeedback }: AdminOverviewTabProps) {
   const { language, t } = useI18n();
   const { kpis, planDistribution, expiringStores, recentStores } = overview;
   const maxDistCount = Math.max(1, ...planDistribution.map((p) => p.count));
@@ -155,6 +157,24 @@ export function AdminOverviewTab({ overview, onJumpToStores }: AdminOverviewTabP
             </div>
           </div>
         </div>
+
+        <button
+          type="button"
+          className="stat-card"
+          onClick={onJumpToFeedback}
+          style={{ textAlign: 'left', cursor: 'pointer', width: '100%' }}
+        >
+          <div className="stat-icon" style={{ background: 'var(--primary-light)', color: 'var(--primary)' }}>
+            <MessageSquare size={20} strokeWidth={1.75} />
+          </div>
+          <div className="stat-content">
+            <div className="stat-label">{t('New Feedbacks', 'အကြံပြုစာအသစ်')}</div>
+            <div className="stat-value">{(kpis.newFeedbacks ?? 0).toLocaleString()}</div>
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
+              {t('Open owner suggestions', 'ဆိုင်ပိုင်ရှင် အကြံပြုချက်များ')}
+            </div>
+          </div>
+        </button>
       </div>
 
       {/* Distribution + Expiring Soon */}

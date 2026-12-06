@@ -11,10 +11,8 @@ export async function PUT(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const csrfError = validateCsrf(request);
-  if (csrfError) return csrfError;
-
   try {
+    await validateCsrf(request);
     const admin = await requirePlatformAdmin();
     const { id } = await context.params;
     const body = await request.json();
