@@ -85,6 +85,8 @@ import {
   Lock,
   Shield,
   Palette,
+  MessageSquare,
+  Send,
 } from 'lucide-react';
 
 export {
@@ -170,6 +172,8 @@ export {
   Lock,
   Shield,
   Palette,
+  MessageSquare,
+  Send,
 };
 
 export function NavIcon({

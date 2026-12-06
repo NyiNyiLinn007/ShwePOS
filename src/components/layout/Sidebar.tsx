@@ -32,6 +32,7 @@ import {
   Lock,
   Shield,
   CreditCard,
+  MessageSquare,
 } from '@/components/ui/Icons';
 
 interface SidebarProps {
@@ -316,6 +317,21 @@ export default function Sidebar({
                   <span>{t('Billing & Plan', 'Plan နှင့် ငွေပေးချေမှု')}</span>
                 )}
               </Link>
+              {(activeStore.isOwner || isPlatformAdmin) && Boolean(activeStore.id) && (
+                <Link
+                  href="/feedback"
+                  className={`sidebar-link${pathname === '/feedback' || pathname.startsWith('/feedback/') ? ' active' : ''}`}
+                  title={effectiveCollapsed ? t('Send Feedback', 'အကြံပြုစာ ပို့ရန်') : undefined}
+                  onClick={() => setMobileOpen(false)}
+                >
+                  <span className="sidebar-link-icon">
+                    <MessageSquare size={17} strokeWidth={1.75} />
+                  </span>
+                  {!effectiveCollapsed && (
+                    <span>{t('Send Feedback', 'အကြံပြုစာ ပို့ရန်')}</span>
+                  )}
+                </Link>
+              )}
             </div>
           )}
 

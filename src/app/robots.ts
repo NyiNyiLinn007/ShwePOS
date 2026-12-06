@@ -32,6 +32,7 @@ export default function robots(): MetadataRoute.Robots {
           '/reports',
           '/users',
           '/billing',
+          '/feedback',
           '/settings',
           '/audit-logs',
           '/verify-email',

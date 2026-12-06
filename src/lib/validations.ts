@@ -738,3 +738,38 @@ export const completeOnboardingSchema = z.object({
 export type SubmitSubscriptionRequestInput = z.infer<typeof submitSubscriptionRequestSchema>;
 export type ReviewSubscriptionRequestInput = z.infer<typeof reviewSubscriptionRequestSchema>;
 export type GenerateVouchersInput = z.infer<typeof generateVouchersSchema>;
+
+// ---- Store Owner Software Feedback & Suggestions ----
+
+export const FEEDBACK_CATEGORIES = [
+  'SUGGESTION',
+  'FEATURE_REQUEST',
+  'BUG_REPORT',
+  'BILLING_SUPPORT',
+  'OTHER',
+] as const;
+
+export const FEEDBACK_STATUSES = [
+  'NEW',
+  'REVIEWED',
+  'PLANNED',
+  'RESOLVED',
+  'CLOSED',
+] as const;
+
+export const createStoreFeedbackSchema = z.object({
+  category: z.enum(FEEDBACK_CATEGORIES).default('SUGGESTION'),
+  rating: z.coerce.number().int().min(1).max(5).optional().nullable(),
+  subject: z.string().trim().min(3, 'Subject must be at least 3 characters').max(120),
+  message: z.string().trim().min(10, 'Message must be at least 10 characters').max(2000),
+  contactPhone: z.string().trim().max(40).optional().nullable(),
+  screenshot: slipDataUrlSchema.optional().nullable(),
+});
+
+export const replyStoreFeedbackSchema = z.object({
+  status: z.enum(FEEDBACK_STATUSES),
+  adminReply: z.string().trim().max(2000).optional().nullable(),
+});
+
+export type CreateStoreFeedbackInput = z.infer<typeof createStoreFeedbackSchema>;
+export type ReplyStoreFeedbackInput = z.infer<typeof replyStoreFeedbackSchema>;

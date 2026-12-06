@@ -34,7 +34,8 @@ export type AuditAction =
   | 'SUBSCRIPTION_SLIP_SUBMITTED'
   | 'VOUCHER_REDEEMED'
   | 'DEMO_DATA_LOADED'
-  | 'DEMO_DATA_CLEARED';
+  | 'DEMO_DATA_CLEARED'
+  | 'FEEDBACK_SUBMITTED';
 
 export type AuditEntityType =
   | 'SALE'
@@ -53,7 +54,8 @@ export type AuditEntityType =
   | 'STOCKTAKE'
   | 'PROMOTION'
   | 'QUOTATION'
-  | 'EXPENSE';
+  | 'EXPENSE'
+  | 'FEEDBACK';
 
 export interface AuditLogInput {
   storeId: string;

@@ -82,7 +82,7 @@ export async function getPlatformOverview() {
   const in7Days = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
   const { start: monthStart, end: monthEnd } = getMyanmarCurrentMonthRange(now);
 
-  const [stores, plans, platformConfig, totalUsers, pendingSlips, monthlyInvoices] = await Promise.all([
+  const [stores, plans, platformConfig, totalUsers, pendingSlips, newFeedbacks, monthlyInvoices] = await Promise.all([
     prisma.store.findMany({
       select: {
         id: true,
@@ -111,6 +111,7 @@ export async function getPlatformOverview() {
     getPlatformConfig({ bypassCache: true }),
     prisma.user.count(),
     prisma.subscriptionRequest.count({ where: { status: 'PENDING' } }),
+    prisma.storeFeedback.count({ where: { status: 'NEW' } }),
     prisma.subscriptionInvoice.aggregate({
       where: { issuedAt: { gte: monthStart, lte: monthEnd } },
       _sum: { amountMmk: true },
@@ -230,6 +231,7 @@ export async function getPlatformOverview() {
       suspendedStores,
       expiringIn7Days: expiringStores.length,
       pendingSlips,
+      newFeedbacks,
       totalUsers,
       monthlyRevenueMmk: toNumber(monthlyInvoices._sum.amountMmk),
     },

@@ -7,6 +7,7 @@ import { useToast } from '@/contexts/ToastContext';
 import type { PlanConfigDTO, PlatformConfigDTO } from '@/lib/planHelpers';
 import {
   BarChart3,
+  MessageSquare,
   Receipt,
   RefreshCw,
   Settings,
@@ -23,8 +24,9 @@ import { AdminStoresTab } from '@/components/admin/AdminStoresTab';
 import { AdminAuditLogsTab } from '@/components/admin/AdminAuditLogsTab';
 import { AdminSlipsTab } from '@/components/admin/AdminSlipsTab';
 import { AdminVouchersTab } from '@/components/admin/AdminVouchersTab';
+import { AdminFeedbackTab } from '@/components/admin/AdminFeedbackTab';
 
-type AdminTab = 'overview' | 'slips' | 'vouchers' | 'plans' | 'platform' | 'stores' | 'audit';
+type AdminTab = 'overview' | 'slips' | 'feedback' | 'vouchers' | 'plans' | 'platform' | 'stores' | 'audit';
 
 interface AdminClientProps {
   initialOverview: PlatformOverviewData;
@@ -75,6 +77,13 @@ export function AdminClient({
       mm: 'ငွေလွှဲ Slip များ',
       icon: <Receipt size={15} />,
       badge: overview.kpis.pendingSlips > 0 ? overview.kpis.pendingSlips : undefined,
+    },
+    {
+      key: 'feedback',
+      en: 'Feedback',
+      mm: 'အကြံပြုစာများ',
+      icon: <MessageSquare size={15} />,
+      badge: (overview.kpis.newFeedbacks ?? 0) > 0 ? overview.kpis.newFeedbacks : undefined,
     },
     { key: 'vouchers', en: 'Vouchers', mm: 'Voucher များ', icon: <Tag size={15} /> },
     { key: 'plans', en: 'Plan Setup Form', mm: 'Plan ပြင်ဆင်ရန်', icon: <Sparkles size={15} /> },
@@ -152,6 +161,8 @@ export function AdminClient({
         )}
 
         {activeTab === 'slips' && <AdminSlipsTab onSlipReviewed={() => void refreshOverview()} />}
+
+        {activeTab === 'feedback' && <AdminFeedbackTab onFeedbackUpdated={() => void refreshOverview()} />}
 
         {activeTab === 'vouchers' && <AdminVouchersTab plans={plans} />}
 

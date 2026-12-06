@@ -67,7 +67,9 @@ import {
   createPurchaseOrderSchema,
   createQuotationSchema,
   createSaleSchema,
+  createStoreFeedbackSchema,
   isSafeImageUrl,
+  replyStoreFeedbackSchema,
   submitSubscriptionRequestSchema,
   updateCategorySchema,
   updateProductSchema,
@@ -1643,5 +1645,32 @@ describe('Audit v2 Critical & High Regressions', () => {
     assert.equal(useAppStore.getState().accent, 'blue');
     useAppStore.getState().setAccent('amber');
     assert.equal(useAppStore.getState().accent, 'amber');
+
+    // Store owner feedback & admin reply Zod validation
+    assert.equal(
+      createStoreFeedbackSchema.safeParse({
+        category: 'FEATURE_REQUEST',
+        rating: 5,
+        subject: 'Add Viber receipt share',
+        message: 'Please add one-click Viber receipt sharing after POS checkout.',
+        contactPhone: '09-123456789',
+      }).success,
+      true
+    );
+    assert.equal(
+      createStoreFeedbackSchema.safeParse({
+        category: 'SUGGESTION',
+        subject: 'Hi',
+        message: 'Too short',
+      }).success,
+      false
+    );
+    assert.equal(
+      replyStoreFeedbackSchema.safeParse({
+        status: 'PLANNED',
+        adminReply: 'Great suggestion — planned for our next release!',
+      }).success,
+      true
+    );
   });
 });

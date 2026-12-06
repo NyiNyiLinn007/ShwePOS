@@ -121,6 +121,7 @@ model Store {
   subscriptionInvoices SubscriptionInvoice[]
   redeemedVouchers     VoucherCode[]
   platformAuditLogs    PlatformAuditLog[]
+  feedbacks            StoreFeedback[]
 
   @@index([planCode])
   @@index([subscriptionStatus])
@@ -277,6 +278,32 @@ model PlatformAuditLog {
   @@index([action])
 }
 
+model StoreFeedback {
+  id              String    @id @default(cuid())
+  storeId         String
+  userId          String
+  category        String    @default("SUGGESTION") // SUGGESTION, FEATURE_REQUEST, BUG_REPORT, BILLING_SUPPORT, OTHER
+  rating          Int?      // Optional 1-5 satisfaction rating
+  subject         String
+  message         String
+  contactPhone    String?
+  screenshot      String?
+  status          String    @default("NEW") // NEW, REVIEWED, PLANNED, RESOLVED, CLOSED
+  adminReply      String?
+  repliedByUserId String?
+  repliedAt       DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  store     Store @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  user      User  @relation("FeedbackSubmittedBy", fields: [userId], references: [id], onDelete: Cascade)
+  repliedBy User? @relation("FeedbackRepliedBy", fields: [repliedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([storeId, createdAt])
+  @@index([status, createdAt])
+  @@index([category])
+}
+
 // ============================================================================
 // User & Tenant-Scoped Retail POS Models
 // ============================================================================
@@ -316,6 +343,8 @@ model User {
   reviewedSubRequests  SubscriptionRequest[] @relation("SubReqReviewedBy")
   createdVouchers      VoucherCode[]         @relation("VoucherCreatedBy")
   platformAuditLogs    PlatformAuditLog[]    @relation("PlatformAuditActor")
+  submittedFeedbacks   StoreFeedback[]       @relation("FeedbackSubmittedBy")
+  repliedFeedbacks     StoreFeedback[]       @relation("FeedbackRepliedBy")
 }
 
 model Category {

@@ -24,6 +24,7 @@ export interface PlatformOverviewData {
     suspendedStores: number;
     expiringIn7Days: number;
     pendingSlips: number;
+    newFeedbacks?: number;
     totalUsers: number;
     monthlyRevenueMmk: number;
   };
