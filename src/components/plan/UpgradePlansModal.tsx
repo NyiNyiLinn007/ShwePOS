@@ -353,6 +353,21 @@ export function UpgradePlansModal({
                 </div>
                 <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontVariantNumeric: 'tabular-nums' }}>
                   <div>
+                    <span style={{ color: 'var(--text-muted)' }}>
+                      {language === 'mm'
+                        ? `+${data.addonPricing.extraProductPackSize} ကုန်ပစ္စည်း -`
+                        : `+${data.addonPricing.extraProductPackSize} Products:`}
+                    </span>{' '}
+                    <strong style={{ color: 'var(--primary)' }}>
+                      {formatCurrency(
+                        billingCycle === 'YEARLY'
+                          ? data.addonPricing.extraProductYearlyMmk
+                          : data.addonPricing.extraProductMonthlyMmk
+                      )}
+                      /{billingCycle === 'YEARLY' ? t('yr', 'နှစ်') : t('mo', 'လ')}
+                    </strong>
+                  </div>
+                  <div>
                     <span style={{ color: 'var(--text-muted)' }}>{t('+1 Extra User:', '+၁ ဝန်ထမ်း -')}</span>{' '}
                     <strong style={{ color: 'var(--primary)' }}>
                       {formatCurrency(

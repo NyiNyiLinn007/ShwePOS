@@ -60,6 +60,14 @@ export function BillingPlanUsageCard({
             <span className={`badge ${getBillingStatusBadge(store.subscriptionStatus)}`}>
               {store.subscriptionStatus}
             </span>
+            {store.addonSlots?.activeExtraProductSlots > 0 && (
+              <span className="badge badge-primary" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                +{store.addonSlots.activeExtraProductSlots.toLocaleString()} {t('Extra Products', 'ကုန်ပစ္စည်းအပို')}
+                {store.addonSlots.extraProductSlotsEndsAt
+                  ? ` (${formatDate(store.addonSlots.extraProductSlotsEndsAt)})`
+                  : ''}
+              </span>
+            )}
             {store.addonSlots?.activeExtraUserSlots > 0 && (
               <span className="badge badge-primary" style={{ fontVariantNumeric: 'tabular-nums' }}>
                 +{store.addonSlots.activeExtraUserSlots} {t('Extra Users', 'ဝန်ထမ်းအပို')}

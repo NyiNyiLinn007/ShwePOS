@@ -11,7 +11,7 @@ import {
   type AddonPricingDTO,
   type PlanConfigDTO,
 } from '@/lib/planHelpers';
-import { Check, Sparkles, Store, Users, X } from '@/components/ui/Icons';
+import { Check, Package, Sparkles, Store, Users, X } from '@/components/ui/Icons';
 
 interface PricingCardsSectionProps {
   plans: PlanConfigDTO[];
@@ -192,6 +192,9 @@ export function PricingCardsSection({
                   <span style={{ color: 'var(--text-muted)' }}>{t('Active Products', 'ကုန်ပစ္စည်း')}</span>
                   <strong style={{ fontVariantNumeric: 'tabular-nums' }}>
                     {formatQuota(plan.maxProducts, 'item', 'items', 'မျိုး')}
+                    {plan.code !== 'FREE' && !isUnlimitedQuota(plan.maxProducts)
+                      ? ` ${t('(+ Add-on)', '(+ ထပ်တိုးနိုင်)')}`
+                      : ''}
                   </strong>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -265,7 +268,10 @@ export function PricingCardsSection({
         })}
       </div>
 
-      {addonPricing && (addonPricing.extraUserMonthlyMmk > 0 || addonPricing.extraBranchMonthlyMmk > 0) && (
+      {addonPricing &&
+        (addonPricing.extraProductMonthlyMmk > 0 ||
+          addonPricing.extraUserMonthlyMmk > 0 ||
+          addonPricing.extraBranchMonthlyMmk > 0) && (
         <div
           className="glass-card"
           style={{
@@ -290,8 +296,8 @@ export function PricingCardsSection({
               </h3>
               <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 4 }}>
                 {t(
-                  'Available on Pro plan — add only the extra staff accounts or store branches your business needs.',
-                  'Pro Plan အသုံးပြုသူများအတွက် — သင့်ဆိုင်တွင် တကယ်လိုအပ်သည့် ဝန်ထမ်းဦးရေနှင့် ဆိုင်ခွဲအရေအတွက်အတိုင်းသာ ထပ်တိုးပေးချေနိုင်ပါသည်။'
+                  'Available on Pro plan — add only the extra products, staff accounts, or store branches your business needs.',
+                  'Pro Plan အသုံးပြုသူများအတွက် — သင့်ဆိုင်တွင် တကယ်လိုအပ်သည့် ကုန်ပစ္စည်း၊ ဝန်ထမ်းဦးရေနှင့် ဆိုင်ခွဲအရေအတွက်အတိုင်းသာ ထပ်တိုးပေးချေနိုင်ပါသည်။'
                 )}
               </p>
             </div>
@@ -301,10 +307,69 @@ export function PricingCardsSection({
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))',
               gap: 14,
             }}
           >
+            <div
+              style={{
+                padding: 'var(--space-md)',
+                borderRadius: 'var(--radius-md)',
+                background: 'var(--bg-tertiary)',
+                border: '1px solid var(--border-subtle)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 12,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div
+                  style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 'var(--radius-md)',
+                    background: 'var(--bg-secondary)',
+                    border: '1px solid var(--border-default)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: 'var(--primary)',
+                    flexShrink: 0,
+                  }}
+                >
+                  <Package size={18} strokeWidth={1.75} />
+                </div>
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>
+                    {language === 'mm'
+                      ? `+${addonPricing.extraProductPackSize.toLocaleString()} ကုန်ပစ္စည်း ထပ်တိုး`
+                      : `+${addonPricing.extraProductPackSize.toLocaleString()} Extra Products`}
+                  </div>
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
+                    {t('Expand active product catalog capacity', 'ကုန်ပစ္စည်းစာရင်း ထပ်တိုးနိုင်သည်')}
+                  </div>
+                </div>
+              </div>
+              <div style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                <div style={{ fontWeight: 800, fontSize: '1.05rem', color: 'var(--primary)' }}>
+                  {formatCurrency(
+                    billingCycle === 'YEARLY'
+                      ? addonPricing.extraProductYearlyMmk
+                      : addonPricing.extraProductMonthlyMmk
+                  )}
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  {billingCycle === 'YEARLY'
+                    ? language === 'mm'
+                      ? `${addonPricing.extraProductPackSize} မျိုး / နှစ်`
+                      : `per ${addonPricing.extraProductPackSize} / yr`
+                    : language === 'mm'
+                      ? `${addonPricing.extraProductPackSize} မျိုး / လ`
+                      : `per ${addonPricing.extraProductPackSize} / mo`}
+                </div>
+              </div>
+            </div>
             <div
               style={{
                 padding: 'var(--space-md)',

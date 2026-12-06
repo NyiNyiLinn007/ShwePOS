@@ -12,6 +12,8 @@ export interface SubscriptionInvoiceItem {
   requestType?: string;
   planCode: string;
   billingCycle: string;
+  extraProductQty?: number;
+  extraProductUnits?: number;
   extraUserQty?: number;
   extraBranchQty?: number;
   amountMmk: number;
@@ -143,9 +145,14 @@ export function SubscriptionInvoiceModal({
                       ? `ShwePOS ${t('Add-On Slots', 'ထပ်တိုး Add-On')} (${invoice.billingCycle})`
                       : `ShwePOS ${invoice.planCode} (${invoice.billingCycle})`}
                   </div>
-                  {((invoice.extraUserQty ?? 0) > 0 || (invoice.extraBranchQty ?? 0) > 0) && (
+                  {((invoice.extraProductUnits ?? 0) > 0 ||
+                    (invoice.extraUserQty ?? 0) > 0 ||
+                    (invoice.extraBranchQty ?? 0) > 0) && (
                     <div style={{ fontSize: 12, color: '#0F172A', marginTop: 2 }}>
                       {[
+                        (invoice.extraProductUnits ?? 0) > 0
+                          ? `+${invoice.extraProductUnits!.toLocaleString()} ${t('Extra Products', 'ကုန်ပစ္စည်းအပို')}`
+                          : null,
                         (invoice.extraUserQty ?? 0) > 0
                           ? `+${invoice.extraUserQty} ${t('Extra Staff Users', 'ဝန်ထမ်းအပို')}`
                           : null,

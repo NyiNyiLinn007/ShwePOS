@@ -26,6 +26,8 @@ export interface BillingPaymentRequestItem {
   requestType: string;
   targetPlanCode: string;
   billingCycle: string;
+  extraProductQty: number;
+  extraProductUnits: number;
   extraUserQty: number;
   extraBranchQty: number;
   amountMmk: number;
@@ -161,8 +163,8 @@ export function getSlipSubmitErrorMessage(
   }
   if (code === 'ADDON_REQUIRES_PAID_PLAN') {
     return t(
-      'Extra staff users and extra branches require an active Paid Plan (PRO). Please upgrade to PRO first.',
-      'ဝန်ထမ်းအပိုနှင့် ဆိုင်ခွဲအပို ဝယ်ယူရန် Paid Plan (PRO) အရင် အဆင့်မြှင့်ရန် လိုအပ်ပါသည်။'
+      'Extra products, staff users, and branches require an active Paid Plan (PRO). Please upgrade to PRO first.',
+      'ကုန်ပစ္စည်းအပို၊ ဝန်ထမ်းအပိုနှင့် ဆိုင်ခွဲအပို ဝယ်ယူရန် Paid Plan (PRO) အရင် အဆင့်မြှင့်ရန် လိုအပ်ပါသည်။'
     );
   }
   if (code === 'STORE_SUSPENDED') {

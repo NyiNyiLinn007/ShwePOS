@@ -25,6 +25,8 @@ interface AdminSlipRow {
   requestType?: string;
   targetPlanCode: string;
   billingCycle: string;
+  extraProductQty?: number;
+  extraProductUnits?: number;
   extraUserQty?: number;
   extraBranchQty?: number;
   amountMmk: number;
@@ -217,9 +219,12 @@ export function AdminSlipsTab({ onSlipReviewed }: AdminSlipsTabProps) {
                           )}{' '}
                           <span style={{ fontSize: 'var(--text-xs)' }}>{s.billingCycle}</span>
                         </div>
-                        {((s.extraUserQty ?? 0) > 0 || (s.extraBranchQty ?? 0) > 0) && (
+                        {((s.extraProductUnits ?? 0) > 0 || (s.extraUserQty ?? 0) > 0 || (s.extraBranchQty ?? 0) > 0) && (
                           <div style={{ fontSize: 'var(--text-xs)', color: 'var(--primary)', marginTop: 2 }}>
                             {[
+                              (s.extraProductUnits ?? 0) > 0
+                                ? `+${s.extraProductUnits!.toLocaleString()} ${t('Products', 'ကုန်ပစ္စည်း')}`
+                                : null,
                               (s.extraUserQty ?? 0) > 0 ? `+${s.extraUserQty} ${t('Users', 'ဝန်ထမ်း')}` : null,
                               (s.extraBranchQty ?? 0) > 0 ? `+${s.extraBranchQty} ${t('Branches', 'ဆိုင်ခွဲ')}` : null,
                             ]

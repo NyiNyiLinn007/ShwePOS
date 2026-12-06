@@ -28,6 +28,8 @@ interface AdminStoreRow {
   currentPeriodStart: string | null;
   currentPeriodEnd: string | null;
   graceEndsAt: string | null;
+  extraProductSlots: number;
+  extraProductSlotsEndsAt: string | null;
   extraUserSlots: number;
   extraUserSlotsEndsAt: string | null;
   extraBranchSlots: number;
@@ -91,6 +93,7 @@ export function AdminStoresTab({
   const [editPlan, setEditPlan] = useState('FREE');
   const [editStatus, setEditStatus] = useState('ACTIVE');
   const [extendDays, setExtendDays] = useState('');
+  const [editExtraProducts, setEditExtraProducts] = useState(0);
   const [editExtraUsers, setEditExtraUsers] = useState(0);
   const [editExtraBranches, setEditExtraBranches] = useState(0);
   const [extendAddonDays, setExtendAddonDays] = useState('');
@@ -145,6 +148,7 @@ export function AdminStoresTab({
     setEditPlan(store.effectivePlanCode);
     setEditStatus(store.isActive ? store.effectiveStatus : 'SUSPENDED');
     setExtendDays('');
+    setEditExtraProducts(store.extraProductSlots ?? 0);
     setEditExtraUsers(store.extraUserSlots ?? 0);
     setEditExtraBranches(store.extraBranchSlots ?? 0);
     setExtendAddonDays('');
@@ -194,6 +198,9 @@ export function AdminStoresTab({
           if (Number.isFinite(parsedExtend) && parsedExtend > 0 && editPlan !== 'FREE') {
             payload.extendDays = parsedExtend;
             payload.createGrantInvoice = createGrantInvoice;
+          }
+          if (editExtraProducts !== (editing.extraProductSlots ?? 0)) {
+            payload.extraProductSlots = Math.max(0, editExtraProducts);
           }
           if (editExtraUsers !== (editing.extraUserSlots ?? 0)) {
             payload.extraUserSlots = Math.max(0, editExtraUsers);
@@ -365,9 +372,10 @@ export function AdminStoresTab({
                           <span className={`badge ${statusBadge(s.effectiveStatus)}`}>
                             {s.effectiveStatus}
                           </span>
-                          {(s.extraUserSlots > 0 || s.extraBranchSlots > 0) && (
+                          {(s.extraProductSlots > 0 || s.extraUserSlots > 0 || s.extraBranchSlots > 0) && (
                             <span className="badge badge-primary" style={{ fontSize: 10 }}>
                               {[
+                                s.extraProductSlots > 0 ? `+${s.extraProductSlots}p` : null,
                                 s.extraUserSlots > 0 ? `+${s.extraUserSlots}u` : null,
                                 s.extraBranchSlots > 0 ? `+${s.extraBranchSlots}b` : null,
                               ]
@@ -534,7 +542,20 @@ export function AdminStoresTab({
                 )}
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 'var(--space-sm)' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 'var(--space-sm)' }}>
+                <div className="input-group">
+                  <label className="input-label">{t('Extra Products', 'ကုန်ပစ္စည်းအပို')}</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={500000}
+                    step={50}
+                    className="input"
+                    style={{ fontFamily: 'var(--font-mono)' }}
+                    value={editExtraProducts}
+                    onChange={(e) => setEditExtraProducts(Math.max(0, Number(e.target.value) || 0))}
+                  />
+                </div>
                 <div className="input-group">
                   <label className="input-label">{t('Extra Users', 'ဝန်ထမ်းအပို')}</label>
                   <input

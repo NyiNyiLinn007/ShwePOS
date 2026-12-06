@@ -181,6 +181,9 @@ export async function getStoreBillingSummary(user: AuthUser) {
     usage,
     plans: publicPlans,
     addonPricing: {
+      extraProductPackSize: platform.extraProductPackSize,
+      extraProductMonthlyMmk: platform.extraProductMonthlyMmk,
+      extraProductYearlyMmk: platform.extraProductYearlyMmk,
       extraUserMonthlyMmk: platform.extraUserMonthlyMmk,
       extraUserYearlyMmk: platform.extraUserYearlyMmk,
       extraBranchMonthlyMmk: platform.extraBranchMonthlyMmk,
@@ -203,6 +206,8 @@ export async function getStoreBillingSummary(user: AuthUser) {
       requestType: r.requestType,
       targetPlanCode: r.targetPlanCode,
       billingCycle: r.billingCycle,
+      extraProductQty: r.extraProductQty,
+      extraProductUnits: r.extraProductUnits,
       extraUserQty: r.extraUserQty,
       extraBranchQty: r.extraBranchQty,
       amountMmk: toNumber(r.amountMmk),
@@ -223,6 +228,8 @@ export async function getStoreBillingSummary(user: AuthUser) {
       requestType: inv.requestType,
       planCode: inv.planCode,
       billingCycle: inv.billingCycle,
+      extraProductQty: inv.extraProductQty,
+      extraProductUnits: inv.extraProductUnits,
       extraUserQty: inv.extraUserQty,
       extraBranchQty: inv.extraBranchQty,
       amountMmk: toNumber(inv.amountMmk),
@@ -239,9 +246,11 @@ export async function submitSubscriptionPaymentRequest(
   user: AuthUser
 ) {
   const requestType = input.requestType ?? 'PLAN_UPGRADE';
+  const extraProductQty = Math.max(0, Math.floor(input.extraProductQty ?? 0));
   const extraUserQty = Math.max(0, Math.floor(input.extraUserQty ?? 0));
   const extraBranchQty = Math.max(0, Math.floor(input.extraBranchQty ?? 0));
   const platform = await getPlatformConfig({ bypassCache: true });
+  const extraProductUnits = extraProductQty * Math.max(1, platform.extraProductPackSize);
 
   let resolvedTargetPlanCode = input.targetPlanCode.trim().toUpperCase();
   let targetPlan: {
@@ -272,8 +281,8 @@ export async function submitSubscriptionPaymentRequest(
     if (!targetPlan || !targetPlan.isActive) {
       throw new ApiError(`Plan '${resolvedTargetPlanCode}' is not available`, 400);
     }
-  } else if (extraUserQty + extraBranchQty < 1) {
-    throw new ApiError('Select at least 1 extra staff user or 1 extra store branch', 400);
+  } else if (extraProductQty + extraUserQty + extraBranchQty < 1) {
+    throw new ApiError('Select at least 1 extra product pack, extra staff user, or extra store branch', 400);
   }
 
   const priceBreakdown = calculateBillingRequestAmount({
@@ -282,6 +291,7 @@ export async function submitSubscriptionPaymentRequest(
     planMonthlyMmk: targetPlan ? toNumber(targetPlan.monthlyPriceMmk) : 0,
     planYearlyMmk: targetPlan ? toNumber(targetPlan.yearlyPriceMmk) : 0,
     addonPricing: platform,
+    extraProductQty,
     extraUserQty,
     extraBranchQty,
   });
@@ -378,6 +388,8 @@ export async function submitSubscriptionPaymentRequest(
           requestType,
           targetPlanCode: resolvedTargetPlanCode,
           billingCycle: input.billingCycle,
+          extraProductQty,
+          extraProductUnits,
           extraUserQty,
           extraBranchQty,
           amountMmk: expectedAmount,
@@ -391,6 +403,7 @@ export async function submitSubscriptionPaymentRequest(
       });
 
       const addonSummaryParts: string[] = [];
+      if (extraProductUnits > 0) addonSummaryParts.push(`+${extraProductUnits} products`);
       if (extraUserQty > 0) addonSummaryParts.push(`+${extraUserQty} users`);
       if (extraBranchQty > 0) addonSummaryParts.push(`+${extraBranchQty} branches`);
       const itemLabel =
@@ -412,6 +425,8 @@ export async function submitSubscriptionPaymentRequest(
             requestType,
             targetPlanCode: resolvedTargetPlanCode,
             billingCycle: input.billingCycle,
+            extraProductQty,
+            extraProductUnits,
             extraUserQty,
             extraBranchQty,
             amountMmk: expectedAmount,
@@ -440,6 +455,8 @@ export async function submitSubscriptionPaymentRequest(
     requestType: created.requestType,
     targetPlanCode: created.targetPlanCode,
     billingCycle: created.billingCycle,
+    extraProductQty: created.extraProductQty,
+    extraProductUnits: created.extraProductUnits,
     extraUserQty: created.extraUserQty,
     extraBranchQty: created.extraBranchQty,
     amountMmk: toNumber(created.amountMmk),
@@ -675,6 +692,8 @@ export async function listAdminSubscriptionRequests(params: {
       requestType: r.requestType,
       targetPlanCode: r.targetPlanCode,
       billingCycle: r.billingCycle,
+      extraProductQty: r.extraProductQty,
+      extraProductUnits: r.extraProductUnits,
       extraUserQty: r.extraUserQty,
       extraBranchQty: r.extraBranchQty,
       amountMmk: toNumber(r.amountMmk),
@@ -781,6 +800,8 @@ export async function reviewSubscriptionRequestAsAdmin(
           trialEndsAt: true,
           currentPeriodEnd: true,
           graceEndsAt: true,
+          extraProductSlots: true,
+          extraProductSlotsEndsAt: true,
           extraUserSlots: true,
           extraUserSlotsEndsAt: true,
           extraBranchSlots: true,
@@ -803,6 +824,11 @@ export async function reviewSubscriptionRequestAsAdmin(
       );
     }
 
+    const purchasedProductUnits =
+      req.extraProductUnits > 0
+        ? req.extraProductUnits
+        : req.extraProductQty * Math.max(1, platform.extraProductPackSize);
+
     if (req.requestType === 'ADDON') {
       const { effectivePlanCode } = computeEffectivePlanCode(
         lockedStore,
@@ -817,6 +843,14 @@ export async function reviewSubscriptionRequestAsAdmin(
         );
       }
 
+      const nextProducts = computeNextAddonSlots({
+        existingSlots: lockedStore.extraProductSlots,
+        existingEndsAt: lockedStore.extraProductSlotsEndsAt,
+        purchasedQty: purchasedProductUnits,
+        durationDays,
+        mode: 'STACK',
+        now,
+      });
       const nextUsers = computeNextAddonSlots({
         existingSlots: lockedStore.extraUserSlots,
         existingEndsAt: lockedStore.extraUserSlotsEndsAt,
@@ -836,6 +870,7 @@ export async function reviewSubscriptionRequestAsAdmin(
 
       const periodStart = now;
       const periodEnd =
+        (purchasedProductUnits > 0 && nextProducts.endsAt) ||
         (req.extraUserQty > 0 && nextUsers.endsAt) ||
         (req.extraBranchQty > 0 && nextBranches.endsAt) ||
         new Date(now.getTime() + durationDays * 86_400_000);
@@ -853,6 +888,8 @@ export async function reviewSubscriptionRequestAsAdmin(
       await tx.store.update({
         where: { id: req.storeId },
         data: {
+          extraProductSlots: nextProducts.slots,
+          extraProductSlotsEndsAt: nextProducts.endsAt,
           extraUserSlots: nextUsers.slots,
           extraUserSlotsEndsAt: nextUsers.endsAt,
           extraBranchSlots: nextBranches.slots,
@@ -867,6 +904,8 @@ export async function reviewSubscriptionRequestAsAdmin(
           requestType: 'ADDON',
           planCode: effectivePlanCode,
           billingCycle: req.billingCycle,
+          extraProductQty: req.extraProductQty,
+          extraProductUnits: purchasedProductUnits,
           extraUserQty: req.extraUserQty,
           extraBranchQty: req.extraBranchQty,
           amountMmk: req.amountMmk,
@@ -883,13 +922,16 @@ export async function reviewSubscriptionRequestAsAdmin(
           actorUserId,
           action: 'SLIP_APPROVED',
           targetStoreId: req.storeId,
-          summary: `Approved ${req.paymentProvider} add-on slip (${req.transactionRef}) — +${req.extraUserQty} users, +${req.extraBranchQty} branches (${req.billingCycle}) for "${req.store.name}"`,
+          summary: `Approved ${req.paymentProvider} add-on slip (${req.transactionRef}) — +${purchasedProductUnits} products, +${req.extraUserQty} users, +${req.extraBranchQty} branches (${req.billingCycle}) for "${req.store.name}"`,
           metadata: {
             requestId: req.id,
             requestType: 'ADDON',
             invoiceNumber: invoice.invoiceNumber,
+            extraProductQty: req.extraProductQty,
+            extraProductUnits: purchasedProductUnits,
             extraUserQty: req.extraUserQty,
             extraBranchQty: req.extraBranchQty,
+            nextExtraProductSlots: nextProducts.slots,
             nextExtraUserSlots: nextUsers.slots,
             nextExtraBranchSlots: nextBranches.slots,
             billingCycle: req.billingCycle,
@@ -935,6 +977,15 @@ export async function reviewSubscriptionRequestAsAdmin(
       now,
     });
 
+    const nextProducts = computeNextAddonSlots({
+      existingSlots: lockedStore.extraProductSlots,
+      existingEndsAt: lockedStore.extraProductSlotsEndsAt,
+      purchasedQty: purchasedProductUnits,
+      durationDays,
+      mode: 'SYNC_WITH_PLAN',
+      planPeriodEnd: periodEnd,
+      now,
+    });
     const nextUsers = computeNextAddonSlots({
       existingSlots: lockedStore.extraUserSlots,
       existingEndsAt: lockedStore.extraUserSlotsEndsAt,
@@ -973,6 +1024,8 @@ export async function reviewSubscriptionRequestAsAdmin(
         currentPeriodStart: periodStart,
         currentPeriodEnd: periodEnd,
         graceEndsAt: null,
+        extraProductSlots: nextProducts.slots,
+        extraProductSlotsEndsAt: nextProducts.endsAt,
         extraUserSlots: nextUsers.slots,
         extraUserSlotsEndsAt: nextUsers.endsAt,
         extraBranchSlots: nextBranches.slots,
@@ -1002,6 +1055,8 @@ export async function reviewSubscriptionRequestAsAdmin(
         requestType: 'PLAN_UPGRADE',
         planCode: req.targetPlanCode,
         billingCycle: req.billingCycle,
+        extraProductQty: req.extraProductQty,
+        extraProductUnits: purchasedProductUnits,
         extraUserQty: req.extraUserQty,
         extraBranchQty: req.extraBranchQty,
         amountMmk: req.amountMmk,
@@ -1018,12 +1073,14 @@ export async function reviewSubscriptionRequestAsAdmin(
         actorUserId,
         action: 'SLIP_APPROVED',
         targetStoreId: req.storeId,
-        summary: `Approved ${req.paymentProvider} slip (${req.transactionRef}) — activated ${req.targetPlanCode} (${req.billingCycle})${req.extraUserQty > 0 || req.extraBranchQty > 0 ? ` +${req.extraUserQty}u/+${req.extraBranchQty}b` : ''} for "${req.store.name}"`,
+        summary: `Approved ${req.paymentProvider} slip (${req.transactionRef}) — activated ${req.targetPlanCode} (${req.billingCycle})${purchasedProductUnits > 0 || req.extraUserQty > 0 || req.extraBranchQty > 0 ? ` +${purchasedProductUnits}p/+${req.extraUserQty}u/+${req.extraBranchQty}b` : ''} for "${req.store.name}"`,
         metadata: {
           requestId: req.id,
           requestType: 'PLAN_UPGRADE',
           invoiceNumber: invoice.invoiceNumber,
           targetPlanCode: req.targetPlanCode,
+          extraProductQty: req.extraProductQty,
+          extraProductUnits: purchasedProductUnits,
           extraUserQty: req.extraUserQty,
           extraBranchQty: req.extraBranchQty,
           billingCycle: req.billingCycle,

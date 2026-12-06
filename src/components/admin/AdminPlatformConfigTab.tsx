@@ -5,7 +5,7 @@ import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/contexts/ToastContext';
 import { resizeImageToDataUrl } from '@/lib/image';
 import type { PlanConfigDTO, PlatformConfigDTO } from '@/lib/planHelpers';
-import { Check, QrCode, Settings, Store, Upload, Users, X, ZoomIn } from '@/components/ui/Icons';
+import { Check, Package, QrCode, Settings, Store, Upload, Users, X, ZoomIn } from '@/components/ui/Icons';
 import { ImageLightboxModal } from '@/components/ui/ImageLightboxModal';
 
 interface AdminPlatformConfigTabProps {
@@ -61,6 +61,9 @@ export function AdminPlatformConfigTab({
           defaultTrialPlanCode: config.defaultTrialPlanCode,
           defaultTrialDays: Number(config.defaultTrialDays) || 0,
           gracePeriodDays: Number(config.gracePeriodDays) || 0,
+          extraProductPackSize: Math.max(1, Number(config.extraProductPackSize) || 50),
+          extraProductMonthlyMmk: Number(config.extraProductMonthlyMmk) || 0,
+          extraProductYearlyMmk: Number(config.extraProductYearlyMmk) || 0,
           extraUserMonthlyMmk: Number(config.extraUserMonthlyMmk) || 0,
           extraUserYearlyMmk: Number(config.extraUserYearlyMmk) || 0,
           extraBranchMonthlyMmk: Number(config.extraBranchMonthlyMmk) || 0,
@@ -189,16 +192,16 @@ export function AdminPlatformConfigTab({
           </div>
         </div>
 
-        {/* Extra User & Extra Branch Add-On Pricing */}
+        {/* Extra Product, User & Branch Add-On Pricing */}
         <div className="glass-card" style={{ padding: 'var(--space-lg)' }}>
           <h3 className="heading-4" style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 'var(--space-xs)' }}>
             <Users size={17} strokeWidth={1.75} />
-            {t('Per-User & Per-Branch Add-On Pricing (MMK)', 'ဝန်ထမ်းနှင့် ဆိုင်ခွဲ ထပ်တိုး ဈေးနှုန်းများ (ကျပ်)')}
+            {t('Per-Product, Per-User & Per-Branch Add-On Pricing (MMK)', 'ကုန်ပစ္စည်း၊ ဝန်ထမ်းနှင့် ဆိုင်ခွဲ ထပ်တိုး ဈေးနှုန်းများ (ကျပ်)')}
           </h3>
           <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginBottom: 'var(--space-md)' }}>
             {t(
-              'Paid Plan (PRO) stores can add extra staff accounts or store branches at these rates.',
-              'Paid Plan (PRO) ဆိုင်များအတွက် ဝန်ထမ်းတစ်ဦးထပ်တိုးခနှင့် ဆိုင်ခွဲတစ်ခုထပ်တိုးခ ဈေးနှုန်းများ သတ်မှတ်ပါ။'
+              'Paid Plan (PRO) stores can expand active products, staff accounts, or store branches at these rates.',
+              'Paid Plan (PRO) ဆိုင်များအတွက် ကုန်ပစ္စည်းအထုပ်၊ ဝန်ထမ်းတစ်ဦးထပ်တိုးခနှင့် ဆိုင်ခွဲတစ်ခုထပ်တိုးခ ဈေးနှုန်းများ သတ်မှတ်ပါ။'
             )}
           </p>
 
@@ -209,6 +212,55 @@ export function AdminPlatformConfigTab({
               gap: 'var(--space-md)',
             }}
           >
+            <div className="input-group">
+              <label className="input-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <Package size={13} />
+                {t('Product Pack Size (Items)', 'ကုန်ပစ္စည်း ၁ ထုပ် အရေအတွက်')}
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={10000}
+                step={10}
+                className="input"
+                style={{ fontFamily: 'var(--font-mono)' }}
+                value={config.extraProductPackSize}
+                onChange={(e) => updateField('extraProductPackSize', Math.max(1, Number(e.target.value) || 50))}
+              />
+            </div>
+
+            <div className="input-group">
+              <label className="input-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <Package size={13} />
+                {t('Extra Products — Monthly (MMK)', 'ကုန်ပစ္စည်း +၁ ထုပ် (လစဉ် ကျပ်)')}
+              </label>
+              <input
+                type="number"
+                min={0}
+                step={500}
+                className="input"
+                style={{ fontFamily: 'var(--font-mono)' }}
+                value={config.extraProductMonthlyMmk}
+                onChange={(e) => updateField('extraProductMonthlyMmk', Math.max(0, Number(e.target.value) || 0))}
+              />
+            </div>
+
+            <div className="input-group">
+              <label className="input-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <Package size={13} />
+                {t('Extra Products — Yearly (MMK)', 'ကုန်ပစ္စည်း +၁ ထုပ် (နှစ်စဉ် ကျပ်)')}
+              </label>
+              <input
+                type="number"
+                min={0}
+                step={1000}
+                className="input"
+                style={{ fontFamily: 'var(--font-mono)' }}
+                value={config.extraProductYearlyMmk}
+                onChange={(e) => updateField('extraProductYearlyMmk', Math.max(0, Number(e.target.value) || 0))}
+              />
+            </div>
+
             <div className="input-group">
               <label className="input-label">{t('Extra User — Monthly (MMK)', 'ဝန်ထမ်း +၁ ဦး (လစဉ် ကျပ်)')}</label>
               <input

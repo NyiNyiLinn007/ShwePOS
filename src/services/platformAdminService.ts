@@ -376,6 +376,9 @@ export async function updatePlatformConfigAsAdmin(
     defaultTrialPlanCode: trialPlanCode,
     defaultTrialDays: input.defaultTrialDays,
     gracePeriodDays: input.gracePeriodDays,
+    extraProductPackSize: input.extraProductPackSize,
+    extraProductMonthlyMmk: input.extraProductMonthlyMmk,
+    extraProductYearlyMmk: input.extraProductYearlyMmk,
     extraUserMonthlyMmk: input.extraUserMonthlyMmk,
     extraUserYearlyMmk: input.extraUserYearlyMmk,
     extraBranchMonthlyMmk: input.extraBranchMonthlyMmk,
@@ -621,6 +624,8 @@ export async function listAdminStores(params: {
       currentPeriodStart: s.currentPeriodStart?.toISOString() ?? null,
       currentPeriodEnd: s.currentPeriodEnd?.toISOString() ?? null,
       graceEndsAt: resolvedGraceEndsAt?.toISOString() ?? null,
+      extraProductSlots: s.extraProductSlots,
+      extraProductSlotsEndsAt: s.extraProductSlotsEndsAt?.toISOString() ?? null,
       extraUserSlots: s.extraUserSlots,
       extraUserSlotsEndsAt: s.extraUserSlotsEndsAt?.toISOString() ?? null,
       extraBranchSlots: s.extraBranchSlots,
@@ -670,6 +675,8 @@ export async function updateAdminStore(
     input.trialEndsAt !== undefined ||
     input.currentPeriodEnd !== undefined ||
     input.graceEndsAt !== undefined ||
+    input.extraProductSlots !== undefined ||
+    input.extraProductSlotsEndsAt !== undefined ||
     input.extraUserSlots !== undefined ||
     input.extraUserSlotsEndsAt !== undefined ||
     input.extraBranchSlots !== undefined ||
@@ -787,10 +794,18 @@ export async function updateAdminStore(
           : null
         : existing.graceEndsAt;
 
+    const nextExtraProductSlots =
+      input.extraProductSlots !== undefined ? input.extraProductSlots : existing.extraProductSlots;
     const nextExtraUserSlots =
       input.extraUserSlots !== undefined ? input.extraUserSlots : existing.extraUserSlots;
     const nextExtraBranchSlots =
       input.extraBranchSlots !== undefined ? input.extraBranchSlots : existing.extraBranchSlots;
+    let nextExtraProductSlotsEndsAt =
+      input.extraProductSlotsEndsAt !== undefined
+        ? input.extraProductSlotsEndsAt
+          ? new Date(input.extraProductSlotsEndsAt)
+          : null
+        : existing.extraProductSlotsEndsAt;
     let nextExtraUserSlotsEndsAt =
       input.extraUserSlotsEndsAt !== undefined
         ? input.extraUserSlotsEndsAt
@@ -806,6 +821,13 @@ export async function updateAdminStore(
 
     if (input.extendAddonDays && input.extendAddonDays > 0) {
       const addonMs = input.extendAddonDays * 86_400_000;
+      if (nextExtraProductSlots > 0) {
+        const base =
+          nextExtraProductSlotsEndsAt && nextExtraProductSlotsEndsAt.getTime() > now.getTime()
+            ? nextExtraProductSlotsEndsAt.getTime()
+            : now.getTime();
+        nextExtraProductSlotsEndsAt = new Date(base + addonMs);
+      }
       if (nextExtraUserSlots > 0) {
         const base =
           nextExtraUserSlotsEndsAt && nextExtraUserSlotsEndsAt.getTime() > now.getTime()
@@ -821,6 +843,7 @@ export async function updateAdminStore(
         nextExtraBranchSlotsEndsAt = new Date(base + addonMs);
       }
     }
+    if (nextExtraProductSlots === 0) nextExtraProductSlotsEndsAt = null;
     if (nextExtraUserSlots === 0) nextExtraUserSlotsEndsAt = null;
     if (nextExtraBranchSlots === 0) nextExtraBranchSlotsEndsAt = null;
 
@@ -984,6 +1007,8 @@ export async function updateAdminStore(
         currentPeriodStart: nextPeriodStart,
         currentPeriodEnd: nextPeriodEnd,
         graceEndsAt: nextGraceEndsAt,
+        extraProductSlots: nextExtraProductSlots,
+        extraProductSlotsEndsAt: nextExtraProductSlotsEndsAt,
         extraUserSlots: nextExtraUserSlots,
         extraUserSlotsEndsAt: nextExtraUserSlotsEndsAt,
         extraBranchSlots: nextExtraBranchSlots,

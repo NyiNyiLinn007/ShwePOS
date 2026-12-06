@@ -116,6 +116,9 @@ export default async function RootPage() {
     <LandingPage
       plans={publicPlans}
       addonPricing={{
+        extraProductPackSize: platformConfig.extraProductPackSize,
+        extraProductMonthlyMmk: platformConfig.extraProductMonthlyMmk,
+        extraProductYearlyMmk: platformConfig.extraProductYearlyMmk,
         extraUserMonthlyMmk: platformConfig.extraUserMonthlyMmk,
         extraUserYearlyMmk: platformConfig.extraUserYearlyMmk,
         extraBranchMonthlyMmk: platformConfig.extraBranchMonthlyMmk,

@@ -65,9 +65,10 @@ export function BillingHistoryTables({
                         )}{' '}
                         <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>({r.billingCycle})</span>
                       </div>
-                      {(r.extraUserQty > 0 || r.extraBranchQty > 0) && (
+                      {(r.extraProductUnits > 0 || r.extraUserQty > 0 || r.extraBranchQty > 0) && (
                         <div style={{ fontSize: 'var(--text-xs)', color: 'var(--primary)', marginTop: 2 }}>
                           {[
+                            r.extraProductUnits > 0 ? `+${r.extraProductUnits.toLocaleString()} ${t('Products', 'ကုန်ပစ္စည်း')}` : null,
                             r.extraUserQty > 0 ? `+${r.extraUserQty} ${t('Users', 'ဝန်ထမ်း')}` : null,
                             r.extraBranchQty > 0 ? `+${r.extraBranchQty} ${t('Branches', 'ဆိုင်ခွဲ')}` : null,
                           ]
@@ -147,9 +148,12 @@ export function BillingHistoryTables({
                         )}{' '}
                         <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>{inv.sourceType}</span>
                       </div>
-                      {((inv.extraUserQty ?? 0) > 0 || (inv.extraBranchQty ?? 0) > 0) && (
+                      {((inv.extraProductUnits ?? 0) > 0 || (inv.extraUserQty ?? 0) > 0 || (inv.extraBranchQty ?? 0) > 0) && (
                         <div style={{ fontSize: 'var(--text-xs)', color: 'var(--primary)', marginTop: 2 }}>
                           {[
+                            (inv.extraProductUnits ?? 0) > 0
+                              ? `+${inv.extraProductUnits!.toLocaleString()} ${t('Products', 'ကုန်ပစ္စည်း')}`
+                              : null,
                             (inv.extraUserQty ?? 0) > 0
                               ? `+${inv.extraUserQty} ${t('Users', 'ဝန်ထမ်း')}`
                               : null,

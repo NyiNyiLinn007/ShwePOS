@@ -40,6 +40,9 @@ export interface PlanConfigDTO {
 }
 
 export interface AddonPricingDTO {
+  extraProductPackSize: number;
+  extraProductMonthlyMmk: number;
+  extraProductYearlyMmk: number;
   extraUserMonthlyMmk: number;
   extraUserYearlyMmk: number;
   extraBranchMonthlyMmk: number;
@@ -47,10 +50,13 @@ export interface AddonPricingDTO {
 }
 
 export interface StoreAddonSlots {
+  extraProductSlots: number;
+  extraProductSlotsEndsAt: string | null;
   extraUserSlots: number;
   extraUserSlotsEndsAt: string | null;
   extraBranchSlots: number;
   extraBranchSlotsEndsAt: string | null;
+  activeExtraProductSlots: number;
   activeExtraUserSlots: number;
   activeExtraBranchSlots: number;
 }
@@ -596,15 +602,23 @@ export function computeNextSubscriptionPeriod(params: {
  */
 export function computeActiveAddonSlots(params: {
   effectivePlanCode: string;
+  extraProductSlots?: number;
+  extraProductSlotsEndsAt?: Date | string | null;
   extraUserSlots: number;
   extraUserSlotsEndsAt: Date | string | null;
   extraBranchSlots: number;
   extraBranchSlotsEndsAt: Date | string | null;
   gracePeriodDays?: number;
   now?: Date;
-}): { activeExtraUserSlots: number; activeExtraBranchSlots: number } {
+}): {
+  activeExtraProductSlots: number;
+  activeExtraUserSlots: number;
+  activeExtraBranchSlots: number;
+} {
   const {
     effectivePlanCode,
+    extraProductSlots = 0,
+    extraProductSlotsEndsAt = null,
     extraUserSlots,
     extraUserSlotsEndsAt,
     extraBranchSlots,
@@ -614,7 +628,11 @@ export function computeActiveAddonSlots(params: {
   } = params;
 
   if (effectivePlanCode.trim().toUpperCase() === 'FREE') {
-    return { activeExtraUserSlots: 0, activeExtraBranchSlots: 0 };
+    return {
+      activeExtraProductSlots: 0,
+      activeExtraUserSlots: 0,
+      activeExtraBranchSlots: 0,
+    };
   }
 
   const safeGraceMs = Math.max(0, Math.floor(gracePeriodDays)) * 86_400_000;
@@ -627,6 +645,9 @@ export function computeActiveAddonSlots(params: {
   };
 
   return {
+    activeExtraProductSlots: isSlotActive(extraProductSlots, extraProductSlotsEndsAt)
+      ? Math.max(0, Math.floor(extraProductSlots))
+      : 0,
     activeExtraUserSlots: isSlotActive(extraUserSlots, extraUserSlotsEndsAt)
       ? Math.max(0, Math.floor(extraUserSlots))
       : 0,
@@ -637,20 +658,33 @@ export function computeActiveAddonSlots(params: {
 }
 
 /**
- * Combines base plan quotas with active paid extra-user & extra-branch add-on slots.
+ * Combines base plan quotas with active paid extra-product, extra-user & extra-branch add-on slots.
  */
 export function computeEffectiveStoreQuotas(params: {
   baseQuotas: PlanQuotas;
   effectivePlanCode: string;
+  extraProductSlots?: number;
+  extraProductSlotsEndsAt?: Date | string | null;
   extraUserSlots: number;
   extraUserSlotsEndsAt: Date | string | null;
   extraBranchSlots: number;
   extraBranchSlotsEndsAt: Date | string | null;
   gracePeriodDays?: number;
   now?: Date;
-}): { quotas: PlanQuotas; activeExtraUserSlots: number; activeExtraBranchSlots: number } {
-  const { activeExtraUserSlots, activeExtraBranchSlots } = computeActiveAddonSlots({
+}): {
+  quotas: PlanQuotas;
+  activeExtraProductSlots: number;
+  activeExtraUserSlots: number;
+  activeExtraBranchSlots: number;
+} {
+  const {
+    activeExtraProductSlots,
+    activeExtraUserSlots,
+    activeExtraBranchSlots,
+  } = computeActiveAddonSlots({
     effectivePlanCode: params.effectivePlanCode,
+    extraProductSlots: params.extraProductSlots ?? 0,
+    extraProductSlotsEndsAt: params.extraProductSlotsEndsAt ?? null,
     extraUserSlots: params.extraUserSlots,
     extraUserSlotsEndsAt: params.extraUserSlotsEndsAt,
     extraBranchSlots: params.extraBranchSlots,
@@ -661,6 +695,9 @@ export function computeEffectiveStoreQuotas(params: {
 
   const quotas: PlanQuotas = {
     ...params.baseQuotas,
+    maxProducts: isUnlimitedQuota(params.baseQuotas.maxProducts)
+      ? -1
+      : params.baseQuotas.maxProducts + activeExtraProductSlots,
     maxUsers: isUnlimitedQuota(params.baseQuotas.maxUsers)
       ? -1
       : params.baseQuotas.maxUsers + activeExtraUserSlots,
@@ -669,7 +706,12 @@ export function computeEffectiveStoreQuotas(params: {
       : params.baseQuotas.maxStores + activeExtraBranchSlots,
   };
 
-  return { quotas, activeExtraUserSlots, activeExtraBranchSlots };
+  return {
+    quotas,
+    activeExtraProductSlots,
+    activeExtraUserSlots,
+    activeExtraBranchSlots,
+  };
 }
 
 /**
@@ -682,15 +724,18 @@ export function calculateBillingRequestAmount(params: {
   planMonthlyMmk: number;
   planYearlyMmk: number;
   addonPricing: AddonPricingDTO;
+  extraProductQty?: number;
   extraUserQty: number;
   extraBranchQty: number;
 }): {
   basePlanMmk: number;
+  extraProductsMmk: number;
   extraUsersMmk: number;
   extraBranchesMmk: number;
   totalMmk: number;
 } {
   const isYearly = params.billingCycle === 'YEARLY';
+  const safeProductPacks = Math.max(0, Math.floor(params.extraProductQty || 0));
   const safeUsers = Math.max(0, Math.floor(params.extraUserQty || 0));
   const safeBranches = Math.max(0, Math.floor(params.extraBranchQty || 0));
 
@@ -698,6 +743,10 @@ export function calculateBillingRequestAmount(params: {
     params.requestType === 'PLAN_UPGRADE'
       ? Math.max(0, isYearly ? params.planYearlyMmk : params.planMonthlyMmk)
       : 0;
+  const productUnit = Math.max(
+    0,
+    isYearly ? params.addonPricing.extraProductYearlyMmk : params.addonPricing.extraProductMonthlyMmk
+  );
   const userUnit = Math.max(
     0,
     isYearly ? params.addonPricing.extraUserYearlyMmk : params.addonPricing.extraUserMonthlyMmk
@@ -707,13 +756,15 @@ export function calculateBillingRequestAmount(params: {
     isYearly ? params.addonPricing.extraBranchYearlyMmk : params.addonPricing.extraBranchMonthlyMmk
   );
 
+  const extraProductsMmk = safeProductPacks * productUnit;
   const extraUsersMmk = safeUsers * userUnit;
   const extraBranchesMmk = safeBranches * branchUnit;
   return {
     basePlanMmk,
+    extraProductsMmk,
     extraUsersMmk,
     extraBranchesMmk,
-    totalMmk: basePlanMmk + extraUsersMmk + extraBranchesMmk,
+    totalMmk: basePlanMmk + extraProductsMmk + extraUsersMmk + extraBranchesMmk,
   };
 }
 

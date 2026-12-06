@@ -1484,6 +1484,8 @@ describe('Audit v2 Critical & High Regressions', () => {
     assert.deepEqual(
       computeActiveAddonSlots({
         effectivePlanCode: 'FREE',
+        extraProductSlots: 100,
+        extraProductSlotsEndsAt: in15d,
         extraUserSlots: 3,
         extraUserSlotsEndsAt: in15d,
         extraBranchSlots: 2,
@@ -1491,19 +1493,21 @@ describe('Audit v2 Critical & High Regressions', () => {
         gracePeriodDays: 3,
         now,
       }),
-      { activeExtraUserSlots: 0, activeExtraBranchSlots: 0 }
+      { activeExtraProductSlots: 0, activeExtraUserSlots: 0, activeExtraBranchSlots: 0 }
     );
 
     // PRO plan honors active & grace-window slots and drops expired slots past grace
     const effective = computeEffectiveStoreQuotas({
       baseQuotas: {
-        maxProducts: -1,
+        maxProducts: 300,
         maxUsers: 1,
         maxMonthlySales: -1,
         maxStores: 1,
         reportHistoryDays: -1,
       },
       effectivePlanCode: 'PRO',
+      extraProductSlots: 100,
+      extraProductSlotsEndsAt: in15d,
       extraUserSlots: 2,
       extraUserSlotsEndsAt: expired2dAgo, // within 3-day grace
       extraBranchSlots: 1,
@@ -1511,13 +1515,18 @@ describe('Audit v2 Critical & High Regressions', () => {
       gracePeriodDays: 3,
       now,
     });
+    assert.equal(effective.activeExtraProductSlots, 100);
     assert.equal(effective.activeExtraUserSlots, 2);
     assert.equal(effective.activeExtraBranchSlots, 0);
+    assert.equal(effective.quotas.maxProducts, 400);
     assert.equal(effective.quotas.maxUsers, 3);
     assert.equal(effective.quotas.maxStores, 1);
 
     // Billing calculator for bundled PLAN_UPGRADE & standalone ADDON
     const addonPricing = {
+      extraProductPackSize: 50,
+      extraProductMonthlyMmk: 5000,
+      extraProductYearlyMmk: 50000,
       extraUserMonthlyMmk: 5000,
       extraUserYearlyMmk: 50000,
       extraBranchMonthlyMmk: 15000,
@@ -1527,25 +1536,39 @@ describe('Audit v2 Critical & High Regressions', () => {
       calculateBillingRequestAmount({
         requestType: 'PLAN_UPGRADE',
         billingCycle: 'MONTHLY',
-        planMonthlyMmk: 25000,
-        planYearlyMmk: 250000,
+        planMonthlyMmk: 30000,
+        planYearlyMmk: 300000,
         addonPricing,
+        extraProductQty: 2,
         extraUserQty: 2,
         extraBranchQty: 1,
       }),
-      { basePlanMmk: 25000, extraUsersMmk: 10000, extraBranchesMmk: 15000, totalMmk: 50000 }
+      {
+        basePlanMmk: 30000,
+        extraProductsMmk: 10000,
+        extraUsersMmk: 10000,
+        extraBranchesMmk: 15000,
+        totalMmk: 65000,
+      }
     );
     assert.deepEqual(
       calculateBillingRequestAmount({
         requestType: 'ADDON',
         billingCycle: 'YEARLY',
-        planMonthlyMmk: 25000,
-        planYearlyMmk: 250000,
+        planMonthlyMmk: 30000,
+        planYearlyMmk: 300000,
         addonPricing,
+        extraProductQty: 1,
         extraUserQty: 3,
         extraBranchQty: 1,
       }),
-      { basePlanMmk: 0, extraUsersMmk: 150000, extraBranchesMmk: 150000, totalMmk: 300000 }
+      {
+        basePlanMmk: 0,
+        extraProductsMmk: 50000,
+        extraUsersMmk: 150000,
+        extraBranchesMmk: 150000,
+        totalMmk: 350000,
+      }
     );
 
     // Slot stacking vs plan-sync renewal

@@ -11,7 +11,7 @@ import {
   type AddonPricingDTO,
   type PlanConfigDTO,
 } from '@/lib/planHelpers';
-import { CheckCircle2, Sparkles, Store, Upload, Users, X, ZoomIn } from '@/components/ui/Icons';
+import { CheckCircle2, Package, Sparkles, Store, Upload, Users, X, ZoomIn } from '@/components/ui/Icons';
 import {
   getSlipSubmitErrorMessage,
   type BillingPaymentConfig,
@@ -54,6 +54,7 @@ export function BillingSlipFormCard({
     selectablePaidPlans[0]?.code ?? paidPlans[0]?.code ?? 'PRO'
   );
   const [billingCycle, setBillingCycle] = useState<'MONTHLY' | 'YEARLY'>('MONTHLY');
+  const [extraProductQty, setExtraProductQty] = useState(0);
   const [extraUserQty, setExtraUserQty] = useState(0);
   const [extraBranchQty, setExtraBranchQty] = useState(0);
   const [paymentProvider, setPaymentProvider] = useState<'KBZPAY' | 'WAVEPAY' | 'BANK_TRANSFER'>('KBZPAY');
@@ -75,10 +76,16 @@ export function BillingSlipFormCard({
     planMonthlyMmk: selectedPlanObj?.monthlyPriceMmk ?? 0,
     planYearlyMmk: selectedPlanObj?.yearlyPriceMmk ?? 0,
     addonPricing,
+    extraProductQty,
     extraUserQty,
     extraBranchQty,
   });
   const payableMmk = breakdown.totalMmk;
+  const packSize = Math.max(1, addonPricing.extraProductPackSize || 50);
+  const productPackPrice =
+    billingCycle === 'YEARLY'
+      ? addonPricing.extraProductYearlyMmk
+      : addonPricing.extraProductMonthlyMmk;
   const userUnitPrice =
     billingCycle === 'YEARLY' ? addonPricing.extraUserYearlyMmk : addonPricing.extraUserMonthlyMmk;
   const branchUnitPrice =
@@ -112,9 +119,12 @@ export function BillingSlipFormCard({
       addToast(t('No paid plan is currently available', 'ရွေးချယ်နိုင်သော Paid Plan မရှိသေးပါ'), 'error');
       return;
     }
-    if (requestType === 'ADDON' && extraUserQty + extraBranchQty < 1) {
+    if (requestType === 'ADDON' && extraProductQty + extraUserQty + extraBranchQty < 1) {
       addToast(
-        t('Select at least 1 extra staff user or 1 extra branch', 'ဝန်ထမ်းအပို သို့မဟုတ် ဆိုင်ခွဲအပို အနည်းဆုံး ၁ ခု ရွေးချယ်ပါ'),
+        t(
+          'Select at least 1 extra product pack, extra staff user, or extra branch',
+          'ကုန်ပစ္စည်းအပို၊ ဝန်ထမ်းအပို သို့မဟုတ် ဆိုင်ခွဲအပို အနည်းဆုံး ၁ ခု ရွေးချယ်ပါ'
+        ),
         'error'
       );
       return;
@@ -132,6 +142,7 @@ export function BillingSlipFormCard({
               ? effectivePlanCode
               : (selectedPlanObj?.code ?? 'PRO'),
           billingCycle,
+          extraProductQty,
           extraUserQty,
           extraBranchQty,
           paymentProvider,
@@ -158,6 +169,7 @@ export function BillingSlipFormCard({
       setPayerPhone('');
       setSlipImage('');
       setNotes('');
+      setExtraProductQty(0);
       setExtraUserQty(0);
       setExtraBranchQty(0);
       await onSubmitted();
@@ -208,12 +220,12 @@ export function BillingSlipFormCard({
           className={`btn btn-sm ${requestType === 'ADDON' ? 'btn-primary' : 'btn-secondary'}`}
           onClick={() => {
             setRequestType('ADDON');
-            if (extraUserQty === 0 && extraBranchQty === 0) {
-              setExtraUserQty(1);
+            if (extraProductQty === 0 && extraUserQty === 0 && extraBranchQty === 0) {
+              setExtraProductQty(1);
             }
           }}
         >
-          {t('+ Extra Users / Branches', '+ ဝန်ထမ်း / ဆိုင်ခွဲ ထပ်တိုး')}
+          {t('+ Add-Ons (Products / Users / Branches)', '+ ထပ်တိုး (ကုန်ပစ္စည်း / ဝန်ထမ်း / ဆိုင်ခွဲ)')}
         </button>
       </div>
 
@@ -297,8 +309,32 @@ export function BillingSlipFormCard({
             </div>
           </div>
 
-          {/* Extra User & Extra Branch Add-On Selectors */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-sm)' }}>
+          {/* Extra Product, User & Branch Add-On Selectors */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 'var(--space-sm)' }}>
+            <div className="input-group">
+              <label className="input-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <Package size={13} />
+                {language === 'mm'
+                  ? `ကုန်ပစ္စည်း (+${packSize}/ထုပ်)`
+                  : `Products (+${packSize}/pk)`}{' '}
+                ({formatCurrency(productPackPrice)})
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={200}
+                className="input"
+                style={{ fontFamily: 'var(--font-mono)' }}
+                value={extraProductQty}
+                onChange={(e) => setExtraProductQty(Math.max(0, Math.min(200, Number(e.target.value) || 0)))}
+              />
+              {extraProductQty > 0 && (
+                <span style={{ fontSize: 11, color: 'var(--primary)', marginTop: 2 }}>
+                  = +{(extraProductQty * packSize).toLocaleString()} {t('items', 'မျိုး')}
+                </span>
+              )}
+            </div>
+
             <div className="input-group">
               <label className="input-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                 <Users size={13} />
@@ -343,12 +379,18 @@ export function BillingSlipFormCard({
               gap: 4,
             }}
           >
-            {(extraUserQty > 0 || extraBranchQty > 0) && (
+            {(extraProductQty > 0 || extraUserQty > 0 || extraBranchQty > 0) && (
               <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: 2 }}>
                 {breakdown.basePlanMmk > 0 && (
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <span>{selectedPlanObj?.code} ({billingCycle})</span>
                     <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(breakdown.basePlanMmk)}</span>
+                  </div>
+                )}
+                {extraProductQty > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>+{(extraProductQty * packSize).toLocaleString()} {t('Extra Products', 'ကုန်ပစ္စည်းအပို')}</span>
+                    <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(breakdown.extraProductsMmk)}</span>
                   </div>
                 )}
                 {extraUserQty > 0 && (

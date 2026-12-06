@@ -555,6 +555,9 @@ export const updatePlatformConfigSchema = z.object({
   defaultTrialPlanCode: z.string().trim().min(1).max(30),
   defaultTrialDays: z.number().int().min(0).max(365),
   gracePeriodDays: z.number().int().min(0).max(90),
+  extraProductPackSize: z.number().int().min(1).max(10000).default(50),
+  extraProductMonthlyMmk: z.number().min(0).max(100_000_000).default(5000),
+  extraProductYearlyMmk: z.number().min(0).max(1_000_000_000).default(50000),
   extraUserMonthlyMmk: z.number().min(0).max(100_000_000).default(5000),
   extraUserYearlyMmk: z.number().min(0).max(1_000_000_000).default(50000),
   extraBranchMonthlyMmk: z.number().min(0).max(100_000_000).default(15000),
@@ -589,6 +592,8 @@ export const adminUpdateStoreSchema = z.object({
   trialEndsAt: dateStringSchema.optional().nullable(),
   currentPeriodEnd: dateStringSchema.optional().nullable(),
   graceEndsAt: dateStringSchema.optional().nullable(),
+  extraProductSlots: z.number().int().min(0).max(500_000).optional(),
+  extraProductSlotsEndsAt: dateStringSchema.optional().nullable(),
   extraUserSlots: z.number().int().min(0).max(500).optional(),
   extraUserSlotsEndsAt: dateStringSchema.optional().nullable(),
   extraBranchSlots: z.number().int().min(0).max(200).optional(),
@@ -669,6 +674,7 @@ export const submitSubscriptionRequestSchema = z
     requestType: z.enum(['PLAN_UPGRADE', 'ADDON']).default('PLAN_UPGRADE'),
     targetPlanCode: z.string().trim().min(1, 'Plan is required').max(30),
     billingCycle: z.enum(['MONTHLY', 'YEARLY']),
+    extraProductQty: z.coerce.number().int().min(0).max(200).default(0),
     extraUserQty: z.coerce.number().int().min(0).max(100).default(0),
     extraBranchQty: z.coerce.number().int().min(0).max(50).default(0),
     paymentProvider: z.enum(['KBZPAY', 'WAVEPAY', 'BANK_TRANSFER']),
@@ -682,11 +688,14 @@ export const submitSubscriptionRequestSchema = z
     notes: z.string().trim().max(400).optional().nullable(),
   })
   .superRefine((data, ctx) => {
-    if (data.requestType === 'ADDON' && data.extraUserQty + data.extraBranchQty < 1) {
+    if (
+      data.requestType === 'ADDON' &&
+      data.extraProductQty + data.extraUserQty + data.extraBranchQty < 1
+    ) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        path: ['extraUserQty'],
-        message: 'Select at least 1 extra staff user or 1 extra store branch',
+        path: ['extraProductQty'],
+        message: 'Select at least 1 extra product pack, extra staff user, or extra store branch',
       });
     }
   });

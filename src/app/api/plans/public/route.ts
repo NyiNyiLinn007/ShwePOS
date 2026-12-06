@@ -32,6 +32,9 @@ export async function GET() {
           email: platform.supportEmail,
         },
         addonPricing: {
+          extraProductPackSize: platform.extraProductPackSize,
+          extraProductMonthlyMmk: platform.extraProductMonthlyMmk,
+          extraProductYearlyMmk: platform.extraProductYearlyMmk,
           extraUserMonthlyMmk: platform.extraUserMonthlyMmk,
           extraUserYearlyMmk: platform.extraUserYearlyMmk,
           extraBranchMonthlyMmk: platform.extraBranchMonthlyMmk,
