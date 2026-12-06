@@ -221,7 +221,7 @@ export function AdminPlatformConfigTab({
                 type="number"
                 min={1}
                 max={10000}
-                step={10}
+                step={1}
                 className="input"
                 style={{ fontFamily: 'var(--font-mono)' }}
                 value={config.extraProductPackSize}

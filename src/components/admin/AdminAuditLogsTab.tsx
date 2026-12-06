@@ -29,6 +29,7 @@ const ACTION_OPTIONS = [
   'VOUCHER_CREATED',
   'VOUCHER_ACTIVATED',
   'VOUCHER_DEACTIVATED',
+  'FEEDBACK_UPDATED',
 ];
 
 export function AdminAuditLogsTab() {

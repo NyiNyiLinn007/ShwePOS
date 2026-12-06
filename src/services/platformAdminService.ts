@@ -857,23 +857,24 @@ export async function updateAdminStore(
         : existing.suspendedReason;
 
     // Keep Store.isActive and subscriptionStatus strictly synchronized (H-15, C-8)
-    if (input.isActive === false || nextStatus === 'SUSPENDED') {
+    if (
+      input.isActive === false ||
+      input.subscriptionStatus === 'SUSPENDED' ||
+      (nextStatus === 'SUSPENDED' && input.isActive !== true)
+    ) {
       nextIsActive = false;
       nextStatus = 'SUSPENDED';
-    } else if (
-      input.isActive === true ||
-      (input.subscriptionStatus !== undefined && input.subscriptionStatus !== 'SUSPENDED')
-    ) {
+    } else if (input.isActive === true || input.subscriptionStatus !== undefined) {
       nextIsActive = true;
       nextSuspendedReason = null;
       if (nextStatus === 'SUSPENDED') {
         // Derive restored status from existing dates when unsuspending without explicit status (C-8)
         if (nextPlanCode === 'FREE') {
           nextStatus = nextTrialEndsAt || nextPeriodEnd ? 'EXPIRED' : 'ACTIVE';
-        } else if (nextTrialEndsAt && nextTrialEndsAt.getTime() >= now.getTime()) {
-          nextStatus = 'TRIALING';
         } else if (nextPeriodEnd && nextPeriodEnd.getTime() >= now.getTime()) {
           nextStatus = 'ACTIVE';
+        } else if (nextTrialEndsAt && nextTrialEndsAt.getTime() >= now.getTime()) {
+          nextStatus = 'TRIALING';
         } else if (nextPeriodEnd && nextPeriodEnd.getTime() < now.getTime()) {
           const safeGraceDays = Math.max(0, Math.floor(platformConfig.gracePeriodDays));
           const graceDeadline =

@@ -145,7 +145,7 @@ export function AdminStoresTab({
 
   function openManage(store: AdminStoreRow) {
     setEditing(store);
-    setEditPlan(store.effectivePlanCode);
+    setEditPlan(store.planCode);
     setEditStatus(store.isActive ? store.effectiveStatus : 'SUSPENDED');
     setExtendDays('');
     setEditExtraProducts(store.extraProductSlots ?? 0);
@@ -181,7 +181,7 @@ export function AdminStoresTab({
         payload.isActive = true;
       } else {
         const currentEffectiveStatus = editing.isActive ? editing.effectiveStatus : 'SUSPENDED';
-        if (editPlan !== editing.effectivePlanCode || editing.effectivePlanCode !== editing.planCode) {
+        if (editPlan !== editing.planCode) {
           payload.planCode = editPlan;
         }
         if (
