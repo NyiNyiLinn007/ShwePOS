@@ -376,6 +376,10 @@ export async function updatePlatformConfigAsAdmin(
     defaultTrialPlanCode: trialPlanCode,
     defaultTrialDays: input.defaultTrialDays,
     gracePeriodDays: input.gracePeriodDays,
+    extraUserMonthlyMmk: input.extraUserMonthlyMmk,
+    extraUserYearlyMmk: input.extraUserYearlyMmk,
+    extraBranchMonthlyMmk: input.extraBranchMonthlyMmk,
+    extraBranchYearlyMmk: input.extraBranchYearlyMmk,
     kbzPayName: input.kbzPayName?.trim() || null,
     kbzPayPhone: input.kbzPayPhone?.trim() || null,
     kbzPayQrImage: input.kbzPayQrImage?.trim() || null,
@@ -617,6 +621,10 @@ export async function listAdminStores(params: {
       currentPeriodStart: s.currentPeriodStart?.toISOString() ?? null,
       currentPeriodEnd: s.currentPeriodEnd?.toISOString() ?? null,
       graceEndsAt: resolvedGraceEndsAt?.toISOString() ?? null,
+      extraUserSlots: s.extraUserSlots,
+      extraUserSlotsEndsAt: s.extraUserSlotsEndsAt?.toISOString() ?? null,
+      extraBranchSlots: s.extraBranchSlots,
+      extraBranchSlotsEndsAt: s.extraBranchSlotsEndsAt?.toISOString() ?? null,
       isActive: s.isActive,
       suspendedReason: s.suspendedReason,
       createdAt: s.createdAt.toISOString(),
@@ -662,6 +670,11 @@ export async function updateAdminStore(
     input.trialEndsAt !== undefined ||
     input.currentPeriodEnd !== undefined ||
     input.graceEndsAt !== undefined ||
+    input.extraUserSlots !== undefined ||
+    input.extraUserSlotsEndsAt !== undefined ||
+    input.extraBranchSlots !== undefined ||
+    input.extraBranchSlotsEndsAt !== undefined ||
+    (input.extendAddonDays !== undefined && input.extendAddonDays > 0) ||
     input.isActive !== undefined ||
     input.suspendedReason !== undefined;
 
@@ -773,6 +786,43 @@ export async function updateAdminStore(
           ? new Date(input.graceEndsAt)
           : null
         : existing.graceEndsAt;
+
+    const nextExtraUserSlots =
+      input.extraUserSlots !== undefined ? input.extraUserSlots : existing.extraUserSlots;
+    const nextExtraBranchSlots =
+      input.extraBranchSlots !== undefined ? input.extraBranchSlots : existing.extraBranchSlots;
+    let nextExtraUserSlotsEndsAt =
+      input.extraUserSlotsEndsAt !== undefined
+        ? input.extraUserSlotsEndsAt
+          ? new Date(input.extraUserSlotsEndsAt)
+          : null
+        : existing.extraUserSlotsEndsAt;
+    let nextExtraBranchSlotsEndsAt =
+      input.extraBranchSlotsEndsAt !== undefined
+        ? input.extraBranchSlotsEndsAt
+          ? new Date(input.extraBranchSlotsEndsAt)
+          : null
+        : existing.extraBranchSlotsEndsAt;
+
+    if (input.extendAddonDays && input.extendAddonDays > 0) {
+      const addonMs = input.extendAddonDays * 86_400_000;
+      if (nextExtraUserSlots > 0) {
+        const base =
+          nextExtraUserSlotsEndsAt && nextExtraUserSlotsEndsAt.getTime() > now.getTime()
+            ? nextExtraUserSlotsEndsAt.getTime()
+            : now.getTime();
+        nextExtraUserSlotsEndsAt = new Date(base + addonMs);
+      }
+      if (nextExtraBranchSlots > 0) {
+        const base =
+          nextExtraBranchSlotsEndsAt && nextExtraBranchSlotsEndsAt.getTime() > now.getTime()
+            ? nextExtraBranchSlotsEndsAt.getTime()
+            : now.getTime();
+        nextExtraBranchSlotsEndsAt = new Date(base + addonMs);
+      }
+    }
+    if (nextExtraUserSlots === 0) nextExtraUserSlotsEndsAt = null;
+    if (nextExtraBranchSlots === 0) nextExtraBranchSlotsEndsAt = null;
 
     let nextIsActive = input.isActive !== undefined ? input.isActive : existing.isActive;
     let nextStatus = input.subscriptionStatus ?? existing.subscriptionStatus;
@@ -934,15 +984,23 @@ export async function updateAdminStore(
         currentPeriodStart: nextPeriodStart,
         currentPeriodEnd: nextPeriodEnd,
         graceEndsAt: nextGraceEndsAt,
+        extraUserSlots: nextExtraUserSlots,
+        extraUserSlotsEndsAt: nextExtraUserSlotsEndsAt,
+        extraBranchSlots: nextExtraBranchSlots,
+        extraBranchSlotsEndsAt: nextExtraBranchSlotsEndsAt,
       },
     });
 
     const wasMultiBranch =
       existing.planCode !== 'FREE' &&
-      (isUnlimitedQuota(existing.plan.maxStores) || existing.plan.maxStores > 1);
+      (isUnlimitedQuota(existing.plan.maxStores) ||
+        existing.plan.maxStores > 1 ||
+        existing.extraBranchSlots > 0);
     const targetIsMultiBranch = Boolean(
       targetPlanInfo &&
-        (isUnlimitedQuota(targetPlanInfo.maxStores) || targetPlanInfo.maxStores > 1)
+        (isUnlimitedQuota(targetPlanInfo.maxStores) ||
+          targetPlanInfo.maxStores > 1 ||
+          nextExtraBranchSlots > 0)
     );
 
     if (
@@ -961,6 +1019,7 @@ export async function updateAdminStore(
         periodStart: nextPeriodStart,
         periodEnd: nextPeriodEnd,
         trialEndsAt: nextTrialEndsAt,
+        hasActiveExtraBranches: nextExtraBranchSlots > 0,
         now,
       });
     } else if (

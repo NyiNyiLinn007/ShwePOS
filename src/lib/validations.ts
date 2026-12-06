@@ -555,6 +555,10 @@ export const updatePlatformConfigSchema = z.object({
   defaultTrialPlanCode: z.string().trim().min(1).max(30),
   defaultTrialDays: z.number().int().min(0).max(365),
   gracePeriodDays: z.number().int().min(0).max(90),
+  extraUserMonthlyMmk: z.number().min(0).max(100_000_000).default(5000),
+  extraUserYearlyMmk: z.number().min(0).max(1_000_000_000).default(50000),
+  extraBranchMonthlyMmk: z.number().min(0).max(100_000_000).default(15000),
+  extraBranchYearlyMmk: z.number().min(0).max(1_000_000_000).default(150000),
   kbzPayName: z.string().trim().max(120).optional().nullable(),
   kbzPayPhone: z.string().trim().max(40).optional().nullable(),
   kbzPayQrImage: safeImageUrlSchema.optional().nullable(),
@@ -585,6 +589,11 @@ export const adminUpdateStoreSchema = z.object({
   trialEndsAt: dateStringSchema.optional().nullable(),
   currentPeriodEnd: dateStringSchema.optional().nullable(),
   graceEndsAt: dateStringSchema.optional().nullable(),
+  extraUserSlots: z.number().int().min(0).max(500).optional(),
+  extraUserSlotsEndsAt: dateStringSchema.optional().nullable(),
+  extraBranchSlots: z.number().int().min(0).max(200).optional(),
+  extraBranchSlotsEndsAt: dateStringSchema.optional().nullable(),
+  extendAddonDays: z.number().int().min(1).max(3650).optional(),
   isActive: z.boolean().optional(),
   suspendedReason: z.string().trim().max(300).optional().nullable(),
   verifyOwnerEmail: z.boolean().optional(),
@@ -655,19 +664,32 @@ const slipDataUrlSchema = z
     'Payment slip must be an uploaded PNG/JPEG/WebP/GIF image'
   );
 
-export const submitSubscriptionRequestSchema = z.object({
-  targetPlanCode: z.string().trim().min(1, 'Plan is required').max(30),
-  billingCycle: z.enum(['MONTHLY', 'YEARLY']),
-  paymentProvider: z.enum(['KBZPAY', 'WAVEPAY', 'BANK_TRANSFER']),
-  transactionRef: z
-    .string()
-    .trim()
-    .min(4, 'Transaction reference must be at least 4 characters')
-    .max(80),
-  payerPhone: z.string().trim().max(40).optional().nullable(),
-  slipImage: slipDataUrlSchema.optional().nullable(),
-  notes: z.string().trim().max(400).optional().nullable(),
-});
+export const submitSubscriptionRequestSchema = z
+  .object({
+    requestType: z.enum(['PLAN_UPGRADE', 'ADDON']).default('PLAN_UPGRADE'),
+    targetPlanCode: z.string().trim().min(1, 'Plan is required').max(30),
+    billingCycle: z.enum(['MONTHLY', 'YEARLY']),
+    extraUserQty: z.coerce.number().int().min(0).max(100).default(0),
+    extraBranchQty: z.coerce.number().int().min(0).max(50).default(0),
+    paymentProvider: z.enum(['KBZPAY', 'WAVEPAY', 'BANK_TRANSFER']),
+    transactionRef: z
+      .string()
+      .trim()
+      .min(4, 'Transaction reference must be at least 4 characters')
+      .max(80),
+    payerPhone: z.string().trim().max(40).optional().nullable(),
+    slipImage: slipDataUrlSchema.optional().nullable(),
+    notes: z.string().trim().max(400).optional().nullable(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.requestType === 'ADDON' && data.extraUserQty + data.extraBranchQty < 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['extraUserQty'],
+        message: 'Select at least 1 extra staff user or 1 extra store branch',
+      });
+    }
+  });
 
 export const redeemVoucherSchema = z.object({
   code: z

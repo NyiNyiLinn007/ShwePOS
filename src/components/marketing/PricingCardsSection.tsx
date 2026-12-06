@@ -6,13 +6,16 @@ import { useI18n } from '@/lib/i18n';
 import { formatCurrency } from '@/lib/utils';
 import {
   PLAN_FEATURE_DEFINITIONS,
+  computeYearlySavedMonths,
   isUnlimitedQuota,
+  type AddonPricingDTO,
   type PlanConfigDTO,
 } from '@/lib/planHelpers';
-import { Check, Sparkles, X } from '@/components/ui/Icons';
+import { Check, Sparkles, Store, Users, X } from '@/components/ui/Icons';
 
 interface PricingCardsSectionProps {
   plans: PlanConfigDTO[];
+  addonPricing?: AddonPricingDTO;
   trialDays: number;
   trialPlanCode: string;
   allowSelfRegistration?: boolean;
@@ -20,6 +23,7 @@ interface PricingCardsSectionProps {
 
 export function PricingCardsSection({
   plans,
+  addonPricing,
   trialDays,
   trialPlanCode,
   allowSelfRegistration = true,
@@ -27,11 +31,22 @@ export function PricingCardsSection({
   const { language, t } = useI18n();
   const [billingCycle, setBillingCycle] = useState<'MONTHLY' | 'YEARLY'>('MONTHLY');
 
-  const formatQuota = (val: number, unitEn: string, unitMm: string) => {
+  const firstPaidPlan = plans.find((p) => p.monthlyPriceMmk > 0 && p.yearlyPriceMmk > 0);
+  const savedMonths = firstPaidPlan
+    ? computeYearlySavedMonths(firstPaidPlan.monthlyPriceMmk, firstPaidPlan.yearlyPriceMmk)
+    : 2;
+
+  const formatQuota = (
+    val: number,
+    singularEn: string,
+    pluralEn: string,
+    unitMm: string
+  ) => {
     if (isUnlimitedQuota(val)) {
       return t('Unlimited', 'အကန့်အသတ်မရှိ');
     }
-    return `${val.toLocaleString()} ${language === 'mm' ? unitMm : unitEn}`;
+    const unit = language === 'mm' ? unitMm : val === 1 ? singularEn : pluralEn;
+    return `${val.toLocaleString()} ${unit}`;
   };
 
   return (
@@ -75,7 +90,11 @@ export function PricingCardsSection({
             className={`btn btn-sm ${billingCycle === 'YEARLY' ? 'btn-primary' : 'btn-secondary'}`}
             onClick={() => setBillingCycle('YEARLY')}
           >
-            {t('Yearly Billing (Save 2 Months)', 'နှစ်စဉ်ပေးချေမှု (၂ လစာ သက်သာ)')}
+            {savedMonths > 0
+              ? language === 'mm'
+                ? `နှစ်စဉ်ပေးချေမှု (${savedMonths} လစာ သက်သာ)`
+                : `Yearly Billing (Save ${savedMonths} Months)`
+              : t('Yearly Billing', 'နှစ်စဉ်ပေးချေမှု')}
           </button>
         </div>
       </div>
@@ -172,31 +191,37 @@ export function PricingCardsSection({
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span style={{ color: 'var(--text-muted)' }}>{t('Active Products', 'ကုန်ပစ္စည်း')}</span>
                   <strong style={{ fontVariantNumeric: 'tabular-nums' }}>
-                    {formatQuota(plan.maxProducts, 'items', 'မျိုး')}
+                    {formatQuota(plan.maxProducts, 'item', 'items', 'မျိုး')}
                   </strong>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span style={{ color: 'var(--text-muted)' }}>{t('Staff Users', 'ဝန်ထမ်း')}</span>
                   <strong style={{ fontVariantNumeric: 'tabular-nums' }}>
-                    {formatQuota(plan.maxUsers, 'users', 'ဦး')}
+                    {formatQuota(plan.maxUsers, 'user', 'users', 'ဦး')}
+                    {plan.code !== 'FREE' && !isUnlimitedQuota(plan.maxUsers)
+                      ? ` ${t('(+ Add-on)', '(+ ထပ်တိုးနိုင်)')}`
+                      : ''}
                   </strong>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span style={{ color: 'var(--text-muted)' }}>{t('Monthly Sales', 'လစဉ်ဘောင်ချာ')}</span>
                   <strong style={{ fontVariantNumeric: 'tabular-nums' }}>
-                    {formatQuota(plan.maxMonthlySales, 'bills/mo', 'စောင်/လ')}
+                    {formatQuota(plan.maxMonthlySales, 'bill/mo', 'bills/mo', 'စောင်/လ')}
                   </strong>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span style={{ color: 'var(--text-muted)' }}>{t('Store Branches', 'ဆိုင်ခွဲ')}</span>
                   <strong style={{ fontVariantNumeric: 'tabular-nums' }}>
-                    {formatQuota(plan.maxStores, 'stores', 'ဆိုင်')}
+                    {formatQuota(plan.maxStores, 'store', 'stores', 'ဆိုင်')}
+                    {plan.code !== 'FREE' && !isUnlimitedQuota(plan.maxStores)
+                      ? ` ${t('(+ Add-on)', '(+ ထပ်တိုးနိုင်)')}`
+                      : ''}
                   </strong>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span style={{ color: 'var(--text-muted)' }}>{t('Report History', 'အစီရင်ခံစာရက်')}</span>
                   <strong style={{ fontVariantNumeric: 'tabular-nums' }}>
-                    {formatQuota(plan.reportHistoryDays, 'days', 'ရက်')}
+                    {formatQuota(plan.reportHistoryDays, 'day', 'days', 'ရက်')}
                   </strong>
                 </div>
               </div>
@@ -239,6 +264,153 @@ export function PricingCardsSection({
           );
         })}
       </div>
+
+      {addonPricing && (addonPricing.extraUserMonthlyMmk > 0 || addonPricing.extraBranchMonthlyMmk > 0) && (
+        <div
+          className="glass-card"
+          style={{
+            marginTop: 24,
+            padding: 'var(--space-xl)',
+            border: '1px solid var(--border-default)',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 10,
+              marginBottom: 16,
+            }}
+          >
+            <div>
+              <h3 style={{ fontSize: '1.1rem', fontWeight: 800, margin: 0 }}>
+                {t('Flexible Add-Ons (Pay As You Grow)', 'လိုအပ်သလောက် ထပ်တိုးနိုင်သော Add-On များ')}
+              </h3>
+              <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 4 }}>
+                {t(
+                  'Available on Pro plan — add only the extra staff accounts or store branches your business needs.',
+                  'Pro Plan အသုံးပြုသူများအတွက် — သင့်ဆိုင်တွင် တကယ်လိုအပ်သည့် ဝန်ထမ်းဦးရေနှင့် ဆိုင်ခွဲအရေအတွက်အတိုင်းသာ ထပ်တိုးပေးချေနိုင်ပါသည်။'
+                )}
+              </p>
+            </div>
+            <span className="badge badge-primary">{t('Pro Plan Add-On', 'Pro Plan ထပ်တိုး')}</span>
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+              gap: 14,
+            }}
+          >
+            <div
+              style={{
+                padding: 'var(--space-md)',
+                borderRadius: 'var(--radius-md)',
+                background: 'var(--bg-tertiary)',
+                border: '1px solid var(--border-subtle)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 12,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div
+                  style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 'var(--radius-md)',
+                    background: 'var(--bg-secondary)',
+                    border: '1px solid var(--border-default)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: 'var(--primary)',
+                    flexShrink: 0,
+                  }}
+                >
+                  <Users size={18} strokeWidth={1.75} />
+                </div>
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>
+                    {t('+1 Extra Staff User', '+၁ ဝန်ထမ်းအကောင့် ထပ်တိုး')}
+                  </div>
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
+                    {t('Cashier, Manager, or Custom Role', 'ငွေကိုင်၊ မန်နေဂျာ သို့မဟုတ် စိတ်ကြိုက်ရာထူး')}
+                  </div>
+                </div>
+              </div>
+              <div style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                <div style={{ fontWeight: 800, fontSize: '1.05rem', color: 'var(--primary)' }}>
+                  {formatCurrency(
+                    billingCycle === 'YEARLY'
+                      ? addonPricing.extraUserYearlyMmk
+                      : addonPricing.extraUserMonthlyMmk
+                  )}
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  {billingCycle === 'YEARLY' ? t('per user / yr', 'တစ်ဦး / နှစ်') : t('per user / mo', 'တစ်ဦး / လ')}
+                </div>
+              </div>
+            </div>
+
+            <div
+              style={{
+                padding: 'var(--space-md)',
+                borderRadius: 'var(--radius-md)',
+                background: 'var(--bg-tertiary)',
+                border: '1px solid var(--border-subtle)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 12,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div
+                  style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 'var(--radius-md)',
+                    background: 'var(--bg-secondary)',
+                    border: '1px solid var(--border-default)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: 'var(--primary)',
+                    flexShrink: 0,
+                  }}
+                >
+                  <Store size={18} strokeWidth={1.75} />
+                </div>
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>
+                    {t('+1 Extra Store Branch', '+၁ ဆိုင်ခွဲ ထပ်တိုး')}
+                  </div>
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
+                    {t('Separate stock, shifts & reports per branch', 'ဆိုင်ခွဲအလိုက် လက်ကျန်၊ အဆိုင်းနှင့် စာရင်းသီးသန့်')}
+                  </div>
+                </div>
+              </div>
+              <div style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                <div style={{ fontWeight: 800, fontSize: '1.05rem', color: 'var(--primary)' }}>
+                  {formatCurrency(
+                    billingCycle === 'YEARLY'
+                      ? addonPricing.extraBranchYearlyMmk
+                      : addonPricing.extraBranchMonthlyMmk
+                  )}
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  {billingCycle === 'YEARLY' ? t('per branch / yr', 'တစ်ဆိုင် / နှစ်') : t('per branch / mo', 'တစ်ဆိုင် / လ')}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

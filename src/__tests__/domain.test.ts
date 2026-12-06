@@ -61,12 +61,20 @@ import {
   createQuotationSchema,
   createSaleSchema,
   isSafeImageUrl,
+  submitSubscriptionRequestSchema,
   updateCategorySchema,
   updateProductSchema,
   updatePromotionSchema,
   updateSaleStatusSchema,
   updateSupplierSchema,
 } from '@/lib/validations';
+import {
+  calculateBillingRequestAmount,
+  computeActiveAddonSlots,
+  computeEffectiveStoreQuotas,
+  computeNextAddonSlots,
+  computeYearlySavedMonths,
+} from '@/lib/planHelpers';
 import { computeNetSalePaymentLegs } from '@/services/reportService';
 import { isValidCsrfHeaders } from '@/lib/apiAuth';
 import { classifyApiRequest, isInternalNavigationUrl } from '@/lib/loadingTracker';
@@ -1464,5 +1472,134 @@ describe('Audit v2 Critical & High Regressions', () => {
     assert.match(htmlLabel40, /size:\s*40mm 30mm;\s*margin:\s*0mm;/);
 
     assert.equal(isPublicPath('/api/health'), true);
+  });
+
+  it('evaluates per-user & per-branch recurring add-on quotas, pricing, stacking, and Zod validation', () => {
+    const now = new Date('2026-12-06T00:00:00.000Z');
+    const in15d = new Date('2026-12-21T00:00:00.000Z');
+    const expired2dAgo = new Date('2026-12-04T00:00:00.000Z');
+    const expired10dAgo = new Date('2026-11-26T00:00:00.000Z');
+
+    // Paid-plan gate: FREE plan never gets active add-on slots
+    assert.deepEqual(
+      computeActiveAddonSlots({
+        effectivePlanCode: 'FREE',
+        extraUserSlots: 3,
+        extraUserSlotsEndsAt: in15d,
+        extraBranchSlots: 2,
+        extraBranchSlotsEndsAt: in15d,
+        gracePeriodDays: 3,
+        now,
+      }),
+      { activeExtraUserSlots: 0, activeExtraBranchSlots: 0 }
+    );
+
+    // PRO plan honors active & grace-window slots and drops expired slots past grace
+    const effective = computeEffectiveStoreQuotas({
+      baseQuotas: {
+        maxProducts: -1,
+        maxUsers: 1,
+        maxMonthlySales: -1,
+        maxStores: 1,
+        reportHistoryDays: -1,
+      },
+      effectivePlanCode: 'PRO',
+      extraUserSlots: 2,
+      extraUserSlotsEndsAt: expired2dAgo, // within 3-day grace
+      extraBranchSlots: 1,
+      extraBranchSlotsEndsAt: expired10dAgo, // past 3-day grace
+      gracePeriodDays: 3,
+      now,
+    });
+    assert.equal(effective.activeExtraUserSlots, 2);
+    assert.equal(effective.activeExtraBranchSlots, 0);
+    assert.equal(effective.quotas.maxUsers, 3);
+    assert.equal(effective.quotas.maxStores, 1);
+
+    // Billing calculator for bundled PLAN_UPGRADE & standalone ADDON
+    const addonPricing = {
+      extraUserMonthlyMmk: 5000,
+      extraUserYearlyMmk: 50000,
+      extraBranchMonthlyMmk: 15000,
+      extraBranchYearlyMmk: 150000,
+    };
+    assert.deepEqual(
+      calculateBillingRequestAmount({
+        requestType: 'PLAN_UPGRADE',
+        billingCycle: 'MONTHLY',
+        planMonthlyMmk: 25000,
+        planYearlyMmk: 250000,
+        addonPricing,
+        extraUserQty: 2,
+        extraBranchQty: 1,
+      }),
+      { basePlanMmk: 25000, extraUsersMmk: 10000, extraBranchesMmk: 15000, totalMmk: 50000 }
+    );
+    assert.deepEqual(
+      calculateBillingRequestAmount({
+        requestType: 'ADDON',
+        billingCycle: 'YEARLY',
+        planMonthlyMmk: 25000,
+        planYearlyMmk: 250000,
+        addonPricing,
+        extraUserQty: 3,
+        extraBranchQty: 1,
+      }),
+      { basePlanMmk: 0, extraUsersMmk: 150000, extraBranchesMmk: 150000, totalMmk: 300000 }
+    );
+
+    // Slot stacking vs plan-sync renewal
+    const stacked = computeNextAddonSlots({
+      existingSlots: 2,
+      existingEndsAt: in15d,
+      purchasedQty: 1,
+      durationDays: 30,
+      mode: 'STACK',
+      now,
+    });
+    assert.equal(stacked.slots, 3);
+    assert.equal(stacked.endsAt?.toISOString(), new Date(now.getTime() + 30 * 86_400_000).toISOString());
+
+    const synced = computeNextAddonSlots({
+      existingSlots: 2,
+      existingEndsAt: in15d,
+      purchasedQty: 2,
+      durationDays: 30,
+      mode: 'SYNC_WITH_PLAN',
+      planPeriodEnd: new Date(now.getTime() + 45 * 86_400_000),
+      now,
+    });
+    assert.equal(synced.slots, 2); // Renewal does not double active slots
+    assert.equal(synced.endsAt?.toISOString(), new Date(now.getTime() + 45 * 86_400_000).toISOString());
+
+    // Dynamic yearly savings months
+    assert.equal(computeYearlySavedMonths(25000, 250000), 2);
+    assert.equal(computeYearlySavedMonths(25000, 200000), 4);
+
+    // Schema validation for ADDON requests
+    assert.equal(
+      submitSubscriptionRequestSchema.safeParse({
+        requestType: 'ADDON',
+        targetPlanCode: 'PRO',
+        billingCycle: 'MONTHLY',
+        extraUserQty: 0,
+        extraBranchQty: 0,
+        paymentProvider: 'KBZPAY',
+        transactionRef: 'REF12345',
+      }).success,
+      false
+    );
+    assert.equal(
+      submitSubscriptionRequestSchema.safeParse({
+        requestType: 'ADDON',
+        targetPlanCode: 'PRO',
+        billingCycle: 'MONTHLY',
+        extraUserQty: 2,
+        extraBranchQty: 0,
+        paymentProvider: 'KBZPAY',
+        transactionRef: 'REF12345',
+      }).success,
+      true
+    );
   });
 });

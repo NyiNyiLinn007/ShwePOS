@@ -28,6 +28,10 @@ interface AdminStoreRow {
   currentPeriodStart: string | null;
   currentPeriodEnd: string | null;
   graceEndsAt: string | null;
+  extraUserSlots: number;
+  extraUserSlotsEndsAt: string | null;
+  extraBranchSlots: number;
+  extraBranchSlotsEndsAt: string | null;
   isActive: boolean;
   suspendedReason: string | null;
   createdAt: string;
@@ -87,6 +91,9 @@ export function AdminStoresTab({
   const [editPlan, setEditPlan] = useState('FREE');
   const [editStatus, setEditStatus] = useState('ACTIVE');
   const [extendDays, setExtendDays] = useState('');
+  const [editExtraUsers, setEditExtraUsers] = useState(0);
+  const [editExtraBranches, setEditExtraBranches] = useState(0);
+  const [extendAddonDays, setExtendAddonDays] = useState('');
   const [createGrantInvoice, setCreateGrantInvoice] = useState(true);
   const [suspendedReason, setSuspendedReason] = useState('');
   const [note, setNote] = useState('');
@@ -138,6 +145,9 @@ export function AdminStoresTab({
     setEditPlan(store.effectivePlanCode);
     setEditStatus(store.isActive ? store.effectiveStatus : 'SUSPENDED');
     setExtendDays('');
+    setEditExtraUsers(store.extraUserSlots ?? 0);
+    setEditExtraBranches(store.extraBranchSlots ?? 0);
+    setExtendAddonDays('');
     setCreateGrantInvoice(true);
     setSuspendedReason(store.suspendedReason ?? '');
     setNote('');
@@ -184,6 +194,16 @@ export function AdminStoresTab({
           if (Number.isFinite(parsedExtend) && parsedExtend > 0 && editPlan !== 'FREE') {
             payload.extendDays = parsedExtend;
             payload.createGrantInvoice = createGrantInvoice;
+          }
+          if (editExtraUsers !== (editing.extraUserSlots ?? 0)) {
+            payload.extraUserSlots = Math.max(0, editExtraUsers);
+          }
+          if (editExtraBranches !== (editing.extraBranchSlots ?? 0)) {
+            payload.extraBranchSlots = Math.max(0, editExtraBranches);
+          }
+          const parsedAddonDays = Number.parseInt(extendAddonDays, 10);
+          if (Number.isFinite(parsedAddonDays) && parsedAddonDays > 0) {
+            payload.extendAddonDays = parsedAddonDays;
           }
         }
       }
@@ -345,6 +365,16 @@ export function AdminStoresTab({
                           <span className={`badge ${statusBadge(s.effectiveStatus)}`}>
                             {s.effectiveStatus}
                           </span>
+                          {(s.extraUserSlots > 0 || s.extraBranchSlots > 0) && (
+                            <span className="badge badge-primary" style={{ fontSize: 10 }}>
+                              {[
+                                s.extraUserSlots > 0 ? `+${s.extraUserSlots}u` : null,
+                                s.extraBranchSlots > 0 ? `+${s.extraBranchSlots}b` : null,
+                              ]
+                                .filter(Boolean)
+                                .join(' ')}
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td style={{ fontSize: 'var(--text-xs)', fontVariantNumeric: 'tabular-nums' }}>
@@ -502,6 +532,46 @@ export function AdminStoresTab({
                     {t('Record Admin Grant invoice in billing ledger', 'Admin Grant ပြေစာ မှတ်တမ်းတင်မည်')}
                   </label>
                 )}
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 'var(--space-sm)' }}>
+                <div className="input-group">
+                  <label className="input-label">{t('Extra Users', 'ဝန်ထမ်းအပို')}</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={500}
+                    className="input"
+                    style={{ fontFamily: 'var(--font-mono)' }}
+                    value={editExtraUsers}
+                    onChange={(e) => setEditExtraUsers(Math.max(0, Number(e.target.value) || 0))}
+                  />
+                </div>
+                <div className="input-group">
+                  <label className="input-label">{t('Extra Branches', 'ဆိုင်ခွဲအပို')}</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={200}
+                    className="input"
+                    style={{ fontFamily: 'var(--font-mono)' }}
+                    value={editExtraBranches}
+                    onChange={(e) => setEditExtraBranches(Math.max(0, Number(e.target.value) || 0))}
+                  />
+                </div>
+                <div className="input-group">
+                  <label className="input-label">{t('Add-On +Days', 'Add-On +ရက်')}</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={3650}
+                    className="input"
+                    style={{ fontFamily: 'var(--font-mono)' }}
+                    placeholder="30"
+                    value={extendAddonDays}
+                    onChange={(e) => setExtendAddonDays(e.target.value)}
+                  />
+                </div>
               </div>
 
               {(editStatus === 'SUSPENDED' || !editing.isActive) && (

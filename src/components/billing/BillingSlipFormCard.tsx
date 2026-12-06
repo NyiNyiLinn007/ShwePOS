@@ -5,8 +5,13 @@ import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/contexts/ToastContext';
 import { resizeImageToDataUrl } from '@/lib/image';
 import { formatCurrency } from '@/lib/utils';
-import type { PlanConfigDTO } from '@/lib/planHelpers';
-import { CheckCircle2, Sparkles, Upload, X, ZoomIn } from '@/components/ui/Icons';
+import {
+  calculateBillingRequestAmount,
+  computeYearlySavedMonths,
+  type AddonPricingDTO,
+  type PlanConfigDTO,
+} from '@/lib/planHelpers';
+import { CheckCircle2, Sparkles, Store, Upload, Users, X, ZoomIn } from '@/components/ui/Icons';
 import {
   getSlipSubmitErrorMessage,
   type BillingPaymentConfig,
@@ -15,8 +20,10 @@ import { BillingPaymentAccountBox } from '@/components/billing/BillingPaymentAcc
 
 interface BillingSlipFormCardProps {
   storePlanCode: string;
+  effectivePlanCode: string;
   paidPlans: PlanConfigDTO[];
   selectablePaidPlans: PlanConfigDTO[];
+  addonPricing: AddonPricingDTO;
   isIndefiniteActivePaid: boolean;
   reachedPendingLimit: boolean;
   paymentConfig: BillingPaymentConfig;
@@ -26,8 +33,10 @@ interface BillingSlipFormCardProps {
 
 export function BillingSlipFormCard({
   storePlanCode,
+  effectivePlanCode,
   paidPlans,
   selectablePaidPlans,
+  addonPricing,
   isIndefiniteActivePaid,
   reachedPendingLimit,
   paymentConfig,
@@ -37,10 +46,16 @@ export function BillingSlipFormCard({
   const { language, t } = useI18n();
   const { addToast } = useToast();
 
+  const isPaidActive = effectivePlanCode !== 'FREE';
+  const [requestType, setRequestType] = useState<'PLAN_UPGRADE' | 'ADDON'>(
+    isIndefiniteActivePaid && selectablePaidPlans.length === 0 ? 'ADDON' : 'PLAN_UPGRADE'
+  );
   const [targetPlanCode, setTargetPlanCode] = useState(
     selectablePaidPlans[0]?.code ?? paidPlans[0]?.code ?? 'PRO'
   );
   const [billingCycle, setBillingCycle] = useState<'MONTHLY' | 'YEARLY'>('MONTHLY');
+  const [extraUserQty, setExtraUserQty] = useState(0);
+  const [extraBranchQty, setExtraBranchQty] = useState(0);
   const [paymentProvider, setPaymentProvider] = useState<'KBZPAY' | 'WAVEPAY' | 'BANK_TRANSFER'>('KBZPAY');
   const [transactionRef, setTransactionRef] = useState('');
   const [payerPhone, setPayerPhone] = useState('');
@@ -50,11 +65,26 @@ export function BillingSlipFormCard({
 
   const selectedPlanObj =
     selectablePaidPlans.find((p) => p.code === targetPlanCode) ?? selectablePaidPlans[0];
-  const payableMmk = selectedPlanObj
-    ? billingCycle === 'YEARLY'
-      ? selectedPlanObj.yearlyPriceMmk
-      : selectedPlanObj.monthlyPriceMmk
-    : 0;
+  const savedMonths = selectedPlanObj
+    ? computeYearlySavedMonths(selectedPlanObj.monthlyPriceMmk, selectedPlanObj.yearlyPriceMmk)
+    : 2;
+
+  const breakdown = calculateBillingRequestAmount({
+    requestType,
+    billingCycle,
+    planMonthlyMmk: selectedPlanObj?.monthlyPriceMmk ?? 0,
+    planYearlyMmk: selectedPlanObj?.yearlyPriceMmk ?? 0,
+    addonPricing,
+    extraUserQty,
+    extraBranchQty,
+  });
+  const payableMmk = breakdown.totalMmk;
+  const userUnitPrice =
+    billingCycle === 'YEARLY' ? addonPricing.extraUserYearlyMmk : addonPricing.extraUserMonthlyMmk;
+  const branchUnitPrice =
+    billingCycle === 'YEARLY'
+      ? addonPricing.extraBranchYearlyMmk
+      : addonPricing.extraBranchMonthlyMmk;
 
   async function handleSlipFile(file?: File) {
     if (!file) return;
@@ -78,8 +108,15 @@ export function BillingSlipFormCard({
       return;
     }
 
-    if (!selectedPlanObj) {
+    if (requestType === 'PLAN_UPGRADE' && !selectedPlanObj) {
       addToast(t('No paid plan is currently available', 'ရွေးချယ်နိုင်သော Paid Plan မရှိသေးပါ'), 'error');
+      return;
+    }
+    if (requestType === 'ADDON' && extraUserQty + extraBranchQty < 1) {
+      addToast(
+        t('Select at least 1 extra staff user or 1 extra branch', 'ဝန်ထမ်းအပို သို့မဟုတ် ဆိုင်ခွဲအပို အနည်းဆုံး ၁ ခု ရွေးချယ်ပါ'),
+        'error'
+      );
       return;
     }
 
@@ -89,8 +126,14 @@ export function BillingSlipFormCard({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          targetPlanCode: selectedPlanObj.code,
+          requestType,
+          targetPlanCode:
+            requestType === 'ADDON'
+              ? effectivePlanCode
+              : (selectedPlanObj?.code ?? 'PRO'),
           billingCycle,
+          extraUserQty,
+          extraBranchQty,
           paymentProvider,
           transactionRef: transactionRef.trim(),
           payerPhone: payerPhone.trim() || null,
@@ -106,8 +149,8 @@ export function BillingSlipFormCard({
 
       addToast(
         t(
-          'Payment slip submitted! Our team will review and activate your plan shortly.',
-          'ငွေလွှဲဘောင်ချာ တင်သွင်းပြီးပါပြီ! စစ်ဆေးအတည်ပြုပြီးသည်နှင့် Plan အလိုအလျောက် ပွင့်လာပါမည်။'
+          'Payment slip submitted! Our team will review and activate your plan/add-ons shortly.',
+          'ငွေလွှဲဘောင်ချာ တင်သွင်းပြီးပါပြီ! စစ်ဆေးအတည်ပြုပြီးသည်နှင့် Plan/Add-On ချက်ချင်းပွင့်လာပါမည်။'
         ),
         'success'
       );
@@ -115,6 +158,8 @@ export function BillingSlipFormCard({
       setPayerPhone('');
       setSlipImage('');
       setNotes('');
+      setExtraUserQty(0);
+      setExtraBranchQty(0);
       await onSubmitted();
     } catch {
       addToast(t('Network error submitting payment slip', 'ကွန်ရက်ချို့ယွင်းမှု ဖြစ်ပွားပါသည်'), 'error');
@@ -149,7 +194,46 @@ export function BillingSlipFormCard({
         </p>
       </div>
 
-      {selectablePaidPlans.length === 0 ? (
+      {/* Mode Toggle: Plan Upgrade/Renew vs Standalone Extra Users/Branches Add-On */}
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        <button
+          type="button"
+          className={`btn btn-sm ${requestType === 'PLAN_UPGRADE' ? 'btn-primary' : 'btn-secondary'}`}
+          onClick={() => setRequestType('PLAN_UPGRADE')}
+        >
+          {t('Plan Upgrade / Renew', 'Plan အဆင့်မြှင့် / သက်တမ်းတိုး')}
+        </button>
+        <button
+          type="button"
+          className={`btn btn-sm ${requestType === 'ADDON' ? 'btn-primary' : 'btn-secondary'}`}
+          onClick={() => {
+            setRequestType('ADDON');
+            if (extraUserQty === 0 && extraBranchQty === 0) {
+              setExtraUserQty(1);
+            }
+          }}
+        >
+          {t('+ Extra Users / Branches', '+ ဝန်ထမ်း / ဆိုင်ခွဲ ထပ်တိုး')}
+        </button>
+      </div>
+
+      {requestType === 'ADDON' && !isPaidActive ? (
+        <div
+          style={{
+            padding: 'var(--space-md)',
+            borderRadius: 'var(--radius-md)',
+            background: 'var(--warning-light)',
+            border: '1px solid color-mix(in srgb, var(--warning) 40%, var(--border-default))',
+            color: 'var(--warning)',
+            fontSize: 'var(--text-sm)',
+          }}
+        >
+          {t(
+            'Extra staff users and extra store branches require an active Paid Plan (PRO). Switch to "Plan Upgrade / Renew" to upgrade to PRO and include add-ons together.',
+            'ဝန်ထမ်းအပိုနှင့် ဆိုင်ခွဲအပို ဝယ်ယူရန် Paid Plan (PRO) အရင် လိုအပ်ပါသည်။ "Plan အဆင့်မြှင့် / သက်တမ်းတိုး" တွင် PRO နှင့်အတူ တစ်ခါတည်း ထပ်တိုးဝယ်ယူနိုင်ပါသည်။'
+          )}
+        </div>
+      ) : requestType === 'PLAN_UPGRADE' && selectablePaidPlans.length === 0 ? (
         <div
           style={{
             padding: 'var(--space-md)',
@@ -167,30 +251,32 @@ export function BillingSlipFormCard({
           <span>
             {isIndefiniteActivePaid
               ? t(
-                  `Your store is already on the highest available indefinite ${storePlanCode} plan — no renewal payment is required.`,
-                  `သင့်ဆိုင်သည် အမြင့်ဆုံး သက်တမ်းကန့်သတ်ချက်မရှိ ${storePlanCode} Plan ဖြစ်နေပြီးဖြစ်၍ ထပ်မံငွေပေးချေရန် မလိုအပ်ပါ။`
+                  `Your store is already on an indefinite ${storePlanCode} plan. Use "+ Extra Users / Branches" above if you need more staff or branches.`,
+                  `သင့်ဆိုင်သည် သက်တမ်းကန့်သတ်ချက်မရှိ ${storePlanCode} Plan ဖြစ်နေပြီးဖြစ်ပါသည်။ ဝန်ထမ်း/ဆိုင်ခွဲ ထပ်တိုးလိုပါက အထက်ပါ "+ ဝန်ထမ်း / ဆိုင်ခွဲ ထပ်တိုး" ကို ရွေးပါ။`
                 )
               : t('No paid plans are currently available.', 'လက်ရှိ ရွေးချယ်နိုင်သော Paid Plan မရှိသေးပါ။')}
           </span>
         </div>
       ) : (
         <>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-sm)' }}>
-            <div className="input-group">
-              <label className="input-label">{t('Select Plan', 'Plan ရွေးပါ')}</label>
-              <select
-                className="input"
-                value={selectedPlanObj?.code ?? ''}
-                onChange={(e) => setTargetPlanCode(e.target.value)}
-                disabled={selectablePaidPlans.length === 0}
-              >
-                {selectablePaidPlans.map((p) => (
-                  <option key={p.code} value={p.code}>
-                    {language === 'mm' ? p.nameMm : p.nameEn} ({p.code})
-                  </option>
-                ))}
-              </select>
-            </div>
+          <div style={{ display: 'grid', gridTemplateColumns: requestType === 'PLAN_UPGRADE' ? '1fr 1fr' : '1fr', gap: 'var(--space-sm)' }}>
+            {requestType === 'PLAN_UPGRADE' && (
+              <div className="input-group">
+                <label className="input-label">{t('Select Plan', 'Plan ရွေးပါ')}</label>
+                <select
+                  className="input"
+                  value={selectedPlanObj?.code ?? ''}
+                  onChange={(e) => setTargetPlanCode(e.target.value)}
+                  disabled={selectablePaidPlans.length === 0}
+                >
+                  {selectablePaidPlans.map((p) => (
+                    <option key={p.code} value={p.code}>
+                      {language === 'mm' ? p.nameMm : p.nameEn} ({p.code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div className="input-group">
               <label className="input-label">{t('Billing Cycle', 'ပေးချေမှုကာလ')}</label>
@@ -200,8 +286,49 @@ export function BillingSlipFormCard({
                 onChange={(e) => setBillingCycle(e.target.value as 'MONTHLY' | 'YEARLY')}
               >
                 <option value="MONTHLY">{t('Monthly (30 Days)', 'လစဉ် (၃၀ ရက်)')}</option>
-                <option value="YEARLY">{t('Yearly (365 Days • Save 2 Months)', 'နှစ်စဉ် (၃၆၅ ရက် • ၂ လစာ သက်သာ)')}</option>
+                <option value="YEARLY">
+                  {savedMonths > 0
+                    ? language === 'mm'
+                      ? `နှစ်စဉ် (၃၆၅ ရက် • ${savedMonths} လစာ သက်သာ)`
+                      : `Yearly (365 Days • Save ${savedMonths} Months)`
+                    : t('Yearly (365 Days)', 'နှစ်စဉ် (၃၆၅ ရက်)')}
+                </option>
               </select>
+            </div>
+          </div>
+
+          {/* Extra User & Extra Branch Add-On Selectors */}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-sm)' }}>
+            <div className="input-group">
+              <label className="input-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <Users size={13} />
+                {t('Extra Staff Users', 'ဝန်ထမ်းအပို')} ({formatCurrency(userUnitPrice)})
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                className="input"
+                style={{ fontFamily: 'var(--font-mono)' }}
+                value={extraUserQty}
+                onChange={(e) => setExtraUserQty(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
+              />
+            </div>
+
+            <div className="input-group">
+              <label className="input-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <Store size={13} />
+                {t('Extra Branches', 'ဆိုင်ခွဲအပို')} ({formatCurrency(branchUnitPrice)})
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={50}
+                className="input"
+                style={{ fontFamily: 'var(--font-mono)' }}
+                value={extraBranchQty}
+                onChange={(e) => setExtraBranchQty(Math.max(0, Math.min(50, Number(e.target.value) || 0)))}
+              />
             </div>
           </div>
 
@@ -212,16 +339,40 @@ export function BillingSlipFormCard({
               background: 'color-mix(in srgb, var(--primary) 10%, var(--bg-tertiary))',
               border: '1px solid color-mix(in srgb, var(--primary) 35%, var(--border-default))',
               display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
+              flexDirection: 'column',
+              gap: 4,
             }}
           >
-            <span style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>
-              {t('Amount Payable', 'ပေးချေရမည့် ပမာဏ')}
-            </span>
-            <strong style={{ fontSize: '1.2rem', fontVariantNumeric: 'tabular-nums', color: 'var(--primary)' }}>
-              {formatCurrency(payableMmk)}
-            </strong>
+            {(extraUserQty > 0 || extraBranchQty > 0) && (
+              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: 2 }}>
+                {breakdown.basePlanMmk > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>{selectedPlanObj?.code} ({billingCycle})</span>
+                    <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(breakdown.basePlanMmk)}</span>
+                  </div>
+                )}
+                {extraUserQty > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>+{extraUserQty} {t('Extra Users', 'ဝန်ထမ်းအပို')}</span>
+                    <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(breakdown.extraUsersMmk)}</span>
+                  </div>
+                )}
+                {extraBranchQty > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>+{extraBranchQty} {t('Extra Branches', 'ဆိုင်ခွဲအပို')}</span>
+                    <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(breakdown.extraBranchesMmk)}</span>
+                  </div>
+                )}
+              </div>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>
+                {t('Amount Payable', 'ပေးချေရမည့် ပမာဏ')}
+              </span>
+              <strong style={{ fontSize: '1.2rem', fontVariantNumeric: 'tabular-nums', color: 'var(--primary)' }}>
+                {formatCurrency(payableMmk)}
+              </strong>
+            </div>
           </div>
 
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>

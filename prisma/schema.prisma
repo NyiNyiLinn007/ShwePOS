@@ -12,7 +12,7 @@ datasource db {
 // ============================================================================
 
 model PlanConfig {
-  code              String   @id // FREE, PRO, BUSINESS
+  code              String   @id // FREE, PRO
   nameEn            String
   nameMm            String
   descriptionEn     String?
@@ -42,6 +42,10 @@ model PlatformConfig {
   defaultTrialPlanCode     String   @default("PRO")
   defaultTrialDays         Int      @default(14)
   gracePeriodDays          Int      @default(3)
+  extraUserMonthlyMmk      Decimal  @default(5000) @db.Decimal(18, 2)
+  extraUserYearlyMmk       Decimal  @default(50000) @db.Decimal(18, 2)
+  extraBranchMonthlyMmk    Decimal  @default(15000) @db.Decimal(18, 2)
+  extraBranchYearlyMmk     Decimal  @default(150000) @db.Decimal(18, 2)
   kbzPayName               String?
   kbzPayPhone              String?
   kbzPayQrImage            String?
@@ -73,6 +77,10 @@ model Store {
   currentPeriodStart  DateTime?
   currentPeriodEnd    DateTime?
   graceEndsAt         DateTime?
+  extraUserSlots      Int       @default(0)
+  extraUserSlotsEndsAt DateTime?
+  extraBranchSlots    Int       @default(0)
+  extraBranchSlotsEndsAt DateTime?
   onboardingCompleted Boolean   @default(false)
   hasDemoData         Boolean   @default(false)
   isActive            Boolean   @default(true)
@@ -156,8 +164,11 @@ model SubscriptionRequest {
   id                String    @id @default(cuid())
   storeId           String
   submittedByUserId String
+  requestType       String    @default("PLAN_UPGRADE") // PLAN_UPGRADE, ADDON
   targetPlanCode    String
   billingCycle      String    // MONTHLY, YEARLY
+  extraUserQty      Int       @default(0)
+  extraBranchQty    Int       @default(0)
   amountMmk         Decimal   @db.Decimal(18, 2)
   paymentProvider   String    // KBZPAY, WAVEPAY, BANK_TRANSFER
   transactionRef    String
@@ -184,11 +195,14 @@ model SubscriptionRequest {
 
 model SubscriptionInvoice {
   id            String   @id @default(cuid())
-  invoiceNumber String   @unique
-  storeId       String
-  planCode      String
-  billingCycle  String   // MONTHLY, YEARLY, VOUCHER, CUSTOM
-  amountMmk     Decimal  @db.Decimal(18, 2)
+  invoiceNumber  String   @unique
+  storeId        String
+  requestType    String   @default("PLAN_UPGRADE") // PLAN_UPGRADE, ADDON
+  planCode       String
+  billingCycle   String   // MONTHLY, YEARLY, VOUCHER, CUSTOM
+  extraUserQty   Int      @default(0)
+  extraBranchQty Int      @default(0)
+  amountMmk      Decimal  @db.Decimal(18, 2)
   sourceType    String   // SLIP_APPROVAL, VOUCHER, ADMIN_GRANT
   sourceRefId   String?
   periodStart   DateTime

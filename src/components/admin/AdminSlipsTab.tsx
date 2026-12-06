@@ -22,8 +22,11 @@ interface AdminSlipRow {
   storeSubscriptionStatus?: string;
   storeIsActive?: boolean;
   storeSuspendedReason?: string | null;
+  requestType?: string;
   targetPlanCode: string;
   billingCycle: string;
+  extraUserQty?: number;
+  extraBranchQty?: number;
   amountMmk: number;
   paymentProvider: string;
   transactionRef: string;
@@ -207,9 +210,23 @@ export function AdminSlipsTab({ onSlipReviewed }: AdminSlipsTabProps) {
                       </td>
                       <td>
                         <div>
-                          <span className="badge badge-primary">{s.targetPlanCode}</span>{' '}
+                          {s.requestType === 'ADDON' ? (
+                            <span className="badge badge-primary">ADD-ON</span>
+                          ) : (
+                            <span className="badge badge-primary">{s.targetPlanCode}</span>
+                          )}{' '}
                           <span style={{ fontSize: 'var(--text-xs)' }}>{s.billingCycle}</span>
                         </div>
+                        {((s.extraUserQty ?? 0) > 0 || (s.extraBranchQty ?? 0) > 0) && (
+                          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--primary)', marginTop: 2 }}>
+                            {[
+                              (s.extraUserQty ?? 0) > 0 ? `+${s.extraUserQty} ${t('Users', 'ဝန်ထမ်း')}` : null,
+                              (s.extraBranchQty ?? 0) > 0 ? `+${s.extraBranchQty} ${t('Branches', 'ဆိုင်ခွဲ')}` : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' • ')}
+                          </div>
+                        )}
                         <div style={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums', marginTop: 2 }}>
                           {formatCurrency(s.amountMmk)}
                         </div>

@@ -39,7 +39,23 @@ export interface PlanConfigDTO {
   updatedAt: string;
 }
 
-export interface PlatformConfigDTO {
+export interface AddonPricingDTO {
+  extraUserMonthlyMmk: number;
+  extraUserYearlyMmk: number;
+  extraBranchMonthlyMmk: number;
+  extraBranchYearlyMmk: number;
+}
+
+export interface StoreAddonSlots {
+  extraUserSlots: number;
+  extraUserSlotsEndsAt: string | null;
+  extraBranchSlots: number;
+  extraBranchSlotsEndsAt: string | null;
+  activeExtraUserSlots: number;
+  activeExtraBranchSlots: number;
+}
+
+export interface PlatformConfigDTO extends AddonPricingDTO {
   id: string;
   defaultTrialPlanCode: string;
   defaultTrialDays: number;
@@ -68,7 +84,7 @@ export interface PlanFeatureDefinition {
   labelMm: string;
   descriptionEn: string;
   descriptionMm: string;
-  recommendedPlan: 'PRO' | 'BUSINESS';
+  recommendedPlan: 'PRO';
 }
 
 export const PLAN_FEATURE_DEFINITIONS: readonly PlanFeatureDefinition[] = [
@@ -573,4 +589,201 @@ export function computeNextSubscriptionPeriod(params: {
   const periodEnd = new Date(periodStart.getTime() + durationDays * 24 * 60 * 60 * 1000);
   return { periodStart, periodEnd };
 }
+
+/**
+ * Evaluates active recurring extra-user & extra-branch add-on slots.
+ * Enforces paid-plan requirement: stores on FREE (or expired back to FREE) get 0 active add-ons.
+ */
+export function computeActiveAddonSlots(params: {
+  effectivePlanCode: string;
+  extraUserSlots: number;
+  extraUserSlotsEndsAt: Date | string | null;
+  extraBranchSlots: number;
+  extraBranchSlotsEndsAt: Date | string | null;
+  gracePeriodDays?: number;
+  now?: Date;
+}): { activeExtraUserSlots: number; activeExtraBranchSlots: number } {
+  const {
+    effectivePlanCode,
+    extraUserSlots,
+    extraUserSlotsEndsAt,
+    extraBranchSlots,
+    extraBranchSlotsEndsAt,
+    gracePeriodDays = 0,
+    now = new Date(),
+  } = params;
+
+  if (effectivePlanCode.trim().toUpperCase() === 'FREE') {
+    return { activeExtraUserSlots: 0, activeExtraBranchSlots: 0 };
+  }
+
+  const safeGraceMs = Math.max(0, Math.floor(gracePeriodDays)) * 86_400_000;
+  const isSlotActive = (count: number, endsAt: Date | string | null): boolean => {
+    if (!Number.isFinite(count) || count <= 0) return false;
+    if (!endsAt) return true; // Indefinite admin-granted slot
+    const endDate = typeof endsAt === 'string' ? new Date(endsAt) : endsAt;
+    if (Number.isNaN(endDate.getTime())) return false;
+    return endDate.getTime() + safeGraceMs >= now.getTime();
+  };
+
+  return {
+    activeExtraUserSlots: isSlotActive(extraUserSlots, extraUserSlotsEndsAt)
+      ? Math.max(0, Math.floor(extraUserSlots))
+      : 0,
+    activeExtraBranchSlots: isSlotActive(extraBranchSlots, extraBranchSlotsEndsAt)
+      ? Math.max(0, Math.floor(extraBranchSlots))
+      : 0,
+  };
+}
+
+/**
+ * Combines base plan quotas with active paid extra-user & extra-branch add-on slots.
+ */
+export function computeEffectiveStoreQuotas(params: {
+  baseQuotas: PlanQuotas;
+  effectivePlanCode: string;
+  extraUserSlots: number;
+  extraUserSlotsEndsAt: Date | string | null;
+  extraBranchSlots: number;
+  extraBranchSlotsEndsAt: Date | string | null;
+  gracePeriodDays?: number;
+  now?: Date;
+}): { quotas: PlanQuotas; activeExtraUserSlots: number; activeExtraBranchSlots: number } {
+  const { activeExtraUserSlots, activeExtraBranchSlots } = computeActiveAddonSlots({
+    effectivePlanCode: params.effectivePlanCode,
+    extraUserSlots: params.extraUserSlots,
+    extraUserSlotsEndsAt: params.extraUserSlotsEndsAt,
+    extraBranchSlots: params.extraBranchSlots,
+    extraBranchSlotsEndsAt: params.extraBranchSlotsEndsAt,
+    gracePeriodDays: params.gracePeriodDays,
+    now: params.now,
+  });
+
+  const quotas: PlanQuotas = {
+    ...params.baseQuotas,
+    maxUsers: isUnlimitedQuota(params.baseQuotas.maxUsers)
+      ? -1
+      : params.baseQuotas.maxUsers + activeExtraUserSlots,
+    maxStores: isUnlimitedQuota(params.baseQuotas.maxStores)
+      ? -1
+      : params.baseQuotas.maxStores + activeExtraBranchSlots,
+  };
+
+  return { quotas, activeExtraUserSlots, activeExtraBranchSlots };
+}
+
+/**
+ * Authoritative deterministic billing calculator for both PLAN_UPGRADE (with optional add-ons)
+ * and standalone ADDON payment requests.
+ */
+export function calculateBillingRequestAmount(params: {
+  requestType: 'PLAN_UPGRADE' | 'ADDON';
+  billingCycle: 'MONTHLY' | 'YEARLY';
+  planMonthlyMmk: number;
+  planYearlyMmk: number;
+  addonPricing: AddonPricingDTO;
+  extraUserQty: number;
+  extraBranchQty: number;
+}): {
+  basePlanMmk: number;
+  extraUsersMmk: number;
+  extraBranchesMmk: number;
+  totalMmk: number;
+} {
+  const isYearly = params.billingCycle === 'YEARLY';
+  const safeUsers = Math.max(0, Math.floor(params.extraUserQty || 0));
+  const safeBranches = Math.max(0, Math.floor(params.extraBranchQty || 0));
+
+  const basePlanMmk =
+    params.requestType === 'PLAN_UPGRADE'
+      ? Math.max(0, isYearly ? params.planYearlyMmk : params.planMonthlyMmk)
+      : 0;
+  const userUnit = Math.max(
+    0,
+    isYearly ? params.addonPricing.extraUserYearlyMmk : params.addonPricing.extraUserMonthlyMmk
+  );
+  const branchUnit = Math.max(
+    0,
+    isYearly ? params.addonPricing.extraBranchYearlyMmk : params.addonPricing.extraBranchMonthlyMmk
+  );
+
+  const extraUsersMmk = safeUsers * userUnit;
+  const extraBranchesMmk = safeBranches * branchUnit;
+  return {
+    basePlanMmk,
+    extraUsersMmk,
+    extraBranchesMmk,
+    totalMmk: basePlanMmk + extraUsersMmk + extraBranchesMmk,
+  };
+}
+
+/**
+ * Computes next recurring add-on slot count and expiry date when approving a slip.
+ * - STACK (standalone ADDON purchase): adds new slots to active slots and guarantees at least
+ *   durationDays from now without shortening any longer existing expiry.
+ * - SYNC_WITH_PLAN (PLAN_UPGRADE with bundled add-ons): keeps max(existingActive, qty) so
+ *   renewing a plan + same add-on count does not accidentally double slots, aligned with periodEnd.
+ */
+export function computeNextAddonSlots(params: {
+  existingSlots: number;
+  existingEndsAt: Date | null;
+  purchasedQty: number;
+  durationDays: number;
+  mode: 'STACK' | 'SYNC_WITH_PLAN';
+  planPeriodEnd?: Date | null;
+  now?: Date;
+}): { slots: number; endsAt: Date | null } {
+  const {
+    existingSlots,
+    existingEndsAt,
+    purchasedQty,
+    durationDays,
+    mode,
+    planPeriodEnd = null,
+    now = new Date(),
+  } = params;
+
+  const qty = Math.max(0, Math.floor(purchasedQty));
+  if (qty === 0) {
+    return { slots: existingSlots, endsAt: existingEndsAt };
+  }
+
+  const isExistingActive =
+    existingSlots > 0 && (!existingEndsAt || existingEndsAt.getTime() > now.getTime());
+  const minNewEnd = new Date(now.getTime() + durationDays * 86_400_000);
+
+  if (mode === 'SYNC_WITH_PLAN') {
+    const targetEnd = planPeriodEnd && planPeriodEnd.getTime() > minNewEnd.getTime()
+      ? planPeriodEnd
+      : minNewEnd;
+    const endsAt =
+      isExistingActive && existingEndsAt && existingEndsAt.getTime() > targetEnd.getTime()
+        ? existingEndsAt
+        : targetEnd;
+    return {
+      slots: isExistingActive ? Math.max(existingSlots, qty) : qty,
+      endsAt,
+    };
+  }
+
+  // STACK mode (standalone ADDON purchase)
+  const nextSlots = isExistingActive ? existingSlots + qty : qty;
+  const endsAt =
+    isExistingActive && existingEndsAt && existingEndsAt.getTime() > minNewEnd.getTime()
+      ? existingEndsAt
+      : minNewEnd;
+
+  return { slots: nextSlots, endsAt };
+}
+
+/**
+ * Computes how many monthly fees are saved by paying yearly (e.g., 25,000*12=300,000 vs 250,000 => 2 months).
+ */
+export function computeYearlySavedMonths(monthlyPriceMmk: number, yearlyPriceMmk: number): number {
+  if (monthlyPriceMmk <= 0 || yearlyPriceMmk <= 0) return 0;
+  const fullYear = monthlyPriceMmk * 12;
+  if (yearlyPriceMmk >= fullYear) return 0;
+  return Math.round((fullYear - yearlyPriceMmk) / monthlyPriceMmk);
+}
+
 

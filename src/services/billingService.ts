@@ -4,12 +4,15 @@ import prisma from '@/lib/prisma';
 import { ApiError, type AuthUser } from '@/lib/apiAuth';
 import { toNumber } from '@/lib/number';
 import {
+  calculateBillingRequestAmount,
+  computeNextAddonSlots,
   computeNextSubscriptionPeriod,
   getAllPlanConfigs,
   getPlatformConfig,
   getStoreUsageSummary,
   syncMultiBranchSiblingStores,
 } from '@/lib/plans';
+import { computeEffectivePlanCode } from '@/lib/permissions';
 import { getMyanmarDateCompact, parseMyanmarDateBoundary } from '@/lib/utils';
 import { logAudit } from '@/services/auditService';
 import { logPlatformAudit } from '@/services/platformAdminService';
@@ -173,9 +176,16 @@ export async function getStoreBillingSummary(user: AuthUser) {
       currentPeriodEnd: user.store.currentPeriodEnd,
       graceEndsAt: user.store.graceEndsAt,
       isOwner: user.store.isOwner,
+      addonSlots: user.store.addonSlots,
     },
     usage,
     plans: publicPlans,
+    addonPricing: {
+      extraUserMonthlyMmk: platform.extraUserMonthlyMmk,
+      extraUserYearlyMmk: platform.extraUserYearlyMmk,
+      extraBranchMonthlyMmk: platform.extraBranchMonthlyMmk,
+      extraBranchYearlyMmk: platform.extraBranchYearlyMmk,
+    },
     paymentConfig: {
       kbzPayName: platform.kbzPayName,
       kbzPayPhone: platform.kbzPayPhone,
@@ -190,8 +200,11 @@ export async function getStoreBillingSummary(user: AuthUser) {
     },
     requests: requests.map((r) => ({
       id: r.id,
+      requestType: r.requestType,
       targetPlanCode: r.targetPlanCode,
       billingCycle: r.billingCycle,
+      extraUserQty: r.extraUserQty,
+      extraBranchQty: r.extraBranchQty,
       amountMmk: toNumber(r.amountMmk),
       paymentProvider: r.paymentProvider,
       transactionRef: r.transactionRef,
@@ -207,8 +220,11 @@ export async function getStoreBillingSummary(user: AuthUser) {
     invoices: invoices.map((inv) => ({
       id: inv.id,
       invoiceNumber: inv.invoiceNumber,
+      requestType: inv.requestType,
       planCode: inv.planCode,
       billingCycle: inv.billingCycle,
+      extraUserQty: inv.extraUserQty,
+      extraBranchQty: inv.extraBranchQty,
       amountMmk: toNumber(inv.amountMmk),
       sourceType: inv.sourceType,
       periodStart: inv.periodStart.toISOString(),
@@ -222,33 +238,56 @@ export async function submitSubscriptionPaymentRequest(
   input: SubmitSubscriptionRequestInput,
   user: AuthUser
 ) {
-  const targetPlanCode = input.targetPlanCode.trim().toUpperCase();
-  if (targetPlanCode === 'FREE') {
-    throw new ApiError('No payment is required for the Free plan', 400);
+  const requestType = input.requestType ?? 'PLAN_UPGRADE';
+  const extraUserQty = Math.max(0, Math.floor(input.extraUserQty ?? 0));
+  const extraBranchQty = Math.max(0, Math.floor(input.extraBranchQty ?? 0));
+  const platform = await getPlatformConfig({ bypassCache: true });
+
+  let resolvedTargetPlanCode = input.targetPlanCode.trim().toUpperCase();
+  let targetPlan: {
+    code: string;
+    isActive: boolean;
+    sortOrder: number;
+    monthlyPriceMmk: Prisma.Decimal;
+    yearlyPriceMmk: Prisma.Decimal;
+  } | null = null;
+
+  if (requestType === 'PLAN_UPGRADE') {
+    if (resolvedTargetPlanCode === 'FREE') {
+      throw new ApiError('No payment is required for the Free plan', 400);
+    }
+
+    // Always read authoritative pricing & status directly from DB under row lock on billing mutations (M-1, M-11)
+    targetPlan = await prisma.planConfig.findUnique({
+      where: { code: resolvedTargetPlanCode },
+      select: {
+        code: true,
+        isActive: true,
+        sortOrder: true,
+        monthlyPriceMmk: true,
+        yearlyPriceMmk: true,
+      },
+    });
+
+    if (!targetPlan || !targetPlan.isActive) {
+      throw new ApiError(`Plan '${resolvedTargetPlanCode}' is not available`, 400);
+    }
+  } else if (extraUserQty + extraBranchQty < 1) {
+    throw new ApiError('Select at least 1 extra staff user or 1 extra store branch', 400);
   }
 
-  // Always read authoritative pricing & status directly from DB under row lock on billing mutations (M-1, M-11)
-  const targetPlan = await prisma.planConfig.findUnique({
-    where: { code: targetPlanCode },
-    select: {
-      code: true,
-      isActive: true,
-      sortOrder: true,
-      monthlyPriceMmk: true,
-      yearlyPriceMmk: true,
-    },
+  const priceBreakdown = calculateBillingRequestAmount({
+    requestType,
+    billingCycle: input.billingCycle,
+    planMonthlyMmk: targetPlan ? toNumber(targetPlan.monthlyPriceMmk) : 0,
+    planYearlyMmk: targetPlan ? toNumber(targetPlan.yearlyPriceMmk) : 0,
+    addonPricing: platform,
+    extraUserQty,
+    extraBranchQty,
   });
-
-  if (!targetPlan || !targetPlan.isActive) {
-    throw new ApiError(`Plan '${targetPlanCode}' is not available`, 400);
-  }
-
-  const expectedAmount =
-    input.billingCycle === 'YEARLY'
-      ? toNumber(targetPlan.yearlyPriceMmk)
-      : toNumber(targetPlan.monthlyPriceMmk);
+  const expectedAmount = priceBreakdown.totalMmk;
   if (expectedAmount <= 0) {
-    throw new ApiError('Selected plan does not have a valid price configured', 400);
+    throw new ApiError('Selected plan or add-on does not have a valid price configured', 400);
   }
 
   const normalizedRef = input.transactionRef.trim().toUpperCase();
@@ -263,7 +302,9 @@ export async function submitSubscriptionPaymentRequest(
           isActive: true,
           planCode: true,
           subscriptionStatus: true,
+          trialEndsAt: true,
           currentPeriodEnd: true,
+          graceEndsAt: true,
           plan: { select: { sortOrder: true } },
         },
       });
@@ -276,15 +317,32 @@ export async function submitSubscriptionPaymentRequest(
         );
       }
 
-      assertNotActivePlanDowngrade({
-        currentPlanCode: currentStore.planCode,
-        currentStatus: currentStore.subscriptionStatus,
-        currentPeriodEnd: currentStore.currentPeriodEnd,
-        currentSortOrder: currentStore.plan.sortOrder,
-        targetPlanCode: targetPlan.code,
-        targetSortOrder: targetPlan.sortOrder,
-        now: new Date(),
-      });
+      const now = new Date();
+      if (requestType === 'ADDON') {
+        const { effectivePlanCode } = computeEffectivePlanCode(
+          currentStore,
+          now,
+          platform.gracePeriodDays
+        );
+        if (effectivePlanCode === 'FREE') {
+          throw new ApiError(
+            'Extra staff users and extra branches are available for active Paid Plan (PRO) stores. Please upgrade to PRO first.',
+            403,
+            'ADDON_REQUIRES_PAID_PLAN'
+          );
+        }
+        resolvedTargetPlanCode = effectivePlanCode;
+      } else if (targetPlan) {
+        assertNotActivePlanDowngrade({
+          currentPlanCode: currentStore.planCode,
+          currentStatus: currentStore.subscriptionStatus,
+          currentPeriodEnd: currentStore.currentPeriodEnd,
+          currentSortOrder: currentStore.plan.sortOrder,
+          targetPlanCode: targetPlan.code,
+          targetSortOrder: targetPlan.sortOrder,
+          now,
+        });
+      }
 
       const duplicateRef = await tx.subscriptionRequest.findFirst({
         where: {
@@ -317,8 +375,11 @@ export async function submitSubscriptionPaymentRequest(
         data: {
           storeId: user.storeId,
           submittedByUserId: user.id,
-          targetPlanCode,
+          requestType,
+          targetPlanCode: resolvedTargetPlanCode,
           billingCycle: input.billingCycle,
+          extraUserQty,
+          extraBranchQty,
           amountMmk: expectedAmount,
           paymentProvider: input.paymentProvider,
           transactionRef: normalizedRef,
@@ -329,6 +390,16 @@ export async function submitSubscriptionPaymentRequest(
         },
       });
 
+      const addonSummaryParts: string[] = [];
+      if (extraUserQty > 0) addonSummaryParts.push(`+${extraUserQty} users`);
+      if (extraBranchQty > 0) addonSummaryParts.push(`+${extraBranchQty} branches`);
+      const itemLabel =
+        requestType === 'ADDON'
+          ? `Add-On (${addonSummaryParts.join(', ')})`
+          : addonSummaryParts.length > 0
+            ? `${resolvedTargetPlanCode} (${addonSummaryParts.join(', ')})`
+            : resolvedTargetPlanCode;
+
       await logAudit(
         {
           storeId: user.storeId,
@@ -336,10 +407,13 @@ export async function submitSubscriptionPaymentRequest(
           action: 'SUBSCRIPTION_SLIP_SUBMITTED',
           entityType: 'SUBSCRIPTION',
           entityId: req.id,
-          summary: `Submitted ${input.paymentProvider} slip (${normalizedRef}) for ${targetPlanCode} (${input.billingCycle}) — ${expectedAmount} MMK`,
+          summary: `Submitted ${input.paymentProvider} slip (${normalizedRef}) for ${itemLabel} (${input.billingCycle}) — ${expectedAmount} MMK`,
           metadata: {
-            targetPlanCode,
+            requestType,
+            targetPlanCode: resolvedTargetPlanCode,
             billingCycle: input.billingCycle,
+            extraUserQty,
+            extraBranchQty,
             amountMmk: expectedAmount,
             paymentProvider: input.paymentProvider,
             transactionRef: normalizedRef,
@@ -363,8 +437,11 @@ export async function submitSubscriptionPaymentRequest(
 
   return {
     id: created.id,
+    requestType: created.requestType,
     targetPlanCode: created.targetPlanCode,
     billingCycle: created.billingCycle,
+    extraUserQty: created.extraUserQty,
+    extraBranchQty: created.extraBranchQty,
     amountMmk: toNumber(created.amountMmk),
     paymentProvider: created.paymentProvider,
     transactionRef: created.transactionRef,
@@ -595,8 +672,11 @@ export async function listAdminSubscriptionRequests(params: {
       storeSubscriptionStatus: r.store.subscriptionStatus,
       storeIsActive: r.store.isActive,
       storeSuspendedReason: r.store.suspendedReason,
+      requestType: r.requestType,
       targetPlanCode: r.targetPlanCode,
       billingCycle: r.billingCycle,
+      extraUserQty: r.extraUserQty,
+      extraBranchQty: r.extraBranchQty,
       amountMmk: toNumber(r.amountMmk),
       paymentProvider: r.paymentProvider,
       transactionRef: r.transactionRef,
@@ -687,6 +767,7 @@ export async function reviewSubscriptionRequestAsAdmin(
 
     // APPROVE — lock Store row first, then re-read authoritative Store & Plan state inside the lock (H-12)
     const durationDays = req.billingCycle === 'YEARLY' ? 365 : 30;
+    const platform = await getPlatformConfig({ bypassCache: true });
     await tx.$executeRaw`SELECT 1 FROM "Store" WHERE "id" = ${req.storeId} FOR UPDATE`;
 
     const [lockedStore, targetPlan] = await Promise.all([
@@ -699,8 +780,13 @@ export async function reviewSubscriptionRequestAsAdmin(
           subscriptionStatus: true,
           trialEndsAt: true,
           currentPeriodEnd: true,
+          graceEndsAt: true,
+          extraUserSlots: true,
+          extraUserSlotsEndsAt: true,
+          extraBranchSlots: true,
+          extraBranchSlotsEndsAt: true,
           isActive: true,
-          plan: { select: { sortOrder: true } },
+          plan: { select: { sortOrder: true, maxStores: true } },
         },
       }),
       tx.planConfig.findUnique({
@@ -715,6 +801,111 @@ export async function reviewSubscriptionRequestAsAdmin(
         409,
         'STORE_SUSPENDED'
       );
+    }
+
+    if (req.requestType === 'ADDON') {
+      const { effectivePlanCode } = computeEffectivePlanCode(
+        lockedStore,
+        now,
+        platform.gracePeriodDays
+      );
+      if (effectivePlanCode === 'FREE') {
+        throw new ApiError(
+          `Store "${lockedStore.name}" no longer has an active paid plan for add-ons. Upgrade the store plan first or reject this slip.`,
+          409,
+          'ADDON_REQUIRES_PAID_PLAN'
+        );
+      }
+
+      const nextUsers = computeNextAddonSlots({
+        existingSlots: lockedStore.extraUserSlots,
+        existingEndsAt: lockedStore.extraUserSlotsEndsAt,
+        purchasedQty: req.extraUserQty,
+        durationDays,
+        mode: 'STACK',
+        now,
+      });
+      const nextBranches = computeNextAddonSlots({
+        existingSlots: lockedStore.extraBranchSlots,
+        existingEndsAt: lockedStore.extraBranchSlotsEndsAt,
+        purchasedQty: req.extraBranchQty,
+        durationDays,
+        mode: 'STACK',
+        now,
+      });
+
+      const periodStart = now;
+      const periodEnd =
+        (req.extraUserQty > 0 && nextUsers.endsAt) ||
+        (req.extraBranchQty > 0 && nextBranches.endsAt) ||
+        new Date(now.getTime() + durationDays * 86_400_000);
+
+      await tx.subscriptionRequest.update({
+        where: { id: req.id },
+        data: {
+          status: 'APPROVED',
+          reviewedByUserId: actorUserId,
+          reviewedAt: now,
+          reviewNote,
+        },
+      });
+
+      await tx.store.update({
+        where: { id: req.storeId },
+        data: {
+          extraUserSlots: nextUsers.slots,
+          extraUserSlotsEndsAt: nextUsers.endsAt,
+          extraBranchSlots: nextBranches.slots,
+          extraBranchSlotsEndsAt: nextBranches.endsAt,
+        },
+      });
+
+      const invoice = await createSubscriptionInvoiceWithRetry(
+        tx,
+        {
+          storeId: req.storeId,
+          requestType: 'ADDON',
+          planCode: effectivePlanCode,
+          billingCycle: req.billingCycle,
+          extraUserQty: req.extraUserQty,
+          extraBranchQty: req.extraBranchQty,
+          amountMmk: req.amountMmk,
+          sourceType: 'SLIP_APPROVAL',
+          sourceRefId: req.id,
+          periodStart,
+          periodEnd,
+        },
+        now
+      );
+
+      await logPlatformAudit(
+        {
+          actorUserId,
+          action: 'SLIP_APPROVED',
+          targetStoreId: req.storeId,
+          summary: `Approved ${req.paymentProvider} add-on slip (${req.transactionRef}) — +${req.extraUserQty} users, +${req.extraBranchQty} branches (${req.billingCycle}) for "${req.store.name}"`,
+          metadata: {
+            requestId: req.id,
+            requestType: 'ADDON',
+            invoiceNumber: invoice.invoiceNumber,
+            extraUserQty: req.extraUserQty,
+            extraBranchQty: req.extraBranchQty,
+            nextExtraUserSlots: nextUsers.slots,
+            nextExtraBranchSlots: nextBranches.slots,
+            billingCycle: req.billingCycle,
+            amountMmk: toNumber(req.amountMmk),
+            periodEnd: periodEnd.toISOString(),
+          },
+        },
+        tx
+      );
+
+      return {
+        id: req.id,
+        status: 'APPROVED',
+        invoiceNumber: invoice.invoiceNumber,
+        periodEnd: periodEnd.toISOString(),
+      };
     }
 
     if (!targetPlan || !targetPlan.isActive) {
@@ -744,6 +935,25 @@ export async function reviewSubscriptionRequestAsAdmin(
       now,
     });
 
+    const nextUsers = computeNextAddonSlots({
+      existingSlots: lockedStore.extraUserSlots,
+      existingEndsAt: lockedStore.extraUserSlotsEndsAt,
+      purchasedQty: req.extraUserQty,
+      durationDays,
+      mode: 'SYNC_WITH_PLAN',
+      planPeriodEnd: periodEnd,
+      now,
+    });
+    const nextBranches = computeNextAddonSlots({
+      existingSlots: lockedStore.extraBranchSlots,
+      existingEndsAt: lockedStore.extraBranchSlotsEndsAt,
+      purchasedQty: req.extraBranchQty,
+      durationDays,
+      mode: 'SYNC_WITH_PLAN',
+      planPeriodEnd: periodEnd,
+      now,
+    });
+
     await tx.subscriptionRequest.update({
       where: { id: req.id },
       data: {
@@ -763,6 +973,10 @@ export async function reviewSubscriptionRequestAsAdmin(
         currentPeriodStart: periodStart,
         currentPeriodEnd: periodEnd,
         graceEndsAt: null,
+        extraUserSlots: nextUsers.slots,
+        extraUserSlotsEndsAt: nextUsers.endsAt,
+        extraBranchSlots: nextBranches.slots,
+        extraBranchSlotsEndsAt: nextBranches.endsAt,
         isActive: true,
         suspendedReason: null,
       },
@@ -777,6 +991,7 @@ export async function reviewSubscriptionRequestAsAdmin(
       periodStart,
       periodEnd,
       trialEndsAt: null,
+      hasActiveExtraBranches: nextBranches.slots > 0,
       now,
     });
 
@@ -784,8 +999,11 @@ export async function reviewSubscriptionRequestAsAdmin(
       tx,
       {
         storeId: req.storeId,
+        requestType: 'PLAN_UPGRADE',
         planCode: req.targetPlanCode,
         billingCycle: req.billingCycle,
+        extraUserQty: req.extraUserQty,
+        extraBranchQty: req.extraBranchQty,
         amountMmk: req.amountMmk,
         sourceType: 'SLIP_APPROVAL',
         sourceRefId: req.id,
@@ -800,11 +1018,14 @@ export async function reviewSubscriptionRequestAsAdmin(
         actorUserId,
         action: 'SLIP_APPROVED',
         targetStoreId: req.storeId,
-        summary: `Approved ${req.paymentProvider} slip (${req.transactionRef}) — activated ${req.targetPlanCode} (${req.billingCycle}) for "${req.store.name}"`,
+        summary: `Approved ${req.paymentProvider} slip (${req.transactionRef}) — activated ${req.targetPlanCode} (${req.billingCycle})${req.extraUserQty > 0 || req.extraBranchQty > 0 ? ` +${req.extraUserQty}u/+${req.extraBranchQty}b` : ''} for "${req.store.name}"`,
         metadata: {
           requestId: req.id,
+          requestType: 'PLAN_UPGRADE',
           invoiceNumber: invoice.invoiceNumber,
           targetPlanCode: req.targetPlanCode,
+          extraUserQty: req.extraUserQty,
+          extraBranchQty: req.extraBranchQty,
           billingCycle: req.billingCycle,
           amountMmk: toNumber(req.amountMmk),
           periodStart: periodStart.toISOString(),
@@ -915,7 +1136,7 @@ export async function generateAdminVouchers(
 ) {
   const planCode = input.planCode.trim().toUpperCase();
   if (planCode === 'FREE') {
-    throw new ApiError('Vouchers must target a paid plan (PRO or BUSINESS)', 400);
+    throw new ApiError('Vouchers must target a paid plan (PRO)', 400);
   }
   const plan = await prisma.planConfig.findUnique({
     where: { code: planCode },

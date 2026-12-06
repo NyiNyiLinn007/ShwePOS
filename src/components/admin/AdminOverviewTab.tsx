@@ -205,11 +205,9 @@ export function AdminOverviewTab({ overview, onJumpToStores }: AdminOverviewTabP
                         width: `${pct}%`,
                         height: '100%',
                         background:
-                          item.code === 'BUSINESS'
-                            ? 'var(--success)'
-                            : item.code === 'PRO'
-                              ? 'var(--primary)'
-                              : 'var(--text-muted)',
+                          item.code !== 'FREE'
+                            ? 'var(--primary)'
+                            : 'var(--text-muted)',
                         borderRadius: 999,
                       }}
                     />

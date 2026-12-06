@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useI18n } from '@/lib/i18n';
-import type { PlanConfigDTO } from '@/lib/planHelpers';
+import type { AddonPricingDTO, PlanConfigDTO } from '@/lib/planHelpers';
 import {
   BarChart3,
   Clock,
@@ -21,6 +21,7 @@ import { PricingCardsSection } from '@/components/marketing/PricingCardsSection'
 
 interface LandingPageProps {
   plans: PlanConfigDTO[];
+  addonPricing?: AddonPricingDTO;
   trial: {
     planCode: string;
     days: number;
@@ -92,10 +93,10 @@ const FEATURES = [
 
 const FAQS = [
   {
-    qEn: 'How do I pay for Pro or Business plans in Myanmar?',
-    qMm: 'မြန်မာနိုင်ငံမှ Pro သို့မဟုတ် Business Plan ကို ဘယ်လို ငွေပေးချေရမလဲ?',
-    aEn: 'You can pay directly via KBZPay, WavePay, or a Prepaid Activation Voucher. No international credit card is required.',
-    aMm: 'နိုင်ငံတကာ Credit Card မလိုဘဲ KBZPay, WavePay သို့မဟုတ် Prepaid Voucher Code ဖြင့် လွယ်ကူစွာ ငွေပေးချေနိုင်ပါသည်။',
+    qEn: 'How do I pay for Pro plans or extra users/branches in Myanmar?',
+    qMm: 'မြန်မာနိုင်ငံမှ Pro Plan နှင့် ဝန်ထမ်း/ဆိုင်ခွဲ ထပ်တိုးခကို ဘယ်လို ပေးချေရမလဲ?',
+    aEn: 'You can pay directly via KBZPay, WavePay, Bank Transfer, or a Prepaid Activation Voucher. No international credit card is required.',
+    aMm: 'နိုင်ငံတကာ Credit Card မလိုဘဲ KBZPay, WavePay, ဘဏ်ငွေလွှဲ သို့မဟုတ် Prepaid Voucher Code ဖြင့် လွယ်ကူစွာ ငွေပေးချေနိုင်ပါသည်။',
   },
   {
     qEn: 'Does ShwePOS work with 80mm and 58mm thermal receipt printers?',
@@ -113,6 +114,7 @@ const FAQS = [
 
 export function LandingPage({
   plans,
+  addonPricing,
   trial,
   support,
   allowSelfRegistration = true,
@@ -396,6 +398,7 @@ export function LandingPage({
       {/* Live DB-driven Pricing Cards */}
       <PricingCardsSection
         plans={plans}
+        addonPricing={addonPricing}
         trialDays={trial.days}
         trialPlanCode={trial.planCode}
         allowSelfRegistration={allowSelfRegistration}

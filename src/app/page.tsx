@@ -115,6 +115,12 @@ export default async function RootPage() {
   return (
     <LandingPage
       plans={publicPlans}
+      addonPricing={{
+        extraUserMonthlyMmk: platformConfig.extraUserMonthlyMmk,
+        extraUserYearlyMmk: platformConfig.extraUserYearlyMmk,
+        extraBranchMonthlyMmk: platformConfig.extraBranchMonthlyMmk,
+        extraBranchYearlyMmk: platformConfig.extraBranchYearlyMmk,
+      }}
       trial={{
         planCode: offer.planCode,
         days: offer.days,

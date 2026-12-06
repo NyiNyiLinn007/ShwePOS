@@ -4,6 +4,7 @@ import { ApiError } from '@/lib/apiAuth';
 import { computeEffectivePlanCode, type PlanFeatureKey } from '@/lib/permissions';
 import { getPlanConfig, getPlatformConfig } from '@/lib/planCache';
 import {
+  computeActiveAddonSlots,
   evaluateQuotaUsage,
   getMyanmarCurrentMonthRange,
   getPlanFeatureDefinition,
@@ -162,6 +163,10 @@ export async function resolveUserStoreBranchEntitlement(
             currentPeriodStart: true,
             currentPeriodEnd: true,
             graceEndsAt: true,
+            extraUserSlots: true,
+            extraUserSlotsEndsAt: true,
+            extraBranchSlots: true,
+            extraBranchSlotsEndsAt: true,
             plan: { select: { maxStores: true, sortOrder: true } },
           },
         },
@@ -176,7 +181,8 @@ export async function resolveUserStoreBranchEntitlement(
   const safeGraceMs = Math.max(0, Math.floor(platformConfig.gracePeriodDays)) * 86_400_000;
 
   let hasUnlimited = false;
-  let maxAllowed = freeMaxStores;
+  let maxBaseAllowed = freeMaxStores;
+  let totalExtraBranchSlots = 0;
   let qualifyingStore: (typeof ownedMemberships)[number]['store'] | null = null;
   let bestSortOrder = -1;
   let bestExpiryMs = -1;
@@ -189,18 +195,31 @@ export async function resolveUserStoreBranchEntitlement(
       now,
       platformConfig.gracePeriodDays
     );
-    const effectiveLimit =
+    const baseLimit =
       effectivePlanCode === membership.store.planCode
         ? membership.store.plan.maxStores
         : freeMaxStores;
 
-    if (isUnlimitedQuota(effectiveLimit)) {
+    const { activeExtraBranchSlots } = computeActiveAddonSlots({
+      effectivePlanCode,
+      extraUserSlots: membership.store.extraUserSlots,
+      extraUserSlotsEndsAt: membership.store.extraUserSlotsEndsAt,
+      extraBranchSlots: membership.store.extraBranchSlots,
+      extraBranchSlotsEndsAt: membership.store.extraBranchSlotsEndsAt,
+      gracePeriodDays: platformConfig.gracePeriodDays,
+      now,
+    });
+
+    if (isUnlimitedQuota(baseLimit)) {
       hasUnlimited = true;
-    } else if (effectiveLimit > maxAllowed) {
-      maxAllowed = effectiveLimit;
+    } else if (baseLimit > maxBaseAllowed) {
+      maxBaseAllowed = baseLimit;
     }
 
-    const supportsMultiBranch = isUnlimitedQuota(effectiveLimit) || effectiveLimit > 1;
+    totalExtraBranchSlots += activeExtraBranchSlots;
+
+    const supportsMultiBranch =
+      isUnlimitedQuota(baseLimit) || baseLimit > 1 || activeExtraBranchSlots > 0;
     const isEligibleStatus =
       effectiveStatus === 'ACTIVE' ||
       effectiveStatus === 'TRIALING' ||
@@ -261,10 +280,13 @@ export async function resolveUserStoreBranchEntitlement(
     }
   }
 
+  const maxAllowed = hasUnlimited ? -1 : maxBaseAllowed + totalExtraBranchSlots;
+
   return {
     ownedCount,
     hasUnlimited,
     maxAllowed,
+    totalExtraBranchSlots,
     qualifyingStore,
     activeBusinessStore: qualifyingStore,
   };
@@ -285,7 +307,7 @@ export async function getStoreUsageSummary(params: {
   const { storeId, ownerUserId, planQuotas } = params;
   const { start, end } = getMyanmarCurrentMonthRange();
 
-  const [productCount, userCount, monthlySalesCount, ownedStoreCount] = await Promise.all([
+  const [productCount, userCount, monthlySalesCount, branchEntitlement] = await Promise.all([
     prisma.product.count({ where: { storeId, isActive: true } }),
     prisma.storeMember.count({
       where: { storeId, isActive: true, user: { isActive: true } },
@@ -298,17 +320,22 @@ export async function getStoreUsageSummary(params: {
       },
     }),
     ownerUserId
-      ? prisma.storeMember.count({
-          where: { userId: ownerUserId, isOwner: true, isActive: true },
-        })
-      : Promise.resolve(1),
+      ? resolveUserStoreBranchEntitlement(ownerUserId)
+      : Promise.resolve(null),
   ]);
+
+  const ownedStoreCount = branchEntitlement ? branchEntitlement.ownedCount : 1;
+  const effectiveMaxStores = branchEntitlement
+    ? branchEntitlement.hasUnlimited
+      ? -1
+      : Math.max(planQuotas.maxStores, branchEntitlement.maxAllowed)
+    : planQuotas.maxStores;
 
   return {
     products: evaluateQuotaUsage(productCount, planQuotas.maxProducts),
     users: evaluateQuotaUsage(userCount, planQuotas.maxUsers),
     monthlySales: evaluateQuotaUsage(monthlySalesCount, planQuotas.maxMonthlySales),
-    stores: evaluateQuotaUsage(ownedStoreCount, planQuotas.maxStores),
+    stores: evaluateQuotaUsage(ownedStoreCount, effectiveMaxStores),
   };
 }
 
@@ -328,6 +355,7 @@ export async function syncMultiBranchSiblingStores(
     periodStart: Date | null;
     periodEnd: Date | null;
     trialEndsAt: Date | null;
+    hasActiveExtraBranches?: boolean;
     now: Date;
   }
 ): Promise<number> {
@@ -340,12 +368,13 @@ export async function syncMultiBranchSiblingStores(
     periodStart,
     periodEnd,
     trialEndsAt,
+    hasActiveExtraBranches = false,
     now,
   } = params;
 
   if (
     targetPlanCode === 'FREE' ||
-    !(isUnlimitedQuota(targetPlanMaxStores) || targetPlanMaxStores > 1)
+    !(isUnlimitedQuota(targetPlanMaxStores) || targetPlanMaxStores > 1 || hasActiveExtraBranches)
   ) {
     return 0;
   }

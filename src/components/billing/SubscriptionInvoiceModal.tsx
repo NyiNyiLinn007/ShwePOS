@@ -9,8 +9,11 @@ import { Printer, X } from '@/components/ui/Icons';
 export interface SubscriptionInvoiceItem {
   id: string;
   invoiceNumber: string;
+  requestType?: string;
   planCode: string;
   billingCycle: string;
+  extraUserQty?: number;
+  extraBranchQty?: number;
   amountMmk: number;
   sourceType: string;
   periodStart: string;
@@ -136,8 +139,24 @@ export function SubscriptionInvoiceModal({
               <tr style={{ borderBottom: '1px solid #E2E8F0' }}>
                 <td style={{ padding: '10px 0' }}>
                   <div style={{ fontWeight: 700 }}>
-                    ShwePOS {invoice.planCode} ({invoice.billingCycle})
+                    {invoice.requestType === 'ADDON'
+                      ? `ShwePOS ${t('Add-On Slots', 'ထပ်တိုး Add-On')} (${invoice.billingCycle})`
+                      : `ShwePOS ${invoice.planCode} (${invoice.billingCycle})`}
                   </div>
+                  {((invoice.extraUserQty ?? 0) > 0 || (invoice.extraBranchQty ?? 0) > 0) && (
+                    <div style={{ fontSize: 12, color: '#0F172A', marginTop: 2 }}>
+                      {[
+                        (invoice.extraUserQty ?? 0) > 0
+                          ? `+${invoice.extraUserQty} ${t('Extra Staff Users', 'ဝန်ထမ်းအပို')}`
+                          : null,
+                        (invoice.extraBranchQty ?? 0) > 0
+                          ? `+${invoice.extraBranchQty} ${t('Extra Store Branches', 'ဆိုင်ခွဲအပို')}`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' • ')}
+                    </div>
+                  )}
                   <div style={{ fontSize: 11, color: '#475569' }}>
                     {formatDate(invoice.periodStart)} — {formatDate(invoice.periodEnd)}
                   </div>

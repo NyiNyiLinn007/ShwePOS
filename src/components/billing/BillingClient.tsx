@@ -87,8 +87,10 @@ export function BillingClient({ initialData, canEditBilling }: BillingClientProp
           >
             <BillingSlipFormCard
               storePlanCode={data.store.planCode}
+              effectivePlanCode={data.store.effectivePlanCode}
               paidPlans={paidPlans}
               selectablePaidPlans={selectablePaidPlans}
+              addonPricing={data.addonPricing}
               isIndefiniteActivePaid={isIndefiniteActivePaid}
               reachedPendingLimit={reachedPendingLimit}
               paymentConfig={data.paymentConfig}

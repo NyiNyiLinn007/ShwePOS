@@ -27,6 +27,12 @@ export default async function PricingPage() {
       />
       <PricingCardsSection
         plans={plans}
+        addonPricing={{
+          extraUserMonthlyMmk: platformConfig.extraUserMonthlyMmk,
+          extraUserYearlyMmk: platformConfig.extraUserYearlyMmk,
+          extraBranchMonthlyMmk: platformConfig.extraBranchMonthlyMmk,
+          extraBranchYearlyMmk: platformConfig.extraBranchYearlyMmk,
+        }}
         trialDays={offer.days}
         trialPlanCode={offer.planCode}
         allowSelfRegistration={offer.canSelfRegister}

@@ -1,4 +1,9 @@
-import type { PlanConfigDTO, QuotaUsageEvaluation } from '@/lib/planHelpers';
+import type {
+  AddonPricingDTO,
+  PlanConfigDTO,
+  QuotaUsageEvaluation,
+  StoreAddonSlots,
+} from '@/lib/planHelpers';
 import type { SubscriptionInvoiceItem } from '@/components/billing/SubscriptionInvoiceModal';
 
 export type TranslateFn = (keyOrEn: string, mmFallback?: string) => string;
@@ -18,8 +23,11 @@ export interface BillingPaymentConfig {
 
 export interface BillingPaymentRequestItem {
   id: string;
+  requestType: string;
   targetPlanCode: string;
   billingCycle: string;
+  extraUserQty: number;
+  extraBranchQty: number;
   amountMmk: number;
   paymentProvider: string;
   transactionRef: string;
@@ -45,6 +53,7 @@ export interface BillingSummaryData {
     currentPeriodEnd: string | null;
     graceEndsAt: string | null;
     isOwner: boolean;
+    addonSlots: StoreAddonSlots;
   };
   usage: {
     products: QuotaUsageEvaluation;
@@ -53,6 +62,7 @@ export interface BillingSummaryData {
     stores: QuotaUsageEvaluation;
   };
   plans: PlanConfigDTO[];
+  addonPricing: AddonPricingDTO;
   paymentConfig: BillingPaymentConfig;
   requests: BillingPaymentRequestItem[];
   invoices: SubscriptionInvoiceItem[];
@@ -147,6 +157,12 @@ export function getSlipSubmitErrorMessage(
     return t(
       'This transaction reference has already been submitted. Please verify your payment reference.',
       'ဤငွေလွှဲနံပါတ်ကို ယခင်က တင်သွင်းပြီးဖြစ်ပါသည်။ ငွေလွှဲနံပါတ်ကို ပြန်လည်စစ်ဆေးပါ။'
+    );
+  }
+  if (code === 'ADDON_REQUIRES_PAID_PLAN') {
+    return t(
+      'Extra staff users and extra branches require an active Paid Plan (PRO). Please upgrade to PRO first.',
+      'ဝန်ထမ်းအပိုနှင့် ဆိုင်ခွဲအပို ဝယ်ယူရန် Paid Plan (PRO) အရင် အဆင့်မြှင့်ရန် လိုအပ်ပါသည်။'
     );
   }
   if (code === 'STORE_SUSPENDED') {

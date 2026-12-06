@@ -17,6 +17,10 @@ import {
   type RolePermissions,
 } from '@/lib/permissions';
 import { getPlanConfig, getPlatformConfig } from '@/lib/planCache';
+import {
+  computeEffectiveStoreQuotas,
+  type StoreAddonSlots,
+} from '@/lib/planHelpers';
 
 export { computeEffectivePlanCode };
 
@@ -60,6 +64,7 @@ export interface ActiveStoreContext {
     maxStores: number;
     reportHistoryDays: number;
   };
+  addonSlots: StoreAddonSlots;
 }
 
 export interface ResolvedAuthUser {
@@ -129,6 +134,10 @@ export async function resolveAuthUserFromDb(params: {
               trialEndsAt: true,
               currentPeriodEnd: true,
               graceEndsAt: true,
+              extraUserSlots: true,
+              extraUserSlotsEndsAt: true,
+              extraBranchSlots: true,
+              extraBranchSlotsEndsAt: true,
               onboardingCompleted: true,
               hasDemoData: true,
               isActive: true,
@@ -205,6 +214,14 @@ export async function resolveAuthUserFromDb(params: {
               maxMonthlySales: 0,
               maxStores: 0,
               reportHistoryDays: 0,
+            },
+            addonSlots: {
+              extraUserSlots: 0,
+              extraUserSlotsEndsAt: null,
+              extraBranchSlots: 0,
+              extraBranchSlotsEndsAt: null,
+              activeExtraUserSlots: 0,
+              activeExtraBranchSlots: 0,
             },
             storeRoleId: '',
             roleName: 'Platform Admin',
@@ -297,6 +314,21 @@ export async function resolveAuthUserFromDb(params: {
     );
   }
 
+  const {
+    quotas: effectivePlanQuotas,
+    activeExtraUserSlots,
+    activeExtraBranchSlots,
+  } = computeEffectiveStoreQuotas({
+    baseQuotas: planQuotas,
+    effectivePlanCode,
+    extraUserSlots: selected.store.extraUserSlots,
+    extraUserSlotsEndsAt: selected.store.extraUserSlotsEndsAt,
+    extraBranchSlots: selected.store.extraBranchSlots,
+    extraBranchSlotsEndsAt: selected.store.extraBranchSlotsEndsAt,
+    gracePeriodDays: platformConfig.gracePeriodDays,
+    now,
+  });
+
   const permissions: RolePermissions =
     selected.isOwner || selected.storeRole.systemKey === 'OWNER'
       ? normalizeRolePermissions(OWNER_PERMISSIONS)
@@ -352,7 +384,15 @@ export async function resolveAuthUserFromDb(params: {
         roleSystemKey: selected.storeRole.systemKey,
         permissions,
         planFeatures,
-        planQuotas,
+        planQuotas: effectivePlanQuotas,
+        addonSlots: {
+          extraUserSlots: selected.store.extraUserSlots,
+          extraUserSlotsEndsAt: selected.store.extraUserSlotsEndsAt?.toISOString() ?? null,
+          extraBranchSlots: selected.store.extraBranchSlots,
+          extraBranchSlotsEndsAt: selected.store.extraBranchSlotsEndsAt?.toISOString() ?? null,
+          activeExtraUserSlots,
+          activeExtraBranchSlots,
+        },
       },
       stores,
     },

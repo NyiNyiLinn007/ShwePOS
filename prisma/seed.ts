@@ -75,27 +75,9 @@ async function main() {
       yearlyPriceMmk: 250000,
       sortOrder: 2,
       maxProducts: -1,
-      maxUsers: 5,
+      maxUsers: 1,
       maxMonthlySales: -1,
       maxStores: 1,
-      reportHistoryDays: -1,
-      features: ALL_TRUE_PLAN_FEATURES,
-    },
-  });
-  await prisma.planConfig.upsert({
-    where: { code: 'BUSINESS' },
-    update: {},
-    create: {
-      code: 'BUSINESS',
-      nameEn: 'Business Multi-Branch',
-      nameMm: 'Business ဆိုင်ခွဲစုံပလန်',
-      monthlyPriceMmk: 50000,
-      yearlyPriceMmk: 500000,
-      sortOrder: 3,
-      maxProducts: -1,
-      maxUsers: -1,
-      maxMonthlySales: -1,
-      maxStores: -1,
       reportHistoryDays: -1,
       features: ALL_TRUE_PLAN_FEATURES,
     },
@@ -103,7 +85,16 @@ async function main() {
   await prisma.platformConfig.upsert({
     where: { id: 'platform' },
     update: {},
-    create: { id: 'platform', defaultTrialPlanCode: 'PRO', defaultTrialDays: 14, gracePeriodDays: 3 },
+    create: {
+      id: 'platform',
+      defaultTrialPlanCode: 'PRO',
+      defaultTrialDays: 14,
+      gracePeriodDays: 3,
+      extraUserMonthlyMmk: 5000,
+      extraUserYearlyMmk: 50000,
+      extraBranchMonthlyMmk: 15000,
+      extraBranchYearlyMmk: 150000,
+    },
   });
 
   // Create Default Store
@@ -115,7 +106,7 @@ async function main() {
       businessType: 'RETAIL',
       phone: '09-123456789',
       address: 'No. 123, Bogyoke Road, Yangon',
-      planCode: 'BUSINESS',
+      planCode: 'PRO',
       subscriptionStatus: 'ACTIVE',
       onboardingCompleted: true,
     },

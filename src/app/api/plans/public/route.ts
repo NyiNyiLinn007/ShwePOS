@@ -31,6 +31,12 @@ export async function GET() {
           viber: platform.supportViber,
           email: platform.supportEmail,
         },
+        addonPricing: {
+          extraUserMonthlyMmk: platform.extraUserMonthlyMmk,
+          extraUserYearlyMmk: platform.extraUserYearlyMmk,
+          extraBranchMonthlyMmk: platform.extraBranchMonthlyMmk,
+          extraBranchYearlyMmk: platform.extraBranchYearlyMmk,
+        },
       },
       { headers: { 'Cache-Control': 'no-store' } }
     );

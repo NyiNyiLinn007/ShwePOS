@@ -55,8 +55,26 @@ export function BillingHistoryTables({
                       {formatDateTime(r.createdAt)}
                     </td>
                     <td>
-                      <strong>{r.targetPlanCode}</strong>{' '}
-                      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>({r.billingCycle})</span>
+                      <div>
+                        {r.requestType === 'ADDON' ? (
+                          <span className="badge badge-primary" style={{ marginRight: 6 }}>
+                            ADD-ON
+                          </span>
+                        ) : (
+                          <strong>{r.targetPlanCode}</strong>
+                        )}{' '}
+                        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>({r.billingCycle})</span>
+                      </div>
+                      {(r.extraUserQty > 0 || r.extraBranchQty > 0) && (
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--primary)', marginTop: 2 }}>
+                          {[
+                            r.extraUserQty > 0 ? `+${r.extraUserQty} ${t('Users', 'ဝန်ထမ်း')}` : null,
+                            r.extraBranchQty > 0 ? `+${r.extraBranchQty} ${t('Branches', 'ဆိုင်ခွဲ')}` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' • ')}
+                        </div>
+                      )}
                     </td>
                     <td style={{ fontSize: 'var(--text-xs)' }}>
                       <div>{r.paymentProvider}</div>
@@ -121,8 +139,28 @@ export function BillingHistoryTables({
                       {inv.invoiceNumber}
                     </td>
                     <td>
-                      <span className="badge badge-neutral">{inv.planCode}</span>{' '}
-                      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>{inv.sourceType}</span>
+                      <div>
+                        {inv.requestType === 'ADDON' ? (
+                          <span className="badge badge-primary">ADD-ON</span>
+                        ) : (
+                          <span className="badge badge-neutral">{inv.planCode}</span>
+                        )}{' '}
+                        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>{inv.sourceType}</span>
+                      </div>
+                      {((inv.extraUserQty ?? 0) > 0 || (inv.extraBranchQty ?? 0) > 0) && (
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--primary)', marginTop: 2 }}>
+                          {[
+                            (inv.extraUserQty ?? 0) > 0
+                              ? `+${inv.extraUserQty} ${t('Users', 'ဝန်ထမ်း')}`
+                              : null,
+                            (inv.extraBranchQty ?? 0) > 0
+                              ? `+${inv.extraBranchQty} ${t('Branches', 'ဆိုင်ခွဲ')}`
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' • ')}
+                        </div>
+                      )}
                     </td>
                     <td style={{ fontSize: 'var(--text-xs)', fontVariantNumeric: 'tabular-nums' }}>
                       {formatDate(inv.periodStart)} — {formatDate(inv.periodEnd)}

@@ -6,13 +6,16 @@ import { useI18n } from '@/lib/i18n';
 import { formatCurrency } from '@/lib/utils';
 import {
   PLAN_FEATURE_DEFINITIONS,
+  computeYearlySavedMonths,
   isUnlimitedQuota,
+  type AddonPricingDTO,
   type PlanConfigDTO,
 } from '@/lib/planHelpers';
 import { Check, Loader2, Sparkles, X } from '@/components/ui/Icons';
 
 interface PublicPlansResponse {
   plans: PlanConfigDTO[];
+  addonPricing?: AddonPricingDTO;
   trial: { planCode: string; days: number };
   support: {
     phone: string | null;
@@ -139,7 +142,17 @@ export function UpgradePlansModal({
             className={`btn btn-sm ${billingCycle === 'YEARLY' ? 'btn-primary' : 'btn-secondary'}`}
             onClick={() => setBillingCycle('YEARLY')}
           >
-            {t('Yearly (Save 2 Months)', 'နှစ်စဉ် (၂ လစာ သက်သာ)')}
+            {(() => {
+              const paid = data?.plans.find((p) => p.monthlyPriceMmk > 0 && p.yearlyPriceMmk > 0);
+              const saved = paid
+                ? computeYearlySavedMonths(paid.monthlyPriceMmk, paid.yearlyPriceMmk)
+                : 2;
+              return saved > 0
+                ? language === 'mm'
+                  ? `နှစ်စဉ် (${saved} လစာ သက်သာ)`
+                  : `Yearly (Save ${saved} Months)`
+                : t('Yearly', 'နှစ်စဉ်');
+            })()}
           </button>
         </div>
 
@@ -309,6 +322,61 @@ export function UpgradePlansModal({
                 );
               })}
             </div>
+
+            {/* Add-On Pricing Strip */}
+            {data.addonPricing && (
+              <div
+                style={{
+                  marginTop: 'var(--space-md)',
+                  padding: 'var(--space-md)',
+                  borderRadius: 'var(--radius-md)',
+                  background: 'var(--bg-secondary)',
+                  border: '1px solid var(--border-default)',
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  fontSize: 'var(--text-xs)',
+                }}
+              >
+                <div>
+                  <strong style={{ fontSize: 'var(--text-sm)' }}>
+                    {t('Flexible Pro Add-Ons', 'Pro Plan ထပ်တိုး Add-On များ')}
+                  </strong>
+                  <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>
+                    {t(
+                      'Add extra staff or store branches anytime on an active Pro plan.',
+                      'Pro Plan ပေါ်တွင် ဝန်ထမ်းနှင့် ဆိုင်ခွဲများကို လိုအပ်သလောက် ထပ်တိုးနိုင်ပါသည်။'
+                    )}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontVariantNumeric: 'tabular-nums' }}>
+                  <div>
+                    <span style={{ color: 'var(--text-muted)' }}>{t('+1 Extra User:', '+၁ ဝန်ထမ်း -')}</span>{' '}
+                    <strong style={{ color: 'var(--primary)' }}>
+                      {formatCurrency(
+                        billingCycle === 'YEARLY'
+                          ? data.addonPricing.extraUserYearlyMmk
+                          : data.addonPricing.extraUserMonthlyMmk
+                      )}
+                      /{billingCycle === 'YEARLY' ? t('yr', 'နှစ်') : t('mo', 'လ')}
+                    </strong>
+                  </div>
+                  <div>
+                    <span style={{ color: 'var(--text-muted)' }}>{t('+1 Extra Branch:', '+၁ ဆိုင်ခွဲ -')}</span>{' '}
+                    <strong style={{ color: 'var(--primary)' }}>
+                      {formatCurrency(
+                        billingCycle === 'YEARLY'
+                          ? data.addonPricing.extraBranchYearlyMmk
+                          : data.addonPricing.extraBranchMonthlyMmk
+                      )}
+                      /{billingCycle === 'YEARLY' ? t('yr', 'နှစ်') : t('mo', 'လ')}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Contact / Upgrade Instructions Footer */}
             <div
